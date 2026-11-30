@@ -86,6 +86,17 @@ const DROPPED_NAMES: ReadonlySet<string> = new Set([
   'CLAUDE_EFFORT',
   'CLAUDE_JOB_DIR',
   'AI_AGENT',
+  // What that session's Claude Code sets for itself alone (W221), none of it a setting a person made.
+  // CLAUDE_CODE_SUBAGENT_MODEL is the sub-agents' model it was started with: pitwall starts a session
+  // with its own, from a profile or `work.subagents` (server/work.ts withEffort()), and one set in a
+  // settings file's `env` still applies, as Claude Code loads it. CLAUDE_CODE_CHILD_NOTES_DIR is a
+  // folder named for that session's id. CLAUDE_CODE_HOST_SHORT_TEMP_DIRS says that host uses short
+  // temporary directories. CLAUDE_CODE_VERSION is the version of the Claude Code that session runs,
+  // which the `claude` a child starts needn't be. Claude Code sets each itself where it needs it.
+  'CLAUDE_CODE_SUBAGENT_MODEL',
+  'CLAUDE_CODE_CHILD_NOTES_DIR',
+  'CLAUDE_CODE_HOST_SHORT_TEMP_DIRS',
+  'CLAUDE_CODE_VERSION',
   // That session's trace context, so a child doesn't join its trace.
   'TRACEPARENT',
   'TRACESTATE',
@@ -93,8 +104,9 @@ const DROPPED_NAMES: ReadonlySet<string> = new Set([
 
 // Kept, because they're the user's own configuration rather than a session's
 // identity, and nothing above matches them: ANTHROPIC_*, CLAUDE_CODE_USE_*,
-// CLAUDE_CONFIG_DIR, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_EFFORT_LEVEL and
-// CLAUDE_CODE_SAFE_MODE. `claude --safe-mode` sets CLAUDE_CODE_SAFE_MODE in
+// CLAUDE_CONFIG_DIR, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_EFFORT_LEVEL,
+// CLAUDE_CODE_SUBAGENT_MODEL_FORCE (which does nothing without a sub-agents' model, and
+// pitwall drops it when it sets one) and CLAUDE_CODE_SAFE_MODE. `claude --safe-mode` sets CLAUDE_CODE_SAFE_MODE in
 // the session it starts, so pitwall run from such a session passes it on.
 // That's deliberate (coordinator's decision, 2026-10-19): it's also how a
 // user turns their customizations off, and passing it on fails safe, because

@@ -1525,13 +1525,13 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
     expect(started.run.calls.map((call) => call.options.env.CLAUDE_CODE_SUBAGENT_MODEL)).toEqual(['sonnet', 'sonnet', 'sonnet']);
   });
 
-  it("with no defaults, spawn passes no flags and leaves the inherited environment's sub-agent model and effort alone, as before W119", async () => {
+  it("with no defaults, spawn passes no flags, leaves the inherited effort alone and drops the inherited sub-agents' model, as W221 says", async () => {
     const env = { PATH: '/usr/bin', CLAUDE_CODE_SUBAGENT_MODEL: 'haiku', CLAUDE_CODE_EFFORT_LEVEL: 'low' };
     const started = await startWith(createWorkStore(), fakeRunner(backgrounded()), env);
     await spawnAsPage(started, { cwd: repo, prompt: 'go' });
     const [call] = started.run.calls;
     expect(call?.args).toEqual(['--bg', '--', 'go']);
-    expect(call?.options.env).toEqual({ ...env, PWD: repo });
+    expect(call?.options.env).toEqual({ PATH: '/usr/bin', CLAUDE_CODE_EFFORT_LEVEL: 'low', PWD: repo });
   });
 
   it('an effort pitwall passes is not overridden by an inherited CLAUDE_CODE_EFFORT_LEVEL, which Claude Code puts first', async () => {

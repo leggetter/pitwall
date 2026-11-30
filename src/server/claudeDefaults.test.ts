@@ -152,6 +152,12 @@ describe('the effort, with no --effort', () => {
 });
 
 describe('each kind of work', () => {
+  it("takes the sub-agents' model from the settings files' env alone, since pitwall's own environment's isn't passed on (W221)", () => {
+    const layers = { builtIn: BUILT_IN_WORK, config: emptyChoices(), overrides: emptyChoices() };
+    const defaults = claudeDefaults({ session: [user({})], managed: [] }, { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' }, layers);
+    expect(defaults.model.subagents).toEqual({ source: { kind: 'session' } });
+  });
+
   it('gives sessions every file and the environment, and the -p kinds the managed settings alone, recaps and the supervisor without CLAUDE_CODE_EFFORT_LEVEL', () => {
     const read = { session: [managed({}), project({ model: 'haiku' }), user({ model: 'sonnet', env: { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' } })], managed: [managed({})] };
     const layers = { builtIn: BUILT_IN_WORK, config: emptyChoices(), overrides: emptyChoices() };
