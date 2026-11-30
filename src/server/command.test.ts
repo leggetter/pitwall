@@ -130,7 +130,6 @@ describe('childEnvironment', () => {
     // What that session's Claude Code sets for itself (W221).
     CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet',
     CLAUDE_CODE_CHILD_NOTES_DIR: '/tmp/claude-501/-Users-example-repo/99999999-9999-4999-8999-999999999999/started',
-    CLAUDE_CODE_HOST_SHORT_TEMP_DIRS: '1',
     CLAUDE_CODE_VERSION: '2.1.332 (Claude Code)',
   };
 

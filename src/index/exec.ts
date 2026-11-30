@@ -90,12 +90,12 @@ const DROPPED_NAMES: ReadonlySet<string> = new Set([
   // CLAUDE_CODE_SUBAGENT_MODEL is the sub-agents' model it was started with: pitwall starts a session
   // with its own, from a profile or `work.subagents` (server/work.ts withEffort()), and one set in a
   // settings file's `env` still applies, as Claude Code loads it. CLAUDE_CODE_CHILD_NOTES_DIR is a
-  // folder named for that session's id. CLAUDE_CODE_HOST_SHORT_TEMP_DIRS says that host uses short
-  // temporary directories. CLAUDE_CODE_VERSION is the version of the Claude Code that session runs,
+  // folder named for that session's id. CLAUDE_CODE_VERSION is the version of the Claude Code that session runs,
   // which the `claude` a child starts needn't be. Claude Code sets each itself where it needs it.
+  // CLAUDE_CODE_HOST_SHORT_TEMP_DIRS stays: it describes the host, which children share, and isn't
+  // checked against Claude Code's docs (W221's review).
   'CLAUDE_CODE_SUBAGENT_MODEL',
   'CLAUDE_CODE_CHILD_NOTES_DIR',
-  'CLAUDE_CODE_HOST_SHORT_TEMP_DIRS',
   'CLAUDE_CODE_VERSION',
   // That session's trace context, so a child doesn't join its trace.
   'TRACEPARENT',
