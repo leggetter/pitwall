@@ -1,13 +1,24 @@
 ---
 name: pitwall
-description: Propose a new, separate Claude Code session for a piece of work that shouldn't run in this one, and leave it to the user to start it from pitwall. Use when the user asks to spin off, spawn, start, hand off or split out work into a new session, or when you find separate work whose result this session doesn't need back, such as a fix in another repo, a follow-up, or a side task that would fill this session's context. Not for work whose result you need now: use a sub-agent for that.
+description: Propose a new, separate Claude Code session for a piece of work that shouldn't run in this one, and leave it to the user to start it from pitwall. Use when the user asks to spin off, spawn, start, hand off or split out work into a new session, when you are about to split work and must choose between doing it inline, a sub-agent, a worker session that reports back, or a spin-off, or when you find separate work, such as a fix in another repo, a follow-up, or a side task that would fill this session's context. Not for work whose result you need now in this context: use a sub-agent for that.
 ---
 
 # Spin off a new session
 
 You propose a new top-level session; the user starts it. pitwall, which watches this machine's Claude Code sessions, reads the proposal from the end of your message and shows it as a card in Needs you, with the folder, the name and the whole prompt. The user reads it, can change any of it in New session, and starts it there. Nothing starts until they do.
 
-The new session works on its own. Its result never comes back to this session, so this session's context stays small. If you need the result to carry on, use a sub-agent instead.
+The new session works on its own, so this session's context stays small. Unless the block says it reports back (below), its result never comes back. If you need the result to carry on, use a sub-agent instead.
+
+## Splitting work: which of four
+
+When you split work, choose one, in this order:
+
+1. **Inline:** a handful of tool calls, or a lookup whose target you know. Just do it.
+2. **A sub-agent** (the Agent tool): you need the result back in this session's context to carry on, it is one piece you can check, nobody will steer it, and it finishes within this turn.
+3. **A worker** (a spin-off with `reports-back: yes`): the work outlives this turn, a `/clear` or a hand-off; it needs its own context, repo or worktree; the user will steer or try it out themselves; or it waits on something slow (CI, a review, a person). It reports back to you with a short message when it finishes. Only a session the user has made a lead in pitwall can have workers. If this one isn't, the card says so, and the user starts a plain session.
+4. **A spin-off** (no `reports-back:` line): separate work whose result you don't need at all, such as a fix in another repo or a follow-up. No link back, no report.
+
+If you aren't sure between a sub-agent and a worker, ask whether the result must be in your own context to carry on: yes is a sub-agent, no is a worker.
 
 ## How
 
@@ -30,8 +41,9 @@ Find the cause, fix it, and run npm test three times to check it passes each tim
 - **The fence:** three backticks and `spin-off`, closed by three backticks. If the prompt has a fenced block of its own, open and close the spin-off block with four backticks instead.
 - **`folder:`** (required): the directory the new session starts in, as an absolute path or one starting with `~/`. It must already exist, under one of the roots pitwall watches. Usually a repo's own folder.
 - **`name:`** (optional): a short name for the session, at most 64 characters: letters, digits, spaces, `.`, `_` and `-`, starting with a letter, digit, `.` or `_`.
+- **`reports-back:`** (optional): `yes` or `no`. `yes` asks pitwall to start the new session as a worker of this one, so it reports back to this session when it finishes. Leave the line out for a plain spin-off. It names no session: the lead is always this session, which pitwall works out itself. pitwall tells the worker who its lead is and how to report, so don't write that in the prompt.
 - **`prompt:`** (required): everything after this line is the new session's first prompt, up to 16,384 characters. Put text on the same line as `prompt:` or start on the next line.
-- Only `folder:` and `name:` go before `prompt:`, each once.
+- Only `folder:`, `name:` and `reports-back:` go before `prompt:`, each once.
 
 ## The prompt
 

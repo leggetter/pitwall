@@ -6,7 +6,8 @@
 // no character that doesn't show as itself.
 //
 //   POST spinOffPath(id)   body: { key } as JSON, the proposal the card showed   answers: SpinOffCheck
-//     200  { ok: true, cwd, name?, prompt }: what New session opens with, the folder by its real path
+//     200  { ok: true, cwd, name?, prompt, reportsBack? }: what New session opens with, the folder by its real
+//          path; `reportsBack: true` when the block has `reports-back: yes` and isn't a hand-off (W218 piece 3)
 //     400, 404, 503  from resolveSession(); 400 also when the body isn't { key }
 //     409  it proposes nothing now, or another proposal than the card showed, or one pitwall
 //          couldn't read; or the checks refuse it, with why
@@ -28,6 +29,7 @@
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { isRecord } from '../index/guards.js';
+import { isOwnHandoff } from '../shared/handoff.js';
 import { conversationSpinOffPath, spinOffPath, type ConversationPage, type IndexSnapshot, type SpinOff, type SpinOffCheck } from '../shared/protocol.js';
 import { LOOKUP_ERRORS } from './actions.js';
 import { resolveSession } from './sessions.js';
@@ -94,7 +96,7 @@ export function registerSpinOffs(app: Hono, sources: SpinOffRouteSources): void 
       const checked = await checkSpawn(input, sources.snapshots.latest());
       if (!checked.ok) return answer(c, { ok: false, error: checked.error }, 409);
       const { cwd, name, prompt } = checked.value.spawn;
-      return answer(c, { ok: true, cwd, prompt, ...(name === undefined ? {} : { name }) }, 200);
+      return answer(c, { ok: true, cwd, prompt, ...(name === undefined ? {} : { name }), ...reportsBack(lookup.session.sessionId, proposal) }, 200);
     },
   );
 
@@ -143,9 +145,19 @@ export function registerSpinOffs(app: Hono, sources: SpinOffRouteSources): void 
       const checked = await checkSpawn(input, sources.snapshots.latest());
       if (!checked.ok) return answer(c, { ok: false, error: checked.error }, 409);
       const { cwd, name, prompt } = checked.value.spawn;
-      return answer(c, { ok: true, cwd, prompt, ...(name === undefined ? {} : { name }) }, 200);
+      return answer(c, { ok: true, cwd, prompt, ...(name === undefined ? {} : { name }), ...reportsBack(lookup.session.sessionId, proposal) }, 200);
     },
   );
+}
+
+/**
+ * `reportsBack: true` when the block asks for a worker that reports back (W218 piece 3) and the proposal is
+ * an ordinary spin-off: the session's own hand-off continues the session, it isn't a worker of it. The page
+ * then opens Start a worker…'s dialog for the proposing session, whose lead is the session in the route's
+ * path, never a name in the block, and the spawn route checks it against the trusted tree again.
+ */
+function reportsBack(sessionId: string, proposal: Extract<SpinOff, { kind: 'proposal' }>): { reportsBack?: true } {
+  return proposal.reportsBack === true && !isOwnHandoff(sessionId, proposal) ? { reportsBack: true } : {};
 }
 
 /** The newest assistant message's block with `key`, found by reading the transcript's pages from its end. 'busy': the read limit is full. 'late': the deadline passed. */

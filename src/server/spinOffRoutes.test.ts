@@ -64,6 +64,12 @@ describe('POST spinOffPath()', () => {
     expect((await app(proposal({ folder: repo }))()).json).toEqual({ ok: true, cwd: repo, prompt: 'Tidy the README.' });
   });
 
+  it('says reportsBack for a block that asks for a worker, but not for the session’s own hand-off (W218 piece 3)', async () => {
+    expect((await app(proposal({ folder: repo, reportsBack: true }))()).json).toEqual({ ok: true, cwd: repo, prompt: 'Tidy the README.', reportsBack: true });
+    const handoff = await app(proposal({ folder: repo, reportsBack: true, prompt: `Continues session ${ID}.\nRead NOW.md.` }))();
+    expect(handoff.json).toEqual({ ok: true, cwd: repo, prompt: `Continues session ${ID}.\nRead NOW.md.` });
+  });
+
   it('refuses what spawn_session refuses, with why', async () => {
     const refused = async (overrides: Partial<Extract<SpinOff, { kind: 'proposal' }>>) => {
       const answer = await app(proposal({ folder: repo, ...overrides }))();
@@ -130,6 +136,11 @@ describe('POST conversationSpinOffPath()', () => {
     const check = scanning([page([entry()], '1'), page([entry([{ spinOff: block({ name: 'pitwall-test-tidy' }), lines: 3, check: 'aaaaaaaa' }]), entry()])], reads);
     expect(await check()).toEqual({ status: 200, json: { ok: true, cwd: repo, name: 'pitwall-test-tidy', prompt: 'Tidy the README.' } });
     expect(reads).toEqual(['newest', '1']);
+  });
+
+  it('says reportsBack for a block in the Conversation tab that asks for a worker (W218 piece 3)', async () => {
+    const check = scanning([page([entry([{ spinOff: block({ reportsBack: true }), lines: 3, check: 'aaaaaaaa' }])])]);
+    expect((await check()).json).toEqual({ ok: true, cwd: repo, prompt: 'Tidy the README.', reportsBack: true });
   });
 
   it('answers 409 for a key that no message has now, or a block that changed', async () => {

@@ -8,7 +8,8 @@
 // one that isn't running; and a
 // worker's "reported HH:MM" on its row, which opens it on its Conversation tab.
 
-import { NAMES } from '../fixtures.js';
+import { DEMO_APP_WEB, NAMES, SPIN_OFF_PROMPT, SPIN_OFF_WORKER } from '../fixtures.js';
+import { fingerprint } from '../../../src/shared/fingerprint.js';
 import type { Part } from '../runner.js';
 import { briefText } from '../server.js';
 import { chooseInRepoList, DIALOG, dialogButton, dialogName, openFinished, openFromRow, row, VIEW, toasts, viewClose, viewName, viewTab } from './_dom.js';
@@ -239,6 +240,45 @@ const part: Part = {
       await page.waitFor('the worker’s view', `!!${viewName} && ${viewName} !== ${q(LEAD)}`, 8000);
       await page.evaluate(`document.querySelectorAll('.toasts .toast:not(.leaving) .toast-dismiss').forEach((b) => b.click())`);
       await closeView();
+    });
+
+    await t.step('a spin-off block with reports-back says "Worker: reports to <lead> when done"; Start opens Start a worker… with the rule and the paragraph, and the spawn names the lead (W218 piece 3)', async () => {
+      const body = ['folder: ' + DEMO_APP_WEB, 'name: pitwall-test-spin-off', 'reports-back: yes', 'prompt:', ...SPIN_OFF_PROMPT.split('\n')];
+      const at = new Date().toISOString();
+      server.world.blockMessages(id(LEAD), [{ kind: 'assistant', markdown: true, at, text: ['A worker for this lead.', '', '```spin-off', ...body, '```'].join('\n'), spinOffs: [{ spinOff: SPIN_OFF_WORKER, lines: body.length, check: fingerprint(body.join('\n')) }] }]);
+      // As in life, the block ends the session's newest message, so it is its current proposal too, which Start settles.
+      server.world.spinOff(id(LEAD), SPIN_OFF_WORKER);
+      server.broadcast();
+      await openFromRow(t, LEAD);
+      const card = `${VIEW}?.querySelector('.spin-off-block')`;
+      await page.waitFor('the card', `!!${card}`);
+      const note = `${card}.querySelector('[data-worker-note]')`;
+      t.expectEqual(await page.evaluate(`${note}?.textContent`), `Worker: reports to ${LEAD} when done.`, 'the card says it is a worker');
+      t.expect(!(await page.evaluate<boolean>(`(() => { const c = ${card}; const b = ${VIEW}.querySelector('.session-view-body').getBoundingClientRect(); const r = c.getBoundingClientRect(); return r.right > b.right + 1 || r.left < b.left - 1; })()`)), 'inside the view');
+      await page.evaluate(`${card}.scrollIntoView({ block: 'center' })`);
+      await t.shot('spin-off-worker-card');
+      server.clearRecords();
+      await page.click('Start…', `[...${card}.querySelectorAll('.approval-actions button')].find((b) => b.textContent.trim() === 'Start…')`);
+      await page.waitFor('Start a worker… with the paragraph', `${dialogName} === 'New session' && !!${DIALOG}.querySelector('[data-worker-brief="ok"]')`);
+      const dialog = await page.evaluate<Record<string, unknown>>(`(() => ({
+        rule: ${DIALOG}.querySelector('[data-worker-rule]')?.textContent,
+        brief: ${BRIEF_IN_DIALOG}.textContent,
+        wide: ${DIALOG}.scrollWidth > ${DIALOG}.clientWidth + 1,
+      }))()`);
+      t.expect(String(dialog.rule).includes('sub-agent'), 'the rule is shown', String(dialog.rule));
+      t.expectEqual(dialog.brief, briefText(LEAD), 'the paragraph');
+      t.expect(dialog.wide !== true, 'the dialog does not overflow sideways');
+      await t.shot('spin-off-worker-dialog');
+      t.expectEqual(server.records.spawns, [], 'nothing started yet');
+      await page.click('Start session', dialogButton('Start session'));
+      await page.waitFor('the dialog to close', `!${DIALOG}`);
+      const spawned = server.records.spawns.at(-1);
+      t.expectEqual([spawned?.lead, spawned?.leadName], [id(LEAD), LEAD], 'the proposing session is the lead');
+      await page.waitFor('the worker’s view', `!!${viewName} && ${viewName} !== ${q(LEAD)}`, 8000);
+      await page.evaluate(`document.querySelectorAll('.toasts .toast:not(.leaving) .toast-dismiss').forEach((b) => b.click())`);
+      await closeView();
+      // The started worker's folder is demo-app/web, so the list moved to its repo; start again from the world with the leads.
+      await setUp('?view=all');
     });
 
     await t.step('a worker’s row says when it last reported, a link to its Conversation tab', async () => {

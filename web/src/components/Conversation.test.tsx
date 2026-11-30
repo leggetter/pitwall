@@ -1214,6 +1214,18 @@ describe('Conversation: spin-off blocks', () => {
     expect(view.started).toEqual([{ sessionId: SID, key: KEY, from: 'demo-conversation', cwd: '/home/dev/oss/demo-app', name: 'fix-export', prompt: 'Fix it.' }]);
   });
 
+  it('a block with reports-back says it is a worker for a lead you set, and why not for another session (W218 piece 3)', async () => {
+    const entry = () => withBlocks(2, [fenced('Fix the export.')], [proposal(KEY, 'Fix the export.', { reportsBack: true })]);
+    const lead = await viewWith([entry()], { lead: { workers: [], marked: true, trusted: true } });
+    expect(lead.body.querySelector('.spin-off-block [data-worker-note]')?.textContent).toBe('Worker: reports to demo-conversation when done.');
+    lead.unmount();
+    const other = await viewWith([entry()]);
+    expect(other.body.querySelector('.spin-off-block [data-worker-note]')?.textContent).toContain('isn’t a lead you set');
+    other.unmount();
+    const plain = await viewWith([withBlocks(2, [fenced('Fix the export.')], [proposal(KEY, 'Fix the export.')])], { lead: { workers: [], marked: true, trusted: true } });
+    expect(plain.body.querySelector('.spin-off-block [data-worker-note]')).toBeNull();
+  });
+
   it('a hand-off block gets Start only, never Clear and continue', async () => {
     const prompt = `Continues session ${SID}.\n\nRead NOW.md`;
     const view = await viewWith([withBlocks(2, [fenced('x')], [proposal(KEY, prompt, {}, 'x')])]);

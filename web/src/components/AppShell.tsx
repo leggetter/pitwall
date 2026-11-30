@@ -164,7 +164,7 @@ import { PaneFillContext, usePaneFill } from '../paneFill.js';
 import { createSessionPaneWidthStore } from '../sessionPaneWidth.js';
 import { relayAlertText } from '../relay.js';
 import { tabAttention, tabGroups, writeStoredTab } from '../rootTabs.js';
-import { clearedText, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs } from '../spinOff.js';
+import { clearedText, leadStateOf, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs } from '../spinOff.js';
 import {
   browserNavigation,
   findGroup,
@@ -201,7 +201,7 @@ import {
 import { useSort } from '../sort.js';
 import { isTyping, shortcutFor, useShortcutsStore, type Shortcut } from '../shortcuts.js';
 import { useStarred } from '../starred.js';
-import { newSessionDirectory, useOpenWhenListed } from '../spawn.js';
+import { newSessionDirectory, useOpenWhenListed, type StartedSession } from '../spawn.js';
 import { Alert, Detail } from './Alert.js';
 import { AppStrips } from './AppStrip.js';
 import { Button } from './Button.js';
@@ -2390,26 +2390,48 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
         />
       )}
 
-      {spinOffStart && snapshot && (
-        <NewSessionDialog
-          key={`spin-off:${spinOffStart.sessionId}:${spinOffStart.key}`}
-          snapshot={dialogSnapshot ?? snapshot}
-          tab={tab}
-          prefill={{ cwd: spinOffStart.cwd, prompt: spinOffStart.prompt, ...(spinOffStart.name === undefined ? {} : { name: spinOffStart.name }) }}
-          subtitle={spinOffSubtitle(spinOffStart.from)}
-          onClose={() => setSpinOffStart(undefined)}
-          onStarted={(session) => {
+      {spinOffStart && snapshot && (() => {
+        // A block's `reports-back: yes` (W218 piece 3): Start opens Start a worker… for the session that proposed it,
+        // when that session is a lead you set; the server checks that again and writes its own paragraph. Otherwise a
+        // plain session, with why.
+        const proposer = leadStateOf(everyListedById.get(spinOffStart.sessionId)?.session);
+        const asWorker = spinOffStart.reportsBack === true && proposer.trustedLead && !proposer.isWorker;
+        const props = {
+          snapshot: dialogSnapshot ?? snapshot,
+          tab,
+          prefill: { cwd: spinOffStart.cwd, prompt: spinOffStart.prompt, ...(spinOffStart.name === undefined ? {} : { name: spinOffStart.name }) },
+          subtitle: spinOffSubtitle(spinOffStart.from),
+          onClose: () => setSpinOffStart(undefined),
+          onStarted: (session: StartedSession) => {
             // Started: its card goes, as a dismissed one does. A hand-off's session continues the old one (W168): the server records it.
             if (api && spinOffStart.handoff === true) {
               void noteContinued(api, spinOffStart.sessionId, session.shortId);
+            }
+            // A worker is linked to its lead as Start a worker…'s is: the server links it once a snapshot lists the job.
+            if (api && asWorker) {
+              const lead = spinOffStart;
+              void workerStarted(api, lead.sessionId, session.shortId).then((error) => {
+                if (error !== undefined) toasts.show({ tone: 'error', key: leadKey(lead.sessionId), message: error });
+              });
             }
             dismissedSpinOffs.start(spinOffStart.sessionId, spinOffStart.key);
             setSpinOffStart(undefined);
             started.wait(session);
             toasts.show({ tone: 'success', key: startedKey(session.shortId), message: startedText(session.name) });
-          }}
-        />
-      )}
+          },
+        };
+        const key = `spin-off:${spinOffStart.sessionId}:${spinOffStart.key}`;
+        if (asWorker) return <StartWorkerDialog key={key} leadId={spinOffStart.sessionId} {...props} />;
+        return (
+          <NewSessionDialog
+            key={key}
+            {...props}
+            {...(spinOffStart.reportsBack === true
+              ? { notice: <Alert tone="warning">{plainText(spinOffStart.from)} {proposer.isWorker ? 'is a worker, so it can’t have workers' : 'isn’t a lead you set, so it can’t have workers'}. This starts a plain session that won’t report back.</Alert> }
+              : {})}
+          />
+        );
+      })()}
 
       {reportingTo && api && (
         <ReportToDialog

@@ -117,9 +117,11 @@ export function registerLeads(app: Hono, sources: LeadRouteSources): void {
     if (typeof body.value !== 'string' || !SHORT_ID.test(body.value)) return answer(c, { ok: false, error: 'The body must be { shortId }, a job’s short id.' }, 400);
     // A worker isn't a lead, so it can't have workers of its own.
     if (sources.store.isWorker(body.sessionId)) return answer(c, { ok: false, error: 'It’s a worker, so it can’t have workers. Choose Not a worker on it first.' }, 409);
-    // A lead only by its own transcript's word doesn't become one pitwall names by starting a worker (the fix check's N1).
-    if (sources.store.tree().leads.has(body.sessionId) && sources.store.trustedLead(body.sessionId) === undefined) {
-      return answer(c, { ok: false, error: 'That session is a lead only by its own transcript’s word. Choose Confirm as lead on it first.' }, 409);
+    // Only a lead pitwall trusts, by your mark or link, a launch under one or lineage it saw (W218 piece 3): a
+    // spin-off block's `reports-back: yes` can't make its session a lead, and a lead only by its own
+    // transcript's word doesn't become one pitwall names by starting a worker (the fix check's N1).
+    if (sources.store.trustedLead(body.sessionId) === undefined) {
+      return answer(c, { ok: false, error: 'That session isn’t a lead you set. Choose Make lead on it first, or Confirm as lead if it shows as a lead already.' }, 409);
     }
     // Only a session this pitwall started a moment ago, so the page can't link two sessions that merely exist.
     if (sources.spawned?.has(body.value) !== true) return answer(c, { ok: false, error: 'pitwall didn’t start that session a moment ago, so it won’t link it.' }, 409);

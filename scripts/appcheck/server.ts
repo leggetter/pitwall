@@ -515,7 +515,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       if (found === undefined) return answer(409, { ok: false, error: 'That block isn’t in the session’s recent messages now. Reload the conversation and read it again.' });
       if (found.spinOff.kind !== 'proposal') return answer(409, { ok: false, error: found.spinOff.problem });
       if (world.rootFor(found.spinOff.folder) === undefined) return answer(409, { ok: false, error: `The directory ${found.spinOff.folder} isn't under one of your roots.` });
-      return answer(200, { ok: true, cwd: found.spinOff.folder, prompt: found.spinOff.prompt, ...(found.spinOff.name === undefined ? {} : { name: found.spinOff.name }) });
+      return answer(200, { ok: true, cwd: found.spinOff.folder, prompt: found.spinOff.prompt, ...(found.spinOff.name === undefined ? {} : { name: found.spinOff.name }), ...(found.spinOff.reportsBack === true ? { reportsBack: true } : {}) });
     }
     if (route === 'subagents' && method === 'GET') return json(res, 200, world.subagents(session.sessionId) satisfies SubagentList | undefined);
     if (route === 'recap' && method === 'GET') {
@@ -599,7 +599,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       if (proposal === undefined || proposal.key !== key) return answer(409, { ok: false, error: 'That session has proposed something else since. Read its new proposal first.' });
       if (proposal.kind !== 'proposal') return answer(409, { ok: false, error: proposal.problem });
       if (world.rootFor(proposal.folder) === undefined) return answer(409, { ok: false, error: `The directory ${proposal.folder} isn't under one of your roots.` });
-      return answer(200, { ok: true, cwd: proposal.folder, prompt: proposal.prompt, ...(proposal.name === undefined ? {} : { name: proposal.name }) });
+      return answer(200, { ok: true, cwd: proposal.folder, prompt: proposal.prompt, ...(proposal.name === undefined ? {} : { name: proposal.name }), ...(proposal.reportsBack === true ? { reportsBack: true } : {}) });
     }
     if (route === 'clear-and-continue' && method === 'POST') {
       // clearAndContinuePath(id) (W168): the session's own hand-off, by its key; a made-up job that clears at once,

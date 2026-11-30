@@ -122,6 +122,11 @@ describe('the lead routes', () => {
     expect((await post(workerStartedPath(A), { shortId: '../etc' })).status).toBe(400);
     expect((await post(workerStartedPath(A), { shortId: '0F0F0F0F' })).status).toBe(400);
     expect((await post(workerStartedPath(UNLISTED), { shortId: '0f0f0f0f' })).status).toBe(404);
+    // A session you haven't made a lead isn't one a worker is noted for (W218 piece 3): a spin-off block can't make it one.
+    const plain = await post(workerStartedPath(A), { shortId: '0f0f0f0f' });
+    expect(plain.status).toBe(409);
+    expect(plain.json).toMatchObject({ ok: false, error: expect.stringContaining('Make lead') });
+    await post(leadPath(A), { on: true });
     expect((await post(workerStartedPath(A), { shortId: '0f0f0f0f' })).status).toBe(200);
     // The link waits for the listing: once a snapshot lists the job, A is its lead.
     store.decorate({
@@ -138,7 +143,9 @@ describe('the lead routes', () => {
     await post(leadPath(A), { on: true });
     await post(workerPath(B), { lead: A });
     expect((await post(workerStartedPath(B), { shortId: '0f0f0f0f' })).status).toBe(409);
-    expect((await setup({ spawned: null }).post(workerStartedPath(A), { shortId: '0f0f0f0f' })).status).toBe(409);
+    const none = setup({ spawned: null });
+    await none.post(leadPath(A), { on: true });
+    expect((await none.post(workerStartedPath(A), { shortId: '0f0f0f0f' })).status).toBe(409);
   });
 
   it("refuses Start a worker… on a lead only by its own transcript's word (the fix check's N1)", async () => {
