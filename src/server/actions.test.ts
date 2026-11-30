@@ -1918,7 +1918,7 @@ describe('spawn: a worker’s paragraph about its lead (W218 piece 2)', () => {
     expect(started.run.calls).toHaveLength(1);
   });
 
-  it('answers 409 and starts nothing for a worker named as the lead or a running session, ignoring case and look-alike spaces (the security review’s F1)', async () => {
+  it('answers 409 and starts nothing for a worker named as the lead or a running session, ignoring case (the security review’s F1)', async () => {
     const withRows = Object.assign(fakeIndexer(), { liveRows: () => [agentRow('7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', { name: 'pitwall-test-row', pid: 4243 })] });
     const started = await start(fakeRunner(backgrounded()), { workerBrief: (id) => ({ ok: true, leadId: id, leadName: 'pitwall-test lead', text: brief }) }, withRows);
     const named = (name: string) => spawnAsPage(started, { ...valid(), name, lead: LEAD, leadName: 'pitwall-test lead' });
@@ -1932,6 +1932,7 @@ describe('spawn: a worker’s paragraph about its lead (W218 piece 2)', () => {
     expect(started.run.calls).toHaveLength(0);
     // A name nothing else has starts; an ended session's name doesn't count, and a plain spawn is never checked.
     expect((await named('pitwall-test-fresh-worker')).status).toBe(201);
+    expect((await named('worker-66666666')).status).toBe(201);
     expect((await spawnAsPage(started, { ...valid(), name: 'pitwall-test-interactive' })).status).toBe(201);
   });
 });

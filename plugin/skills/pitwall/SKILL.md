@@ -40,7 +40,7 @@ Find the cause, fix it, and run npm test three times to check it passes each tim
 
 - **The fence:** three backticks and `spin-off`, closed by three backticks. If the prompt has a fenced block of its own, open and close the spin-off block with four backticks instead.
 - **`folder:`** (required): the directory the new session starts in, as an absolute path or one starting with `~/`. It must already exist, under one of the roots pitwall watches. Usually a repo's own folder.
-- **`name:`** (optional): a short name for the session, at most 64 characters: letters, digits, spaces, `.`, `_` and `-`, starting with a letter, digit, `.` or `_`.
+- **`name:`** (optional): a short name for the session, at most 64 characters: letters, digits, spaces, `.`, `_` and `-`, starting with a letter, digit, `.` or `_`. With `reports-back: yes`, don't give it your own name or a running session's: pitwall refuses a worker named like that, since its report goes to its lead by name.
 - **`reports-back:`** (optional): `yes` or `no`, exactly those words, not `true` or `false`: anything else makes the block unreadable and pitwall won't show it. `yes` asks pitwall to start the new session as a worker of this one, so it reports back to this session when it finishes. Leave the line out for a plain spin-off. It names no session: the lead is always this session, which pitwall works out itself. pitwall tells the worker who its lead is and how to report, so don't write that in the prompt.
 - **`prompt:`** (required): everything after this line is the new session's first prompt, up to 16,384 characters. Put text on the same line as `prompt:` or start on the next line.
 - Only `folder:`, `name:` and `reports-back:` go before `prompt:`, each once.
