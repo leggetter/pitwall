@@ -20,9 +20,12 @@ import {
   canClearAndContinue,
   checkSpinOff,
   clearAndContinue,
+  continuationTitle,
+  folderDiffers,
   handoffTitle,
   isHandoffProposal,
   SPIN_OFF_CLEAR_NOTE,
+  SPIN_OFF_FOLDER_NOTE,
   SPIN_OFF_HANDOFF_START_NOTE,
   SPIN_OFF_RECAP_NOTE,
   SPIN_OFF_NOTE, SPIN_OFF_UNREADABLE, SPIN_OFF_UNREADABLE_NEXT, spinOffTitle,
@@ -167,7 +170,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
   return (
     <li className="approval-card spin-off-card" data-session={session.sessionId} data-kind={spinOff.kind} aria-labelledby={ids.heading} aria-busy={busy || clearing || undefined}>
       <h4 className="approval-title" id={ids.heading}>
-        <bdi>{handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
+        <bdi>{canClear ? continuationTitle(from) : handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
       </h4>
       {session.lastActivityAt !== undefined && (
         <p className="approval-meta">
@@ -177,6 +180,11 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
       {spinOff.kind === 'proposal' ? (
         <>
           <p className="approval-note">{canClear ? SPIN_OFF_CLEAR_NOTE : handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE}</p>
+          {canClear && folderDiffers(session.cwd, spinOff.folder) && (
+            <p className="approval-note" data-folder-note>
+              {SPIN_OFF_FOLDER_NOTE} It runs in <bdi className="approval-folder">{visibleString(session.cwd)}</bdi>.
+            </p>
+          )}
           {spinOff.source === 'recap' && <p className="approval-note">{SPIN_OFF_RECAP_NOTE}</p>}
           <WorkerCardNote session={session} spinOff={spinOff} {...leadStateOf(session)} />
           {/* The whole path, as it is: the page can't know the real home, so it never shortens it to ~. */}

@@ -4,8 +4,11 @@
 // what it checked to New session, as Needs you's Start does. The block is the session's text, so it's
 // shown as text in <bdi>, never markdown, each character that wouldn't show as itself as its code.
 //
-// - Start only, for a hand-off too (W168): Clear and continue types into the job, so it stays on Needs
-//   you's card, while the proposal is current.
+// - A continuation (the session's own hand-off, W217) has Clear and continue as its main button, with Start
+//   new session… beside it, when the session is a running background job and the block is the session's
+//   current proposal (its key is the snapshot's `spinOff.key`, W209's safety): an older block in the
+//   history has Start only. New work has Start only. The server checks all of it again, as for Needs you.
+// - When the hand-off's folder isn't the job's, a note says the job stays in its own folder (W217).
 // - A proposal W212 settled (`settled` on the snapshot, for the session's current one) says "Started as
 //   <name>", linked to that session when pitwall knows it, in place of Start; a dismissed one says it was
 //   dismissed from Needs you, and can still be started from here. An older block has no settled state.
@@ -16,7 +19,8 @@ import type { SpinOff, SpinOffSettled } from '../../../src/shared/protocol.js';
 import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import { SPIN_OFF_BLOCK_CLASS } from '../spinOffBlock.js';
-import { checkSpinOff, handoffTitle, isHandoffProposal, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
+import { endsWithBackslash } from '../../../src/shared/handoff.js';
+import { checkSpinOff, clearAndContinue, clearedText, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
 import { typedPromptNotes } from '../supervisor.js';
 import type { SessionSummary } from '../../../src/shared/protocol.js';
 import { Alert } from './Alert.js';
@@ -36,19 +40,29 @@ export interface SpinOffBlockCardProps {
   unconfirmedLead?: boolean | undefined;
   spinOff: Extract<SpinOff, { kind: 'proposal' }>;
   settled?: SpinOffSettled | undefined;
+  /** This block is the session's current proposal, not an older one in the history: only it can clear and continue. */
+  current?: boolean | undefined;
+  /** The session is a running background job (sessionCanContinue()), and the folder it runs in. */
+  continuable?: boolean | undefined;
+  jobFolder?: string | undefined;
   onStart: (checked: CheckedSpinOff) => void;
   onOpenSession?: ((sessionId: string) => void) | undefined;
+  /** Clear and continue worked: the job has its new session and the prompt. */
+  onCleared?: ((sessionId: string, key: string, from: string) => void) | undefined;
 }
 
-export function SpinOffBlockCard({ session, spinOff, settled, trustedLead, isWorker, unconfirmedLead, onStart, onOpenSession }: SpinOffBlockCardProps) {
+export function SpinOffBlockCard({ session, spinOff, settled, current, continuable, jobFolder, trustedLead, isWorker, unconfirmedLead, onStart, onOpenSession, onCleared }: SpinOffBlockCardProps) {
   const api = useContext(ApiContext);
   const ids = { heading: useId(), notes: useId() };
   const [busy, setBusy] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [cleared, setCleared] = useState(false);
   const [error, setError] = useState<string>();
   const [box, setBox] = useState<HTMLElement | null>(null);
   const overflowing = useOverflowing(box);
   const from = plainText(session.name);
   const handoff = isHandoffProposal(session, spinOff);
+  const canClear = handoff && current === true && continuable === true && !endsWithBackslash(spinOff.prompt) && onCleared !== undefined && settled?.how !== 'started';
   const parts = visibleParts(spinOff.prompt);
   const notes = [overflowing ? lengthNote(spinOff.prompt) : undefined, hiddenNote(parts), ...typedPromptNotes(spinOff.prompt)].filter((note) => note !== undefined);
 
@@ -65,13 +79,32 @@ export function SpinOffBlockCard({ session, spinOff, settled, trustedLead, isWor
     onStart({ sessionId: session.sessionId, key: spinOff.key, from, cwd: outcome.cwd, prompt: outcome.prompt, ...(handoff ? { handoff: true } : {}), ...(outcome.reportsBack === true ? { reportsBack: true as const } : {}), ...(outcome.name === undefined ? {} : { name: outcome.name }) });
   };
 
+  const clear = async () => {
+    if (busy || clearing || !api) return;
+    setClearing(true);
+    setError(undefined);
+    const outcome = await clearAndContinue(api, session.sessionId, spinOff.key);
+    setClearing(false);
+    if (outcome.kind === 'failed') {
+      setError(`${outcome.error} Start new session… starts a separate session instead.`);
+      return;
+    }
+    setCleared(true);
+    onCleared?.(session.sessionId, spinOff.key, from);
+  };
+
   const startedName = settled?.how === 'started' ? (settled.name === undefined ? 'a new session' : plainText(settled.name)) : undefined;
   return (
-    <div className={`approval-card spin-off-card ${SPIN_OFF_BLOCK_CLASS}`} role="group" aria-labelledby={ids.heading} aria-busy={busy || undefined} data-key={spinOff.key}>
+    <div className={`approval-card spin-off-card ${SPIN_OFF_BLOCK_CLASS}`} role="group" aria-labelledby={ids.heading} aria-busy={busy || clearing || undefined} data-key={spinOff.key}>
       <h4 className="approval-title" id={ids.heading}>
-        <bdi>{handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
+        <bdi>{canClear ? continuationTitle(from) : handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
       </h4>
-      <p className="approval-note">{handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE}</p>
+      <p className="approval-note">{canClear ? SPIN_OFF_CLEAR_NOTE : handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE}</p>
+      {canClear && folderDiffers(jobFolder, spinOff.folder) && (
+        <p className="approval-note" data-folder-note>
+          {SPIN_OFF_FOLDER_NOTE} It runs in <bdi className="approval-folder">{visibleString(jobFolder ?? '')}</bdi>.
+        </p>
+      )}
       <WorkerCardNote session={session} spinOff={spinOff} trustedLead={trustedLead === true} isWorker={isWorker === true} unconfirmedLead={unconfirmedLead === true} />
       <p className="approval-where">
         In <bdi className="approval-folder">{visibleString(spinOff.folder)}</bdi>
@@ -102,7 +135,11 @@ export function SpinOffBlockCard({ session, spinOff, settled, trustedLead, isWor
       )}
       {settled?.how === 'dismissed' && <p className="approval-note spin-off-block-settled">Dismissed from Needs you. You can still start it here.</p>}
       <div className="approval-actions">
-        {startedName !== undefined ? (
+        {cleared ? (
+          <p className="approval-note spin-off-block-settled" role="status">
+            {clearedText(from)}
+          </p>
+        ) : startedName !== undefined ? (
           <p className="approval-note spin-off-block-settled" role="status">
             Started as{' '}
             {settled?.sessionId !== undefined && onOpenSession ? (
@@ -114,9 +151,16 @@ export function SpinOffBlockCard({ session, spinOff, settled, trustedLead, isWor
             )}
           </p>
         ) : (
-          <Button variant="primary" size="sm" icon="add" busy={busy} busyLabel="Checking…" onClick={() => void start()}>
-            {handoff ? 'Start new session…' : 'Start…'}
-          </Button>
+          <>
+            {canClear && (
+              <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy} onClick={() => void clear()}>
+                Clear and continue
+              </Button>
+            )}
+            <Button variant={canClear ? 'outline' : 'primary'} size="sm" icon="add" busy={busy} busyLabel="Checking…" disabled={clearing} onClick={() => void start()}>
+              {handoff ? 'Start new session…' : 'Start…'}
+            </Button>
+          </>
         )}
       </div>
     </div>

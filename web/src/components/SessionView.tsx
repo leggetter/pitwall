@@ -98,7 +98,7 @@ import { PrNeedNote, SessionPrLinks } from './PrBadges.js';
 import { browserNavigation } from '../selection.js';
 import { withoutParams } from '../openSession.js';
 import { SpinOffBlockContext, SPIN_OFF_BLOCK_CLASS, type SpinOffBlockHost } from '../spinOffBlock.js';
-import { SPIN_OFF_LINK_PARAM, wantsLatestSpinOff } from '../spinOff.js';
+import { sessionCanContinue, SPIN_OFF_LINK_PARAM, wantsLatestSpinOff } from '../spinOff.js';
 import { SpinOffBlockCard } from './SpinOffBlock.js';
 import type { CheckedSpinOff } from './SpinOffCards.js';
 import { SessionLineage, type LineageTarget } from './SessionLineage.js';
@@ -480,7 +480,7 @@ export interface SessionViewProps {
    * What a spin-off block's card in the Conversation tab does (W209): Start hands what the server
    * checked to New session, and a started one links to its session. Without it, a block stays a code block.
    */
-  spinOffs?: { onStart: (checked: CheckedSpinOff) => void; onOpenSession: (sessionId: string) => void } | undefined;
+  spinOffs?: { onStart: (checked: CheckedSpinOff) => void; onOpenSession: (sessionId: string) => void; onCleared?: (sessionId: string, key: string, from: string) => void } | undefined;
   /**
    * Leads and workers (W218, leads.ts): the actions menu's items for them, and, on a worker, "worker for
    * <lead>" under the header's other lines, a link to the lead's view. None without it.
@@ -630,11 +630,15 @@ export function SessionView({
   const spinOffsRef = useRef(spinOffs);
   spinOffsRef.current = spinOffs;
   const hasSpinOffs = spinOffs !== undefined;
+  const hasCleared = spinOffs?.onCleared !== undefined;
   const { sessionId: spinSessionId, name: spinSessionName } = session;
   // For a block's "Worker: reports to…" note (W218 piece 3): whether this session is a lead you set, or a worker.
   const spinTrustedLead = session.lead?.trusted === true;
   const spinIsWorker = session.workerOf !== undefined;
   const spinUnconfirmedLead = session.lead !== undefined && session.lead.trusted !== true;
+  // Whether Clear and continue can type into it, and the folder it runs in, for a continuation's card (W217).
+  const spinContinuable = sessionCanContinue(session);
+  const spinJobFolder = session.cwd;
   const proposed = session.spinOff;
   const proposedKey = proposed?.key;
   const settledNow = proposed?.kind === 'proposal' ? proposed.settled : undefined;
@@ -654,13 +658,17 @@ export function SessionView({
           unconfirmedLead={spinUnconfirmedLead}
           spinOff={block}
           settled={proposedKey === block.key ? settled : undefined}
+          current={proposedKey === block.key}
+          continuable={spinContinuable}
+          jobFolder={spinJobFolder}
           onStart={(checked) => spinOffsRef.current?.onStart(checked)}
           onOpenSession={(id) => spinOffsRef.current?.onOpenSession(id)}
+          onCleared={spinOffsRef.current?.onCleared === undefined ? undefined : (id, key, from) => spinOffsRef.current?.onCleared?.(id, key, from)}
         />
       ),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasSpinOffs, spinSessionId, spinSessionName, spinTrustedLead, spinIsWorker, spinUnconfirmedLead, proposedKey, settledHow, settledAt, settledSession, settledName]);
+  }, [hasSpinOffs, spinSessionId, spinSessionName, spinTrustedLead, spinIsWorker, spinUnconfirmedLead, spinContinuable, spinJobFolder, hasCleared, proposedKey, settledHow, settledAt, settledSession, settledName]);
   const conversationStatus = conversation.state.status;
   // The same link followed in this tab while the session is open (W220, ownLinks.ts): the Conversation tab, at the newest card.
   // Also when the view is shown again: a view kept hidden in another root tab (W38) ignores popstate, and the link that

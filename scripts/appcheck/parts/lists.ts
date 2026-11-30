@@ -239,7 +239,7 @@ const part: Part = {
       await page.waitFor('the card', `!!${card}`);
       const background = await look();
       t.expectEqual(background.buttons, ['Clear and continue', 'Start new session…', 'Open session', 'Dismiss'], 'Clear and continue, Start new session, Open session and Dismiss');
-      t.expect(background.note.startsWith('Clear and continue types /clear'), 'its note says what it types', background);
+      t.expect(background.note.includes('Clear and continue types /clear'), 'its note says what it types', background);
       t.expect(background.left >= 0 && background.right <= t.viewport.width && !background.listScrollsSideways, 'inside the window, nothing scrolls sideways', background);
       await t.shot('handoff-job');
       t.server.world.spinOff(job.sessionId, undefined);
@@ -271,7 +271,7 @@ const part: Part = {
         const row = [...document.querySelectorAll('.session-list .sessions > li.session')].find((each) => each.querySelector('.session-name')?.textContent.trim() === ${JSON.stringify(NAMES.running)});
         return { heading: li.querySelector('h4').textContent, buttons: [...li.querySelectorAll('.approval-actions button')].map((b) => b.textContent.trim()), left: r.left, right: r.right };
       })()`);
-      t.expectEqual(look.heading, `${NAMES.running} handed off to free up context`, "the heading names the session that handed off");
+      t.expectEqual(look.heading, `${NAMES.running} handed off, and can carry on in the same job`, "the heading names the session that handed off, and that it carries on in the same job");
       t.expectEqual(look.buttons, ['Clear and continue', 'Start new session…', 'Open session', 'Dismiss'], 'Clear and continue, Start new session, Open session and Dismiss');
       t.expect(look.left >= 0 && look.right <= t.viewport.width, 'inside the window', look);
       await t.shot('handoff-recap');

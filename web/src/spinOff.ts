@@ -176,6 +176,9 @@ export const spinOffTitle = (name: string): string => `${name} proposes a new se
 /** A hand-off card's heading (W210): the session that handed off, by name. */
 export const handoffTitle = (name: string): string => `${name} handed off to free up context`;
 
+/** A continuation's heading when Clear and continue is on offer (W217): it carries on in the same job. */
+export const continuationTitle = (name: string): string => `${name} handed off, and can carry on in the same job`;
+
 /** What Start does, under the heading. */
 export const SPIN_OFF_NOTE = 'Start opens New session filled in with this, to read and change before it runs. Nothing starts until you start it there.';
 
@@ -239,16 +242,21 @@ export const leadStateOf = (session: Pick<SessionSummary, 'lead' | 'workerOf'> |
  * background job. The server checks all of it again, from its own snapshot and a fresh listing.
  */
 export function canClearAndContinue(session: SessionSummary, spinOff: SpinOff): boolean {
-  return (
-    spinOff.kind === 'proposal' &&
-    isOwnHandoff(session.sessionId, spinOff) &&
-    !endsWithBackslash(spinOff.prompt) &&
-    session.kind === 'background' &&
-    session.shortId !== undefined &&
-    session.alive &&
-    session.ended !== true &&
-    !session.stale
-  );
+  return spinOff.kind === 'proposal' && isOwnHandoff(session.sessionId, spinOff) && !endsWithBackslash(spinOff.prompt) && sessionCanContinue(session);
+}
+
+/** Whether `session` is a running background job, the one kind Clear and continue can type into (W168). */
+export const sessionCanContinue = (session: Pick<SessionSummary, 'kind' | 'shortId' | 'alive' | 'ended' | 'stale'>): boolean =>
+  session.kind === 'background' && session.shortId !== undefined && session.alive && session.ended !== true && !session.stale;
+
+/**
+ * Whether the hand-off's `folder` isn't the folder the job runs in (W217), when the page can tell: both are
+ * absolute, and differ once a trailing slash is ignored. A `~` path it can't resolve, so it says nothing.
+ */
+export function folderDiffers(jobFolder: string | undefined, folder: string): boolean {
+  if (jobFolder === undefined || !jobFolder.startsWith('/') || !folder.startsWith('/')) return false;
+  const bare = (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') : path);
+  return bare(jobFolder) !== bare(folder);
 }
 
 /** Whether the proposal is `session`'s own hand-off, whatever kind of session it is. */
@@ -279,7 +287,10 @@ export async function noteContinued(api: ApiClient, fromSessionId: string, short
 
 /** What a hand-off card says Clear and continue does, under the heading. */
 export const SPIN_OFF_CLEAR_NOTE =
-  'Clear and continue types /clear into this job, then the prompt below as one message. The job, its name and its pull requests stay. Nothing runs until you click it.';
+  'Carries on the same piece of work in the same job. Clear and continue types /clear into this job, then the prompt below as one message. The job, its name and its pull requests stay. Nothing runs until you click it. Start new session… starts a separate one instead.';
+/** Under a continuation whose `folder` isn't the job's (W217): Clear and continue still runs, in the job's own folder. */
+export const SPIN_OFF_FOLDER_NOTE =
+  "The job stays in its own folder, not the one this hand-off names. Clear and continue still runs there; the prompt's paths are in full, so the work finds its files.";
 /** Under a hand-off pitwall's recap found in the session's last message (W210), rather than its own block. */
 export const SPIN_OFF_RECAP_NOTE =
   "pitwall's recap picked this prompt out of the session's last message. Check it's the hand-off before you click.";

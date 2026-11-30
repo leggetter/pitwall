@@ -68,9 +68,11 @@ When a session finishes a piece of work and its user will carry on in a fresh co
 Continues session <this session's id>.
 ```
 
+Use the line only to carry on the same piece of work, in the same job, after a context refresh. A different work item, one that isn't this piece of work continued, gets an ordinary proposal without the line (a new session, with Start only), even when it follows from this one. The line is what tells pitwall a proposal is a continuation, and so makes Clear and continue its main button.
+
 pitwall then shows the card with **Clear and continue**, for a background job: on the user's click it types `/clear` into this job and then the prompt, as one message, so the job keeps its name and its pull requests. For any other session the card offers Start, a new session in the folder, with End session beside it. Either way nothing happens until the user clicks.
 
-- Give `folder:` as the repo's absolute path, and leave out `name:`.
+- Give `folder:` as the repo's absolute path, and leave out `name:`. A hand-off's job stays in the folder it already runs in, so Clear and continue ignores `folder:`; pitwall's card notes it when it differs, so name absolute paths in the prompt.
 - After the first line, say what to read and what to do next; the same rules as any prompt above apply.
 - The prompt can't start with `/` or `!`, and can't have invisible characters: pitwall won't type it. Starting with `Continues session` is fine.
 - If you don't know your own id, write an ordinary proposal without that line: it gets Start only.
