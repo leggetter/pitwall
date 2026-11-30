@@ -5,6 +5,7 @@
 // starts nothing when the lead's name has changed since (the review's F3). When the server has no
 // paragraph for that lead, the dialog says why and starts the worker without it.
 
+import { WORKER_RULE } from '../leads.js';
 import { leadBriefPath } from '../../../src/shared/protocol.js';
 import { NewSessionDialog, type NewSessionDialogProps } from './NewSessionDialog.js';
 import { BRIEF_LOADING, useWorkerBrief, WorkerBriefNotice } from './WorkerBrief.js';
@@ -20,7 +21,14 @@ export function StartWorkerDialog({ leadId, ...props }: StartWorkerDialogProps) 
   return (
     <NewSessionDialog
       {...props}
-      notice={<WorkerBriefNotice state={brief} />}
+      notice={
+        <>
+          <p className="worker-rule field-hint" data-worker-rule>
+            {WORKER_RULE}
+          </p>
+          <WorkerBriefNotice state={brief} />
+        </>
+      }
       waiting={brief.kind === 'loading' ? BRIEF_LOADING : undefined}
       lead={brief.kind === 'ok' ? { id: leadId, name: brief.leadName } : undefined}
     />

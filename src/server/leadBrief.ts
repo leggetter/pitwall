@@ -45,7 +45,7 @@ const ODD_CHARACTER = /(?! )\p{Zs}|\p{Co}|\p{Cn}/u;
  * every space as U+0020, so another session whose name only looks like the lead's, such as one with a
  * no-break space, counts as sharing it (the review's F4). Stricter than the relay's nameKey(), so it fails safe.
  */
-const lookAlikeKey = (name: string): string => name.normalize('NFKC').replace(/\p{Zs}/gu, ' ').toLowerCase();
+export const lookAlikeKey = (name: string): string => name.normalize('NFKC').replace(/\p{Zs}/gu, ' ').toLowerCase();
 
 /** The characters a lead's name may have in the paragraph: letters, digits and combining marks of any script, space, `.`, `_` and `-`, with at least one letter or digit (W226's review and fix check). */
 const LEAD_NAME_ALLOWED = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N}\p{M} ._-]+$/u;
@@ -89,6 +89,26 @@ export function leadNameProblem(snapshot: IndexSnapshot, lead: SessionSummary, l
       if (row.sessionId !== lead.sessionId || matching > 1) return shared;
     }
   }
+  return undefined;
+}
+
+/**
+ * Why a worker can't start under `name` (the security review's F1), or undefined: its paragraph tells it to
+ * SendMessage the lead's name, so a worker named the same as the lead, or as any running session, makes that
+ * address ambiguous (the relay refuses non-unique names, D8). Compared as lookAlikeKey(), among the lead, the
+ * listing's live sessions and the last `claude agents --json --all`'s rows with a pid.
+ */
+export function workerNameProblem(snapshot: IndexSnapshot | undefined, liveRows: readonly AgentRow[] | undefined, leadName: string, name: string | undefined): string | undefined {
+  if (name === undefined || name.trim() === '') return undefined;
+  const key = lookAlikeKey(name.trim());
+  const taken = `A running session is already named ${name.trim()}, so the worker’s report to its lead could reach the wrong one. Choose another name for the worker.`;
+  if (lookAlikeKey(leadName) === key) return `The worker can’t have the lead’s name (${leadName}): it would send its report to itself. Choose another name for the worker.`;
+  for (const group of snapshot?.groups ?? []) {
+    for (const other of group.sessions) {
+      if (other.alive && other.ended !== true && lookAlikeKey(other.name) === key) return taken;
+    }
+  }
+  for (const row of liveRows ?? []) if (row.pid !== undefined && lookAlikeKey(row.name) === key) return taken;
   return undefined;
 }
 

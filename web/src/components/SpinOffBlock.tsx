@@ -23,19 +23,24 @@ import { Alert } from './Alert.js';
 import { ExactText, hiddenNote, lengthNote } from './ApprovalCards.js';
 import { Button } from './Button.js';
 import { ScrollBox, useOverflowing } from './ScrollBox.js';
-import type { CheckedSpinOff } from './SpinOffCards.js';
+import { WorkerCardNote, type CheckedSpinOff } from './SpinOffCards.js';
 import '../supervisor.css';
 import './SpinOffCards.css';
 
 export interface SpinOffBlockCardProps {
   session: Pick<SessionSummary, 'sessionId' | 'name'>;
+  /** Whether the session is a lead you set, or a worker, for the card's "Worker: reports to…" note (W218 piece 3). */
+  trustedLead?: boolean | undefined;
+  isWorker?: boolean | undefined;
+  /** It shows as a lead you haven't confirmed: the note says Confirm as lead, not Make lead. */
+  unconfirmedLead?: boolean | undefined;
   spinOff: Extract<SpinOff, { kind: 'proposal' }>;
   settled?: SpinOffSettled | undefined;
   onStart: (checked: CheckedSpinOff) => void;
   onOpenSession?: ((sessionId: string) => void) | undefined;
 }
 
-export function SpinOffBlockCard({ session, spinOff, settled, onStart, onOpenSession }: SpinOffBlockCardProps) {
+export function SpinOffBlockCard({ session, spinOff, settled, trustedLead, isWorker, unconfirmedLead, onStart, onOpenSession }: SpinOffBlockCardProps) {
   const api = useContext(ApiContext);
   const ids = { heading: useId(), notes: useId() };
   const [busy, setBusy] = useState(false);
@@ -57,7 +62,7 @@ export function SpinOffBlockCard({ session, spinOff, settled, onStart, onOpenSes
       setError(outcome.error);
       return;
     }
-    onStart({ sessionId: session.sessionId, key: spinOff.key, from, cwd: outcome.cwd, prompt: outcome.prompt, ...(handoff ? { handoff: true } : {}), ...(outcome.name === undefined ? {} : { name: outcome.name }) });
+    onStart({ sessionId: session.sessionId, key: spinOff.key, from, cwd: outcome.cwd, prompt: outcome.prompt, ...(handoff ? { handoff: true } : {}), ...(outcome.reportsBack === true ? { reportsBack: true as const } : {}), ...(outcome.name === undefined ? {} : { name: outcome.name }) });
   };
 
   const startedName = settled?.how === 'started' ? (settled.name === undefined ? 'a new session' : plainText(settled.name)) : undefined;
@@ -67,6 +72,7 @@ export function SpinOffBlockCard({ session, spinOff, settled, onStart, onOpenSes
         <bdi>{handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
       </h4>
       <p className="approval-note">{handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE}</p>
+      <WorkerCardNote session={session} spinOff={spinOff} trustedLead={trustedLead === true} isWorker={isWorker === true} unconfirmedLead={unconfirmedLead === true} />
       <p className="approval-where">
         In <bdi className="approval-folder">{visibleString(spinOff.folder)}</bdi>
         {spinOff.name !== undefined && (

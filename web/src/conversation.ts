@@ -197,11 +197,11 @@ function asSpinOffBlock(value: unknown): NonNullable<ConversationEntry['spinOffs
   const { spinOff, lines, check } = value as Record<string, unknown>;
   if (typeof check !== 'string' || !/^[0-9a-f]{8}$/.test(check)) return undefined;
   if (typeof lines !== 'number' || !Number.isInteger(lines) || lines < 0 || typeof spinOff !== 'object' || spinOff === null) return undefined;
-  const { kind, key, folder, name, prompt, problem } = spinOff as Record<string, unknown>;
+  const { kind, key, folder, name, prompt, problem, reportsBack } = spinOff as Record<string, unknown>;
   if (typeof key !== 'string' || !SPIN_OFF_KEY.test(key)) return undefined;
   if (kind === 'unreadable' && typeof problem === 'string') return { lines, check, spinOff: { kind, key, problem } };
   if (kind === 'proposal' && typeof folder === 'string' && typeof prompt === 'string' && (name === undefined || typeof name === 'string')) {
-    return { lines, check, spinOff: { kind, key, folder, prompt, ...(name === undefined ? {} : { name }) } };
+    return { lines, check, spinOff: { kind, key, folder, prompt, ...(name === undefined ? {} : { name }), ...(reportsBack === true ? { reportsBack: true as const } : {}) } };
   }
   return undefined;
 }

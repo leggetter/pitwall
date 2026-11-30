@@ -29,6 +29,17 @@ describe('detectSpinOff', () => {
     expect(read(block('folder: ~', 'prompt:', 'Hi there.'))).not.toHaveProperty('name');
   });
 
+  it('reads an optional reports-back line, yes or no in any case (W218 piece 3)', () => {
+    expect(read(block('folder: /tmp/x', 'reports-back: yes', 'prompt: Go.'))).toMatchObject({ kind: 'proposal', reportsBack: true });
+    expect(read(block('folder: /tmp/x', 'Reports-Back:  YES ', 'name: x', 'prompt: Go.'))).toMatchObject({ reportsBack: true });
+    expect(read(block('folder: /tmp/x', 'reports-back: no', 'prompt: Go.'))).not.toHaveProperty('reportsBack');
+    expect(read(block('folder: /tmp/x', 'prompt: Go.'))).not.toHaveProperty('reportsBack');
+    // The line before prompt: only; after it, the prompt's own text.
+    expect(read(block('folder: /tmp/x', 'prompt: Go.', 'reports-back: yes'))).not.toHaveProperty('reportsBack');
+    // Another line's key changes with it, so a card for the old block isn't the new one.
+    expect((read(block('folder: /tmp/x', 'reports-back: yes', 'prompt: Go.')) as { key: string }).key).not.toBe((read(block('folder: /tmp/x', 'prompt: Go.')) as { key: string }).key);
+  });
+
   it('reads fields in any case and order, with blank lines between them', () => {
     expect(read(block('', 'Name: x', '', 'FOLDER: /tmp/x', 'Prompt:', '  indented line', ''))).toMatchObject({ folder: '/tmp/x', name: 'x', prompt: '  indented line' });
   });
@@ -97,8 +108,13 @@ describe('detectSpinOff', () => {
     });
 
     it('a line it doesn’t know, or a field twice', () => {
-      expect(problem(block('folder: /tmp/x', 'model: opus', 'prompt: Go.'))).toMatch(/isn’t folder: or name:/);
+      expect(problem(block('folder: /tmp/x', 'model: opus', 'prompt: Go.'))).toMatch(/isn’t folder:, name: or reports-back:/);
       expect(problem(block('folder: /tmp/x', 'folder: /tmp/y', 'prompt: Go.'))).toMatch(/folder: twice/);
+    });
+
+    it('a reports-back that is neither yes nor no, or given twice', () => {
+      expect(problem(block('folder: /tmp/x', 'reports-back: lead-7', 'prompt: Go.'))).toMatch(/reports-back: must be yes or no/);
+      expect(problem(block('folder: /tmp/x', 'reports-back: yes', 'reports-back: no', 'prompt: Go.'))).toMatch(/reports-back: twice/);
     });
 
     it('a relative folder', () => {

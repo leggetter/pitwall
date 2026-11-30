@@ -5,7 +5,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SPAWN_PATH, spinOffPath, spinOffSettlePath, type IndexSnapshot, type SessionSummary, type SpinOff } from '../../../src/shared/protocol.js';
+import { leadBriefPath, SPAWN_PATH, spinOffPath, spinOffSettlePath, workerStartedPath, type IndexSnapshot, type SessionSummary, type SpinOff } from '../../../src/shared/protocol.js';
 import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { AttachContext, type AttachEnv } from '../attach.js';
 import { shortenHome } from '../format.js';
@@ -50,6 +50,7 @@ interface Server {
 
 /** A fake pitwall: the check answers `check`, spawn starts STARTED, GETs a page of nothing. */
 function fakeServer(check: [number, unknown] = [200, { ok: true, cwd: DOCS, name: 'tidy-readme', prompt: PROMPT }]): Server {
+  const brief = { ok: true, leadId: ASKER_ID, leadName: 'export-work', text: 'Your lead is the session named "export-work".' };
   const posts: { url: string; body: unknown }[] = [];
   const fetch = vi.fn<FetchLike>(async (url, init) => {
     if (init.method === 'POST') {
@@ -59,6 +60,7 @@ function fakeServer(check: [number, unknown] = [200, { ok: true, cwd: DOCS, name
       if (url.includes('/spin-off/settle')) return new Response(JSON.stringify({ ok: true }), { status: 200 });
       return new Response(JSON.stringify({ ok: false, error: 'not in this test' }), { status: 409 });
     }
+    if (url === leadBriefPath(ASKER_ID)) return new Response(JSON.stringify(brief), { status: 200 });
     return new Response(JSON.stringify({ sessionId: 'x', entries: [] }), { status: 200 });
   });
   return { fetch, posts: () => posts };
@@ -213,5 +215,125 @@ describe('a spin-off proposal in Needs you', () => {
     renderAppShell();
     fireEvent.click(within(card()).getByRole('button', { name: 'Open session' }));
     expect(document.getElementById('session-view') ?? screen.getByRole('heading', { name: /export-work/, level: 2 })).toBeTruthy();
+  });
+});
+
+// W218 piece 3: a block's `reports-back: yes` makes the started session a worker of the session that proposed it.
+describe('a spin-off proposal that reports back', () => {
+  const WORKER: SpinOff = { ...PROPOSAL, reportsBack: true };
+  const CHECKED: [number, unknown] = [200, { ok: true, cwd: DOCS, name: 'tidy-readme', prompt: PROMPT, reportsBack: true }];
+  const leadSnap = (lead: boolean) =>
+    snapshot([group({ key: DEMO, label: 'demo-app', root: ROOT, sessions: [{ ...asker(WORKER), ...(lead ? { lead: { workers: [], marked: true as const, trusted: true as const } } : {}) }] })], { roots: [ROOT] });
+
+  it('says "Worker: reports to <lead> when done" when its session is a lead you set', () => {
+    renderAppShell(fakeServer(CHECKED), leadSnap(true));
+    expect(card().querySelector('[data-worker-note]')?.getAttribute('data-worker-note')).toBe('worker');
+    expect(card().querySelector('[data-worker-note]')?.textContent).toBe('Worker: reports to export-work when done.');
+  });
+
+  it('says why a session that isn’t a lead gets a plain session, and shows no note on a plain proposal', () => {
+    const { unmount } = renderAppShell(fakeServer(CHECKED), leadSnap(false));
+    expect(card().querySelector('[data-worker-note]')?.getAttribute('data-worker-note')).toBe('not-a-lead');
+    expect(card().querySelector('[data-worker-note]')?.textContent).toContain('isn’t a lead you set');
+    unmount();
+    renderAppShell();
+    expect(card().querySelector('[data-worker-note]')).toBeNull();
+  });
+
+  it('Start opens Start a worker… for the proposing session, which the spawn names as the lead, and links the worker', async () => {
+    const server = fakeServer(CHECKED);
+    renderAppShell(server, leadSnap(true));
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    await waitFor(() => expect(dialog().querySelector('[data-worker-brief="ok"]')).not.toBeNull());
+    expect(dialog().querySelector('[data-worker-rule]')?.textContent).toContain('sub-agent');
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toEqual({ cwd: DOCS, name: 'tidy-readme', prompt: PROMPT, lead: ASKER_ID, leadName: 'export-work' });
+    await waitFor(() => expect(server.posts().find((post) => post.url === workerStartedPath(ASKER_ID))?.body).toEqual({ shortId: STARTED.shortId }));
+  });
+
+  const snapOf = (extra: Partial<SessionSummary>, spinOff: SpinOff = WORKER) =>
+    snapshot([group({ key: DEMO, label: 'demo-app', root: ROOT, sessions: [{ ...asker(spinOff), ...extra }] })], { roots: [ROOT] });
+
+  it('says a worker can’t have workers, on the card and in the plain dialog, and links nothing', async () => {
+    const server = fakeServer(CHECKED);
+    renderAppShell(server, snapOf({ workerOf: { lead: '00000000-0000-4000-8000-000000163002', how: 'started' } }));
+    expect(card().querySelector('[data-worker-note]')?.getAttribute('data-worker-note')).toBe('is-a-worker');
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    expect(dialog().textContent).toContain('is a worker, so it can’t have workers');
+    expect(dialog().querySelector('[data-worker-rule]')).toBeNull();
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toEqual({ cwd: DOCS, name: 'tidy-readme', prompt: PROMPT });
+    expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
+  });
+
+  it('says Confirm as lead, not Make lead, for a session shown as a lead that you haven’t confirmed (the security review’s F3)', async () => {
+    renderAppShell(fakeServer(CHECKED), snapOf({ lead: { workers: [], marked: false } as unknown as SessionSummary['lead'] }));
+    const note = card().querySelector('[data-worker-note]');
+    expect(note?.getAttribute('data-worker-note')).toBe('unconfirmed-lead');
+    expect(note?.textContent).toContain('Confirm as lead');
+    expect(note?.textContent).not.toContain('Make lead');
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    expect(dialog().textContent).toContain('Confirm as lead');
+    expect(dialog().textContent).not.toContain('Make lead');
+  });
+
+  it('fixes the choice at the click: a lead unmarked while the dialog is open keeps it, with what was typed, and the worker is linked (the security review’s F2)', async () => {
+    const server = fakeServer(CHECKED);
+    const view = renderAppShell(server, leadSnap(true));
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(dialog().querySelector('[data-worker-brief="ok"]')).not.toBeNull());
+    fireEvent.change(field('First prompt'), { target: { value: 'Typed after the click.' } });
+    await view.update(leadSnap(false));
+    expect(dialog().querySelector('[data-worker-brief="ok"]')).not.toBeNull();
+    expect(field('First prompt').value).toBe('Typed after the click.');
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toMatchObject({ prompt: 'Typed after the click.', lead: ASKER_ID, leadName: 'export-work' });
+    await waitFor(() => expect(server.posts().find((post) => post.url === workerStartedPath(ASKER_ID))?.body).toEqual({ shortId: STARTED.shortId }));
+  });
+
+  it('links no worker when the spawn carried no lead, as when pitwall had no paragraph to show', async () => {
+    const server = fakeServer(CHECKED);
+    const base = server.fetch.getMockImplementation()!;
+    server.fetch.mockImplementation(async (url, init) =>
+      url === leadBriefPath(ASKER_ID) ? new Response(JSON.stringify({ ok: false, error: 'Another running session is also named export-work.' }), { status: 409 }) : base(url, init));
+    renderAppShell(server, leadSnap(true));
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(dialog().querySelector('[data-worker-brief="refused"]')).not.toBeNull());
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toEqual({ cwd: DOCS, name: 'tidy-readme', prompt: PROMPT });
+    expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
+  });
+
+  it('shows no worker note for a hand-off that says reports-back: yes, and Start begins a plain session', async () => {
+    const handoff: SpinOff = { ...WORKER, prompt: `Continues session ${ASKER_ID}.\n\nRead NOW.md` };
+    const server = fakeServer([200, { ok: true, cwd: DOCS, name: 'tidy-readme', prompt: `Continues session ${ASKER_ID}.\n\nRead NOW.md`, reportsBack: true }]);
+    renderAppShell(server, snapOf({ lead: { workers: [], marked: true, trusted: true } as SessionSummary['lead'] }, handoff));
+    expect(card().querySelector('[data-worker-note]')).toBeNull();
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start new session…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    expect(dialog().querySelector('[data-worker-rule]')).toBeNull();
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).not.toHaveProperty('lead');
+    expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
+  });
+
+  it('starts a plain session, with why, when its session isn’t a lead you set', async () => {
+    const server = fakeServer(CHECKED);
+    renderAppShell(server, leadSnap(false));
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    expect(dialog().textContent).toContain('isn’t a lead you set');
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toEqual({ cwd: DOCS, name: 'tidy-readme', prompt: PROMPT });
+    expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
   });
 });

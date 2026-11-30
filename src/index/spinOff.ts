@@ -8,6 +8,7 @@
 //   ```spin-off
 //   folder: ~/oss/demo-app
 //   name: fix-export-test
+//   reports-back: yes
 //   prompt:
 //   Fix the flaky export test in test/export.test.ts. …
 //   ```
@@ -15,8 +16,11 @@
 // - The opening fence is three or more backticks or tildes with the info string `spin-off`, any case;
 //   the closing fence the same character, at least as many, as CommonMark has it. A prompt with a
 //   fence of its own in it uses a longer one: four backticks around three.
-// - Before `prompt:`, only blank lines and `folder:` and `name:`, each once. `folder` is required,
+// - Before `prompt:`, only blank lines and `folder:`, `name:` and `reports-back:`, each once. `folder` is required,
 //   absolute or starting with `~/`, which is expanded to the home folder. `name` is optional.
+// - `reports-back:` is optional (W218 piece 3), `yes` or `no`: whether the new session reports back to the
+//   session that proposed it, as a worker of it. `yes` sets `reportsBack`; `no` or no line is today's
+//   spin-off. It names no session: the lead is always the proposing session, which the server resolves.
 // - Everything after `prompt:`, text on its own line included, is the prompt, blank lines at its
 //   start and end trimmed, and the fence's own indent taken off each line.
 //
@@ -42,7 +46,7 @@ export const SPIN_OFF_INFO = 'spin-off';
 // line of spaces, and a plain `(~{3,})` 18 s on one of tildes.
 const FENCE_OPEN = /^( {0,3})(?=(`{3,}|~{3,}))\2[ \t]*(?:([^\s`]+)[ \t]*)?$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
-const FIELD = /^(folder|name|prompt)\s*:\s?(.*)$/i;
+const FIELD = /^(folder|name|reports-back|prompt)\s*:\s?(.*)$/i;
 
 interface Block {
   /** The lines between the fences. */
@@ -140,7 +144,7 @@ function readBlock(block: Block, home: string): SpinOff {
     const line = lines[index]!;
     if (line.trim() === '') continue;
     const field = FIELD.exec(line.trim());
-    if (field === null) return unreadable('The block has a line before prompt: that isn’t folder: or name:.');
+    if (field === null) return unreadable('The block has a line before prompt: that isn’t folder:, name: or reports-back:.');
     const name = field[1]!.toLowerCase();
     if (fields.has(name)) return unreadable(`The block gives ${name}: twice.`);
     if (name === 'prompt') {
@@ -156,6 +160,8 @@ function readBlock(block: Block, home: string): SpinOff {
 
   const promptLines = [fields.get('prompt') ?? '', ...lines.slice(promptAt + 1)];
   if (promptLines[0]!.trim() === '') promptLines.shift();
+  const reports = fields.get('reports-back')?.toLowerCase();
+  if (reports !== undefined && reports !== 'yes' && reports !== 'no') return unreadable('The block’s reports-back: must be yes or no.');
   const prompt = trimBlankLines(promptLines).join('\n').trimEnd();
   if (prompt.trim() === '') return unreadable('The block’s prompt is empty.');
 
@@ -172,7 +178,7 @@ function readBlock(block: Block, home: string): SpinOff {
     if (hidden !== undefined) return unreadable(`The ${what} has a character that doesn’t show as itself on screen (${describeCodePoint(hidden.codePoint)}).`);
   }
   if (!path.isAbsolute(folder)) return unreadable('The folder isn’t an absolute path, or one that starts with ~/.');
-  return { kind: 'proposal', key, folder, ...(name === undefined || name === '' ? {} : { name }), prompt };
+  return { kind: 'proposal', key, folder, ...(name === undefined || name === '' ? {} : { name }), prompt, ...(reports === 'yes' ? { reportsBack: true as const } : {}) };
 }
 
 /**

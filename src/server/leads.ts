@@ -8,6 +8,9 @@
 //   - Start a worker… on a lead's actions menu: New session, then POST workerStartedPath() with the
 //     short id `claude --bg` reported; the link is written when the snapshot lists that job's session
 //     (expectWorker(), as W168's `continue` waits for a started session).
+//   - Start on a spin-off card (or a Conversation tab block) whose block says `reports-back: yes`, from a lead
+//     you set: the same Start a worker… dialog and POST workerStartedPath() as the menu's, for the session that
+//     proposed it (W218 piece 3).
 //   - Report to… on a session's actions menu: a link to a lead you pick.
 //   - Claude Code's `derived-from` entry with `via: "launch"` in a session's transcript (undocumented,
 //     spike 021 finding 2, read behind src/index/lineageSources.ts): the session was started with

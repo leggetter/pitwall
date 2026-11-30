@@ -12,6 +12,7 @@
 // - A list with headings: a region named "Proposed sessions", a <ul>, each card an <li> named by its <h4>.
 
 import { useContext, useId, useRef, useState } from 'react';
+import type { SessionSummary, SpinOff } from '../../../src/shared/protocol.js';
 import { visibleParts, visibleString } from '../../../src/shared/hiddenText.js';
 import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
@@ -25,6 +26,9 @@ import {
   SPIN_OFF_HANDOFF_START_NOTE,
   SPIN_OFF_RECAP_NOTE,
   SPIN_OFF_NOTE, SPIN_OFF_UNREADABLE, SPIN_OFF_UNREADABLE_NEXT, spinOffTitle,
+  leadStateOf,
+  workerCardNote,
+  type LeadState,
   type ListedSpinOff,
 } from '../spinOff.js';
 import { typedPromptNotes } from '../supervisor.js';
@@ -48,6 +52,40 @@ export interface CheckedSpinOff {
   prompt: string;
   /** It is the session's own hand-off (W168, W210), so its Start is noted as continuing it. */
   handoff?: boolean;
+  /** The server's word that the block asked for a worker that reports back (W218 piece 3): Start opens Start a worker… when `sessionId` is a lead you set. */
+  reportsBack?: true;
+}
+
+/**
+ * What a card says about a block's `reports-back: yes` (W218 piece 3): "Worker: reports to <lead> when
+ * done" when the proposing session is a lead you set, else why Start starts a plain session. Nothing
+ * for a plain spin-off or a hand-off. The lead is the proposing session, by its name here, as text.
+ */
+export function WorkerCardNote({ session, spinOff, trustedLead, isWorker, unconfirmedLead }: { session: Pick<SessionSummary, 'sessionId' | 'name'>; spinOff: SpinOff } & Partial<LeadState>) {
+  const note = workerCardNote(session.sessionId, spinOff, { trustedLead: trustedLead === true, isWorker: isWorker === true, unconfirmedLead: unconfirmedLead === true });
+  if (note === undefined) return null;
+  const name = <bdi>{plainText(session.name)}</bdi>;
+  return (
+    <p className="approval-note spin-off-worker" data-worker-note={note.kind}>
+      {note.kind === 'worker' ? (
+        <>
+          <strong>Worker:</strong> reports to {name} when done.
+        </>
+      ) : note.kind === 'not-a-lead' ? (
+        <>
+          <strong>Asks to report back</strong> to {name} when done, but {name} isn’t a lead you set, so Start begins a plain session. Choose Make lead on it first to start a worker.
+        </>
+      ) : note.kind === 'unconfirmed-lead' ? (
+        <>
+          <strong>Asks to report back</strong> to {name} when done, but you haven’t confirmed {name} as a lead, so Start begins a plain session. Choose Confirm as lead on it first to start a worker.
+        </>
+      ) : (
+        <>
+          <strong>Asks to report back</strong> to {name}, which is a worker itself and can’t have workers, so Start begins a plain session.
+        </>
+      )}
+    </p>
+  );
 }
 
 export interface SpinOffCardsProps {
@@ -103,7 +141,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
       setError(outcome.error);
       return;
     }
-    onStart({ sessionId: session.sessionId, key: spinOff.key, from, cwd: outcome.cwd, prompt: outcome.prompt, ...(isHandoffProposal(session, spinOff) ? { handoff: true } : {}), ...(outcome.name === undefined ? {} : { name: outcome.name }) });
+    onStart({ sessionId: session.sessionId, key: spinOff.key, from, cwd: outcome.cwd, prompt: outcome.prompt, ...(isHandoffProposal(session, spinOff) ? { handoff: true } : {}), ...(outcome.reportsBack === true ? { reportsBack: true as const } : {}), ...(outcome.name === undefined ? {} : { name: outcome.name }) });
   };
 
   const clear = async () => {
@@ -140,6 +178,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
         <>
           <p className="approval-note">{canClear ? SPIN_OFF_CLEAR_NOTE : handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE}</p>
           {spinOff.source === 'recap' && <p className="approval-note">{SPIN_OFF_RECAP_NOTE}</p>}
+          <WorkerCardNote session={session} spinOff={spinOff} {...leadStateOf(session)} />
           {/* The whole path, as it is: the page can't know the real home, so it never shortens it to ~. */}
           <p className="approval-where">
             In <bdi className="approval-folder">{visibleString(spinOff.folder)}</bdi>

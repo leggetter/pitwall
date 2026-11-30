@@ -66,6 +66,8 @@ export const SPIN_OFF_PROMPT = [
   'Run npm test in web/ when it’s done, and tell me what changed.',
 ].join('\n');
 export const SPIN_OFF: SpinOff = { kind: 'proposal', key: '5f1a0c7e9b3d2a41', folder: DEMO_APP_WEB, name: 'pitwall-test-spin-off', prompt: SPIN_OFF_PROMPT };
+/** The same proposal with the block's `reports-back: yes` line (W218 piece 3): a worker of the session that proposed it. */
+export const SPIN_OFF_WORKER: SpinOff = { ...SPIN_OFF, key: '2d8e4b6f1a903c75', reportsBack: true };
 /** In a hand-off's prompt, the made-up server answers Clear and continue with a timeout (W168). */
 export const CLEAR_TIMEOUT_MARKER = 'pitwall-test-clear-timeout';
 /**

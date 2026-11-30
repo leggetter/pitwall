@@ -147,7 +147,7 @@ export function spinOffCount(listed: readonly ListedSpinOff[], work: Work): numb
 }
 
 /** What a check came to: New session's prefill, or why not, in pitwall's words. */
-export type SpinOffOutcome = { kind: 'checked'; cwd: string; name?: string; prompt: string } | { kind: 'failed'; error: string };
+export type SpinOffOutcome = { kind: 'checked'; cwd: string; name?: string; prompt: string; reportsBack?: true } | { kind: 'failed'; error: string };
 
 export const SPIN_OFF_UNEXPECTED = "pitwall didn't check the proposal: it didn't answer as expected.";
 
@@ -156,7 +156,7 @@ function asCheck(body: unknown): SpinOffCheck | undefined {
   if (body.ok === false && typeof body.error === 'string') return { ok: false, error: body.error };
   if (body.ok !== true || typeof body.cwd !== 'string' || typeof body.prompt !== 'string') return undefined;
   if (body.name !== undefined && typeof body.name !== 'string') return undefined;
-  return { ok: true, cwd: body.cwd, prompt: body.prompt, ...(typeof body.name === 'string' ? { name: body.name } : {}) };
+  return { ok: true, cwd: body.cwd, prompt: body.prompt, ...(typeof body.name === 'string' ? { name: body.name } : {}), ...(body.reportsBack === true ? { reportsBack: true as const } : {}) };
 }
 
 /** Asks the server to check `sessionId`'s proposal `key` before New session opens with it. Never rejects. */
@@ -167,7 +167,7 @@ export async function checkSpinOff(api: ApiClient, sessionId: string, key: strin
   const body = asCheck(result.body);
   if (body === undefined) return { kind: 'failed', error: SPIN_OFF_UNEXPECTED };
   if (!body.ok) return { kind: 'failed', error: body.error };
-  return { kind: 'checked', cwd: body.cwd, prompt: body.prompt, ...(body.name === undefined ? {} : { name: body.name }) };
+  return { kind: 'checked', cwd: body.cwd, prompt: body.prompt, ...(body.name === undefined ? {} : { name: body.name }), ...(body.reportsBack === true ? { reportsBack: true as const } : {}) };
 }
 
 /** The card's heading: the session that asked, by name. */
@@ -182,6 +182,54 @@ export const SPIN_OFF_NOTE = 'Start opens New session filled in with this, to re
 /** Under the heading of one pitwall couldn't read: why, then what to do. */
 export const SPIN_OFF_UNREADABLE = "pitwall found a proposal it won't show:";
 export const SPIN_OFF_UNREADABLE_NEXT = 'Open the session to read it, or ask it to propose it again.';
+
+// --- A worker that reports back (W218 piece 3) ------------------------------------------------------
+
+/** What a card says about a block's `reports-back: yes`: undefined for a plain spin-off or a hand-off, else which of the three it comes to. */
+export type WorkerCardNote = { kind: 'worker' } | { kind: 'not-a-lead' } | { kind: 'unconfirmed-lead' } | { kind: 'is-a-worker' };
+
+/**
+ * Whether the proposal asks for a worker of the session that proposed it, and whether that session can
+ * have one (it is a lead you set, by `lead.trusted`). The server decides again when it starts: the
+ * lead is always the proposing session, resolved through its trusted tree, never a name in the block.
+ */
+export function workerCardNote(sessionId: string, spinOff: SpinOff, state: LeadState): WorkerCardNote | undefined {
+  if (spinOff.kind !== 'proposal' || spinOff.reportsBack !== true || isOwnHandoff(sessionId, spinOff)) return undefined;
+  return { kind: workerStartKind(state) };
+}
+
+/**
+ * Which of the four a proposing session comes to, for a block that asks for a worker. AppShell decides it
+ * once, when Start is clicked, and keeps it (the security review's F2), so the dialog doesn't change under
+ * what's typed if the lead is unmarked or drops out while it's open.
+ */
+export function workerStartKind(state: LeadState): WorkerCardNote['kind'] {
+  if (state.isWorker) return 'is-a-worker';
+  if (state.trustedLead) return 'worker';
+  return state.unconfirmedLead ? 'unconfirmed-lead' : 'not-a-lead';
+}
+
+/** Why Start begins a plain session for a block that asked to report back, after the proposing session's name (the plain New session's warning). */
+export const WORKER_NOT_STARTED: Record<Exclude<WorkerCardNote['kind'], 'worker'>, string> = {
+  'not-a-lead': 'isn’t a lead you set, so it can’t have workers. Choose Make lead on it first',
+  'unconfirmed-lead': 'shows as a lead, but you haven’t confirmed it, so it can’t have workers yet. Choose Confirm as lead on it first',
+  'is-a-worker': 'is a worker, so it can’t have workers',
+};
+
+/** What a card needs to know about the proposing session: whether it is a lead you set (`lead.trusted`), or a worker. */
+export interface LeadState {
+  trustedLead: boolean;
+  isWorker: boolean;
+  /** It shows as a lead, but you haven't confirmed it (`lead.trusted` isn't true): its menu offers Confirm as lead. */
+  unconfirmedLead: boolean;
+}
+
+/** `session`'s LeadState, from the snapshot. */
+export const leadStateOf = (session: Pick<SessionSummary, 'lead' | 'workerOf'> | undefined): LeadState => ({
+  trustedLead: session?.lead?.trusted === true,
+  isWorker: session?.workerOf !== undefined,
+  unconfirmedLead: session?.lead !== undefined && session.lead.trusted !== true,
+});
 
 // --- Clear and continue (W168) -----------------------------------------------------------------------
 

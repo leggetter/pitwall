@@ -49,6 +49,10 @@ export interface AskedYou {
  * Nothing starts from it: the card in Needs you opens New session filled in, after the server checks
  * it as the supervisor's spawn_session is checked (spinOffPath()).
  * - 'proposal': the block as read. `folder` is absolute, `~` expanded to the home folder.
+ * - `reportsBack` (W218 piece 3): the block's optional `reports-back: yes` line, which asks for the new
+ *   session to start as a worker of the session that proposed it, so it reports back. A flag, never a name:
+ *   the lead is always the proposing session, which the server resolves through its trusted tree when the
+ *   proposal is started (the spawn route's `lead`), and the paragraph the worker gets is the server's.
  * - 'unreadable': a block pitwall found but won't show, with why, in pitwall's own words, never the
  *   session's text: a field over its limit, a hidden character, a line it doesn't know, no folder or
  *   no prompt.
@@ -59,7 +63,7 @@ export interface AskedYou {
  * text; its `folder` is the session's own and it is that session's hand-off (isOwnHandoff()).
  */
 export type SpinOff =
-  | { kind: 'proposal'; key: string; folder: string; name?: string; prompt: string; source?: 'recap'; settled?: SpinOffSettled }
+  | { kind: 'proposal'; key: string; folder: string; name?: string; prompt: string; source?: 'recap'; reportsBack?: true; settled?: SpinOffSettled }
   | { kind: 'unreadable'; key: string; problem: string; settled?: SpinOffSettled };
 
 /**
@@ -103,7 +107,7 @@ export const SPIN_OFF_FOLDER_MAX = 1024;
 export const SPIN_OFF_NAME_MAX = 64;
 
 /** The answer to a POST to spinOffPath() (W163): the proposal as checked, to fill New session in with, or why it can't start. */
-export type SpinOffCheck = { ok: true; cwd: string; name?: string; prompt: string } | { ok: false; error: string };
+export type SpinOffCheck = { ok: true; cwd: string; name?: string; prompt: string; reportsBack?: true } | { ok: false; error: string };
 
 /**
  * Check a session's spin-off proposal before New session opens with it (W163): the server takes the
