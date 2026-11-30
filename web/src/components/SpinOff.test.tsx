@@ -253,6 +253,78 @@ describe('a spin-off proposal that reports back', () => {
     await waitFor(() => expect(server.posts().find((post) => post.url === workerStartedPath(ASKER_ID))?.body).toEqual({ shortId: STARTED.shortId }));
   });
 
+  const snapOf = (extra: Partial<SessionSummary>, spinOff: SpinOff = WORKER) =>
+    snapshot([group({ key: DEMO, label: 'demo-app', root: ROOT, sessions: [{ ...asker(spinOff), ...extra }] })], { roots: [ROOT] });
+
+  it('says a worker can’t have workers, on the card and in the plain dialog, and links nothing', async () => {
+    const server = fakeServer(CHECKED);
+    renderAppShell(server, snapOf({ workerOf: { lead: '00000000-0000-4000-8000-000000163002', how: 'started' } }));
+    expect(card().querySelector('[data-worker-note]')?.getAttribute('data-worker-note')).toBe('is-a-worker');
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    expect(dialog().textContent).toContain('is a worker, so it can’t have workers');
+    expect(dialog().querySelector('[data-worker-rule]')).toBeNull();
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toEqual({ cwd: DOCS, name: 'tidy-readme', prompt: PROMPT });
+    expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
+  });
+
+  it('says Confirm as lead, not Make lead, for a session shown as a lead that you haven’t confirmed (the security review’s F3)', async () => {
+    renderAppShell(fakeServer(CHECKED), snapOf({ lead: { workers: [], marked: false } as unknown as SessionSummary['lead'] }));
+    const note = card().querySelector('[data-worker-note]');
+    expect(note?.getAttribute('data-worker-note')).toBe('unconfirmed-lead');
+    expect(note?.textContent).toContain('Confirm as lead');
+    expect(note?.textContent).not.toContain('Make lead');
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    expect(dialog().textContent).toContain('Confirm as lead');
+    expect(dialog().textContent).not.toContain('Make lead');
+  });
+
+  it('fixes the choice at the click: a lead unmarked while the dialog is open keeps it, with what was typed, and the worker is linked (the security review’s F2)', async () => {
+    const server = fakeServer(CHECKED);
+    const view = renderAppShell(server, leadSnap(true));
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(dialog().querySelector('[data-worker-brief="ok"]')).not.toBeNull());
+    fireEvent.change(field('First prompt'), { target: { value: 'Typed after the click.' } });
+    await view.update(leadSnap(false));
+    expect(dialog().querySelector('[data-worker-brief="ok"]')).not.toBeNull();
+    expect(field('First prompt').value).toBe('Typed after the click.');
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toMatchObject({ prompt: 'Typed after the click.', lead: ASKER_ID, leadName: 'export-work' });
+    await waitFor(() => expect(server.posts().find((post) => post.url === workerStartedPath(ASKER_ID))?.body).toEqual({ shortId: STARTED.shortId }));
+  });
+
+  it('links no worker when the spawn carried no lead, as when pitwall had no paragraph to show', async () => {
+    const server = fakeServer(CHECKED);
+    const base = server.fetch.getMockImplementation()!;
+    server.fetch.mockImplementation(async (url, init) =>
+      url === leadBriefPath(ASKER_ID) ? new Response(JSON.stringify({ ok: false, error: 'Another running session is also named export-work.' }), { status: 409 }) : base(url, init));
+    renderAppShell(server, leadSnap(true));
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(dialog().querySelector('[data-worker-brief="refused"]')).not.toBeNull());
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toEqual({ cwd: DOCS, name: 'tidy-readme', prompt: PROMPT });
+    expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
+  });
+
+  it('shows no worker note for a hand-off that says reports-back: yes, and Start begins a plain session', async () => {
+    const handoff: SpinOff = { ...WORKER, prompt: `Continues session ${ASKER_ID}.\n\nRead NOW.md` };
+    const server = fakeServer([200, { ok: true, cwd: DOCS, name: 'tidy-readme', prompt: `Continues session ${ASKER_ID}.\n\nRead NOW.md`, reportsBack: true }]);
+    renderAppShell(server, snapOf({ lead: { workers: [], marked: true, trusted: true } as SessionSummary['lead'] }, handoff));
+    expect(card().querySelector('[data-worker-note]')).toBeNull();
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start new session…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    expect(dialog().querySelector('[data-worker-rule]')).toBeNull();
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).not.toHaveProperty('lead');
+    expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
+  });
+
   it('starts a plain session, with why, when its session isn’t a lead you set', async () => {
     const server = fakeServer(CHECKED);
     renderAppShell(server, leadSnap(false));

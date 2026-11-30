@@ -316,8 +316,8 @@ export const workerBriefOf = (api: Pick<ApiClient, 'get'>, workerId: string, sig
 /** New session's label over the paragraph from Start a worker…. */
 export const BRIEF_LABEL = 'Added after your prompt';
 /**
- * The rule, shown where work is split (W218 piece 3): Start a worker…'s New session, and the spin-off card
- * that asks for a worker. The pitwall skill teaches sessions the same four-way rule.
+ * The rule, shown where work is split (W218 piece 3): Start a worker…'s New session, which a spin-off
+ * card's Start opens for a block that asks for a worker (the card's own note says only who it reports to). The pitwall skill teaches sessions the same four-way rule.
  */
 export const WORKER_RULE =
   'A worker fits work that outlives the lead’s turn, needs its own context, repo or worktree, or that you will steer yourself. If the lead needs the result back in its own context, a sub-agent fits better.';

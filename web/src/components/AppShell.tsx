@@ -120,7 +120,7 @@ import { ApiContext } from '../api.js';
 import { flaggedText, flagSession, UNDO_FLAG, unflaggedText, unflagSession } from '../flags.js';
 import { dismissedToast, dismissPr, UNDO_DISMISS, undismissedToast, undismissPr } from '../prDismiss.js';
 import { dropOldMarks, snoozedToast, snoozeSession, UNDO_SNOOZE, unsnoozeSession, wokenText } from '../snooze.js';
-import type { PullRequestRelation, PullRequestSummary, SessionSummary } from '../../../src/shared/protocol.js';
+import type { PullRequestRelation, PullRequestSummary, SessionSummary, SpawnRequest } from '../../../src/shared/protocol.js';
 import {
   composeWork,
   countNeeds,
@@ -164,7 +164,7 @@ import { PaneFillContext, usePaneFill } from '../paneFill.js';
 import { createSessionPaneWidthStore } from '../sessionPaneWidth.js';
 import { relayAlertText } from '../relay.js';
 import { tabAttention, tabGroups, writeStoredTab } from '../rootTabs.js';
-import { clearedText, leadStateOf, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs } from '../spinOff.js';
+import { clearedText, leadStateOf, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs, WORKER_NOT_STARTED, workerStartKind, type WorkerCardNote } from '../spinOff.js';
 import {
   browserNavigation,
   findGroup,
@@ -338,6 +338,9 @@ const spinOffSubtitle = (from: string) => (
     Starts a background session with <code>claude --bg</code>, as <bdi>{from}</bdi> proposed. Read the prompt and change anything before you start it.
   </>
 );
+
+/** A proposal's Start, with which of the four a `reports-back: yes` block came to when Start was clicked (the security review's F2). */
+type StartingSpinOff = CheckedSpinOff & { workerKind?: WorkerCardNote['kind'] };
 
 export interface AppShellProps {
   view: ConnectionView;
@@ -513,7 +516,10 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   const spinOffs = useMemo(() => openSpinOffs(groups, dismissedSpinOffs.set), [groups, dismissedSpinOffs.set]);
   const tabSpinOffs = useMemo(() => openSpinOffs(shownGroups, dismissedSpinOffs.set), [shownGroups, dismissedSpinOffs.set]);
   // Start on a proposal, once the server has checked it: New session, filled in with it.
-  const [spinOffStart, setSpinOffStart] = useState<CheckedSpinOff>();
+  const [spinOffStart, setSpinOffStart] = useState<StartingSpinOff>();
+  // Start on a card or in a conversation: which of the four a `reports-back: yes` block comes to is fixed now, at the click.
+  const startSpinOff = (checked: CheckedSpinOff) =>
+    setSpinOffStart({ ...checked, ...(checked.reportsBack === true && checked.handoff !== true ? { workerKind: workerStartKind(leadStateOf(everyListedById.get(checked.sessionId)?.session)) } : {}) });
   const selectedGroup = findGroup(groups, selection);
   // Groups hidden from the repo list, under these roots, whether or not they're in the snapshot (W35).
   // The repo list shows the open tab's.
@@ -1718,7 +1724,7 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   const needsYouNotices =
     tabSpinOffs.length > 0 || approvals > 0 ? (
       <>
-        <SpinOffCards items={tabSpinOffs} onStart={setSpinOffStart} onDismiss={dismissedSpinOffs.dismiss}
+        <SpinOffCards items={tabSpinOffs} onStart={startSpinOff} onDismiss={dismissedSpinOffs.dismiss}
           onOpen={(sessionId) => openSession(sessionId)}
           onCleared={(sessionId, key, from) => {
             // The job has its new session and the prompt: the card goes, as a started one does (W168).
@@ -2064,7 +2070,7 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
       recaps={snapshot?.recaps}
       leads={leadsOf(session)}
       conversationAsk={conversationAsk?.sessionId === session.sessionId ? conversationAsk.n : undefined}
-      spinOffs={api ? { onStart: setSpinOffStart, onOpenSession: (sessionId) => openSession(sessionId) } : undefined}
+      spinOffs={api ? { onStart: startSpinOff, onOpenSession: (sessionId) => openSession(sessionId) } : undefined}
       backLabel={hiddenIn === undefined ? backLabel : undefined}
       prs={{
         owned: work.owned.get(session.sessionId) ?? [],
@@ -2392,23 +2398,25 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
 
       {spinOffStart && snapshot && (() => {
         // A block's `reports-back: yes` (W218 piece 3): Start opens Start a worker… for the session that proposed it,
-        // when that session is a lead you set; the server checks that again and writes its own paragraph. Otherwise a
-        // plain session, with why.
-        const proposer = leadStateOf(everyListedById.get(spinOffStart.sessionId)?.session);
-        const asWorker = spinOffStart.reportsBack === true && proposer.trustedLead && !proposer.isWorker;
+        // when that session was a lead you set when you clicked Start; the server checks that again and writes its own
+        // paragraph. Otherwise a plain session, with why. Decided once, at the click (startSpinOff), so the dialog
+        // doesn't change under what's typed (the security review's F2).
+        const workerKind = spinOffStart.workerKind;
+        const asWorker = workerKind === 'worker';
         const props = {
           snapshot: dialogSnapshot ?? snapshot,
           tab,
           prefill: { cwd: spinOffStart.cwd, prompt: spinOffStart.prompt, ...(spinOffStart.name === undefined ? {} : { name: spinOffStart.name }) },
           subtitle: spinOffSubtitle(spinOffStart.from),
           onClose: () => setSpinOffStart(undefined),
-          onStarted: (session: StartedSession) => {
+          onStarted: (session: StartedSession, request: SpawnRequest) => {
             // Started: its card goes, as a dismissed one does. A hand-off's session continues the old one (W168): the server records it.
             if (api && spinOffStart.handoff === true) {
               void noteContinued(api, spinOffStart.sessionId, session.shortId);
             }
             // A worker is linked to its lead as Start a worker…'s is: the server links it once a snapshot lists the job.
-            if (api && asWorker) {
+            // Only when the request carried the lead: a refused paragraph starts a plain session, which isn't linked.
+            if (api && asWorker && request.lead === spinOffStart.sessionId) {
               const lead = spinOffStart;
               void workerStarted(api, lead.sessionId, session.shortId).then((error) => {
                 if (error !== undefined) toasts.show({ tone: 'error', key: leadKey(lead.sessionId), message: error });
@@ -2426,8 +2434,8 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
           <NewSessionDialog
             key={key}
             {...props}
-            {...(spinOffStart.reportsBack === true
-              ? { notice: <Alert tone="warning">{plainText(spinOffStart.from)} {proposer.isWorker ? 'is a worker, so it can’t have workers' : 'isn’t a lead you set, so it can’t have workers'}. This starts a plain session that won’t report back.</Alert> }
+            {...(workerKind !== undefined
+              ? { notice: <Alert tone="warning">{plainText(spinOffStart.from)} {WORKER_NOT_STARTED[workerKind]}. This starts a plain session that won’t report back.</Alert> }
               : {})}
           />
         );

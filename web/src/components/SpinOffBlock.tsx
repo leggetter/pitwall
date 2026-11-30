@@ -32,13 +32,15 @@ export interface SpinOffBlockCardProps {
   /** Whether the session is a lead you set, or a worker, for the card's "Worker: reports to…" note (W218 piece 3). */
   trustedLead?: boolean | undefined;
   isWorker?: boolean | undefined;
+  /** It shows as a lead you haven't confirmed: the note says Confirm as lead, not Make lead. */
+  unconfirmedLead?: boolean | undefined;
   spinOff: Extract<SpinOff, { kind: 'proposal' }>;
   settled?: SpinOffSettled | undefined;
   onStart: (checked: CheckedSpinOff) => void;
   onOpenSession?: ((sessionId: string) => void) | undefined;
 }
 
-export function SpinOffBlockCard({ session, spinOff, settled, trustedLead, isWorker, onStart, onOpenSession }: SpinOffBlockCardProps) {
+export function SpinOffBlockCard({ session, spinOff, settled, trustedLead, isWorker, unconfirmedLead, onStart, onOpenSession }: SpinOffBlockCardProps) {
   const api = useContext(ApiContext);
   const ids = { heading: useId(), notes: useId() };
   const [busy, setBusy] = useState(false);
@@ -70,7 +72,7 @@ export function SpinOffBlockCard({ session, spinOff, settled, trustedLead, isWor
         <bdi>{handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
       </h4>
       <p className="approval-note">{handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE}</p>
-      <WorkerCardNote session={session} spinOff={spinOff} trustedLead={trustedLead === true} isWorker={isWorker === true} />
+      <WorkerCardNote session={session} spinOff={spinOff} trustedLead={trustedLead === true} isWorker={isWorker === true} unconfirmedLead={unconfirmedLead === true} />
       <p className="approval-where">
         In <bdi className="approval-folder">{visibleString(spinOff.folder)}</bdi>
         {spinOff.name !== undefined && (

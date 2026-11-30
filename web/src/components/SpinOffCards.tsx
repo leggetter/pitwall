@@ -61,8 +61,8 @@ export interface CheckedSpinOff {
  * done" when the proposing session is a lead you set, else why Start starts a plain session. Nothing
  * for a plain spin-off or a hand-off. The lead is the proposing session, by its name here, as text.
  */
-export function WorkerCardNote({ session, spinOff, trustedLead, isWorker }: { session: Pick<SessionSummary, 'sessionId' | 'name'>; spinOff: SpinOff } & Partial<LeadState>) {
-  const note = workerCardNote(session.sessionId, spinOff, { trustedLead: trustedLead === true, isWorker: isWorker === true });
+export function WorkerCardNote({ session, spinOff, trustedLead, isWorker, unconfirmedLead }: { session: Pick<SessionSummary, 'sessionId' | 'name'>; spinOff: SpinOff } & Partial<LeadState>) {
+  const note = workerCardNote(session.sessionId, spinOff, { trustedLead: trustedLead === true, isWorker: isWorker === true, unconfirmedLead: unconfirmedLead === true });
   if (note === undefined) return null;
   const name = <bdi>{plainText(session.name)}</bdi>;
   return (
@@ -74,6 +74,10 @@ export function WorkerCardNote({ session, spinOff, trustedLead, isWorker }: { se
       ) : note.kind === 'not-a-lead' ? (
         <>
           <strong>Asks to report back</strong> to {name} when done, but {name} isn’t a lead you set, so Start begins a plain session. Choose Make lead on it first to start a worker.
+        </>
+      ) : note.kind === 'unconfirmed-lead' ? (
+        <>
+          <strong>Asks to report back</strong> to {name} when done, but you haven’t confirmed {name} as a lead, so Start begins a plain session. Choose Confirm as lead on it first to start a worker.
         </>
       ) : (
         <>

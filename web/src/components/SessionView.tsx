@@ -634,6 +634,7 @@ export function SessionView({
   // For a block's "Worker: reports to…" note (W218 piece 3): whether this session is a lead you set, or a worker.
   const spinTrustedLead = session.lead?.trusted === true;
   const spinIsWorker = session.workerOf !== undefined;
+  const spinUnconfirmedLead = session.lead !== undefined && session.lead.trusted !== true;
   const proposed = session.spinOff;
   const proposedKey = proposed?.key;
   const settledNow = proposed?.kind === 'proposal' ? proposed.settled : undefined;
@@ -650,6 +651,7 @@ export function SessionView({
           session={{ sessionId: spinSessionId, name: spinSessionName }}
           trustedLead={spinTrustedLead}
           isWorker={spinIsWorker}
+          unconfirmedLead={spinUnconfirmedLead}
           spinOff={block}
           settled={proposedKey === block.key ? settled : undefined}
           onStart={(checked) => spinOffsRef.current?.onStart(checked)}
@@ -658,7 +660,7 @@ export function SessionView({
       ),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasSpinOffs, spinSessionId, spinSessionName, spinTrustedLead, spinIsWorker, proposedKey, settledHow, settledAt, settledSession, settledName]);
+  }, [hasSpinOffs, spinSessionId, spinSessionName, spinTrustedLead, spinIsWorker, spinUnconfirmedLead, proposedKey, settledHow, settledAt, settledSession, settledName]);
   const conversationStatus = conversation.state.status;
   // The same link followed in this tab while the session is open (W220, ownLinks.ts): the Conversation tab, at the newest card.
   // Also when the view is shown again: a view kept hidden in another root tab (W38) ignores popstate, and the link that

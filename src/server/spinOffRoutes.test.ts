@@ -143,6 +143,14 @@ describe('POST conversationSpinOffPath()', () => {
     expect((await check()).json).toEqual({ ok: true, cwd: repo, prompt: 'Tidy the README.', reportsBack: true });
   });
 
+  it('drops reportsBack for the session’s own hand-off, which continues the session rather than being its worker', async () => {
+    const handoff = block({ reportsBack: true, prompt: `Continues session ${ID}.\n\nRead NOW.md.` });
+    const check = scanning([page([entry([{ spinOff: handoff, lines: 3, check: 'aaaaaaaa' }])])]);
+    const answer = (await check()).json;
+    expect(answer).toMatchObject({ ok: true });
+    expect(answer).not.toHaveProperty('reportsBack');
+  });
+
   it('answers 409 for a key that no message has now, or a block that changed', async () => {
     const changed = scanning([page([entry([{ spinOff: block({ key: 'fedcba9876543210' }), lines: 3, check: 'aaaaaaaa' }])])]);
     expect(await changed()).toMatchObject({ status: 409, json: { ok: false, error: expect.stringMatching(/isn’t in the session/) } });

@@ -16,7 +16,7 @@
 // - The opening fence is three or more backticks or tildes with the info string `spin-off`, any case;
 //   the closing fence the same character, at least as many, as CommonMark has it. A prompt with a
 //   fence of its own in it uses a longer one: four backticks around three.
-// - Before `prompt:`, only blank lines and `folder:` and `name:`, each once. `folder` is required,
+// - Before `prompt:`, only blank lines and `folder:`, `name:` and `reports-back:`, each once. `folder` is required,
 //   absolute or starting with `~/`, which is expanded to the home folder. `name` is optional.
 // - `reports-back:` is optional (W218 piece 3), `yes` or `no`: whether the new session reports back to the
 //   session that proposed it, as a worker of it. `yes` sets `reportsBack`; `no` or no line is today's

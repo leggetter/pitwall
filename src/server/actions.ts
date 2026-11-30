@@ -114,6 +114,7 @@ import { isClaudeCommand } from './claudeCommands.js';
 import { childEnvironment, runCommand, type CommandResult, type RunCommand } from './command.js';
 import type { RecentSpawns } from './recentSpawns.js';
 import { resolveSession } from './sessions.js';
+import { workerNameProblem } from './leadBrief.js';
 import { launchWork, type SessionLaunches } from './sessionLaunches.js';
 import { withSkill } from './profiles.js';
 import { pluginDirArgs, pluginDirOf } from './pluginDir.js';
@@ -826,7 +827,7 @@ function isResumable(session: SessionSummary): boolean {
 }
 
 export function createResumeRunner(
-  indexer: Pick<Indexer, 'latest' | 'pollSoon' | 'noteRestart'>,
+  indexer: Pick<Indexer, 'latest' | 'pollSoon' | 'noteRestart' | 'liveRows'>,
   options: Omit<ActionOptions, 'resumer' | 'slots'> & { slots: CommandSlots; limiter: Pick<SpawnLimiter, 'countStart'> },
 ): ResumeRunner {
   const run = options.run ?? runCommand;
@@ -1009,7 +1010,7 @@ export const LOOKUP_ERRORS = {
  * Adds the spawn, stop, remove and resume routes. Call it after the /api/*
  * checks and before the /api/* catch-all, as ServerInternals.routes does.
  */
-export function registerActions(app: Hono, indexer: Pick<Indexer, 'latest' | 'pollSoon' | 'noteRestart'>, options: ActionOptions = {}): void {
+export function registerActions(app: Hono, indexer: Pick<Indexer, 'latest' | 'pollSoon' | 'noteRestart' | 'liveRows'>, options: ActionOptions = {}): void {
   const run = options.run ?? runCommand;
   const claudeBin = options.claudeBin ?? 'claude';
   const timeoutMs = options.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
@@ -1059,6 +1060,9 @@ export function registerActions(app: Hono, indexer: Pick<Indexer, 'latest' | 'po
         if (leadName !== brief.leadName) {
           return spawnResult(c, { ok: false, error: `The lead’s name is ${brief.leadName} now, not the name the dialog showed, so nothing started. Open Start a worker… again to see the paragraph pitwall would add.` }, 409);
         }
+        // The worker's own name must not be the lead's or a running session's (the security review's F1): the paragraph addresses the lead by name.
+        const nameProblem = workerNameProblem(snapshot, indexer.liveRows?.(), brief.leadName, spawn.name);
+        if (nameProblem !== undefined) return spawnResult(c, { ok: false, error: nameProblem }, 409);
         spawn = { ...spawn, brief: brief.text };
       }
       const started = await spawner.start(spawn);
