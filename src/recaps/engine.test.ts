@@ -572,13 +572,24 @@ describe('kept across restarts (W132)', () => {
     expect(store.current().size).toBe(0);
   });
 
-  it("counts kept recaps it couldn't use in the log, never their text, and makes those sessions new ones", async () => {
+  it("counts kept recaps from another version, and those it couldn't use, in the log, never their text (W229)", async () => {
     const logs: string[] = [];
+    const counted = (ignored: number, otherVersion: number): string[] => {
+      const lines: string[] = [];
+      harness({ recapStore: { load: () => ({ recaps: new Map(), ignored, otherVersion, expired: 1 }), save: () => undefined, remove: () => undefined }, log: (message) => lines.push(message) });
+      return lines;
+    };
+    expect(counted(0, 0)).toEqual([]);
+    expect(counted(0, 1)).toEqual(["1 kept recap is from another version of pitwall, so it isn't used; that session gets a new recap when it's next recapped, not at startup."]);
+    expect(counted(1, 0)).toEqual(["ignored 1 kept recap pitwall couldn't use; that session gets a new recap when it's next recapped, not at startup."]);
     const h = harness({
-      recapStore: { load: () => ({ recaps: new Map(), ignored: 2, expired: 1 }), save: () => undefined, remove: () => undefined },
+      recapStore: { load: () => ({ recaps: new Map(), ignored: 2, otherVersion: 37, expired: 1 }), save: () => undefined, remove: () => undefined },
       log: (message) => logs.push(message),
     });
-    expect(logs).toEqual(["ignored 2 kept recaps pitwall couldn't use; those sessions get new ones."]);
+    expect(logs).toEqual([
+      "37 kept recaps are from another version of pitwall, so they aren't used; each of those sessions gets a new one when it's next recapped, not at startup.",
+      "ignored 2 kept recaps pitwall couldn't use; each of those sessions gets a new one when it's next recapped, not at startup.",
+    ]);
     h.start();
     await h.poll([h.add(A)]);
     expect(h.calls).toHaveLength(1);
@@ -1378,7 +1389,7 @@ describe("the picture and the session's PRs (W150)", () => {
       const fields =
         why === 'no picture' ? beforeW150 : why === 'no plan items' ? keptOf({ ...answer({ plan: 'M2 of the export, on W2' }), items: undefined }) : why === 'no done' ? beforeW189 : keptOf(answer());
       const kept: SessionRecap = { ...fields, at: new Date(clock).toISOString(), throughAt: new Date(clock - 6 * MINUTE).toISOString(), source: 'pitwall' } as SessionRecap;
-      const recapStore: RecapStore = { load: () => ({ recaps: new Map([[ID, kept]]), ignored: 0, expired: 0 }), save: () => undefined, remove: () => undefined };
+      const recapStore: RecapStore = { load: () => ({ recaps: new Map([[ID, kept]]), ignored: 0, otherVersion: 0, expired: 0 }), save: () => undefined, remove: () => undefined };
       const h = harness({ recapStore });
       h.start();
       let a = h.add(ID);
