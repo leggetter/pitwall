@@ -46,7 +46,10 @@ describe('a sub-agent’s tool call', () => {
   it('adds a note past the threshold: finish this piece and report, no new work', () => {
     const message = told(run(call(1500).input).stdout);
     expect(message).toMatch(/about 2K tokens/);
-    expect(message).toMatch(/Finish the piece/);
+    expect(message).toMatch(/Finish only if you're about 40 calls or fewer from a checkable end/);
+    expect(message).toMatch(/no wait over 5 minutes next/);
+    expect(message).toMatch(/no fix that has failed twice/);
+    expect(message).toMatch(/otherwise commit and report now/);
     expect(message).toMatch(/report/);
     expect(message).toMatch(/fresh agent/);
   });
@@ -61,7 +64,10 @@ describe('a sub-agent’s tool call', () => {
     grow(1500);
     expect(run(input)).toEqual(quiet);
     grow(2100);
-    expect(told(run(input).stdout)).toMatch(/second warning/);
+    const second = told(run(input).stdout);
+    expect(second).toMatch(/second warning/);
+    expect(second).toMatch(/Stop: commit what's safe/);
+    expect(second).not.toMatch(/40 calls/);
     expect(run(input)).toEqual(quiet);
     grow(9000);
     expect(run(input)).toEqual(quiet);

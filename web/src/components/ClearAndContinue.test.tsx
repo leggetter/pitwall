@@ -10,7 +10,7 @@ import { AttachContext, type AttachEnv } from '../attach.js';
 import type { StorageSource } from '../groupState.js';
 import { memoryNavigation } from '../selection.js';
 import { statusBadge } from '../sessions.js';
-import { clearedText, handoffTitle, SPIN_OFF_CLEAR_NOTE } from '../spinOff.js';
+import { clearedText, continuationTitle, handoffTitle, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE } from '../spinOff.js';
 import { fakeSockets, group, NOW, session, snapshot } from '../test/fixtures.js';
 import { toastMessages } from '../test/toasts.js';
 import { AppShell } from './AppShell.js';
@@ -107,6 +107,24 @@ describe('a hand-off’s card', () => {
     expect(server.posts()).toEqual([]);
   });
 
+  it('names the folder the job stays in when the hand-off’s folder is another one, and still offers Clear and continue (W217)', () => {
+    renderAppShell(fakeServer(), snap('background', { kind: 'proposal', key: KEY, folder: `${ROOT}/demo-app/.worktrees/next`, prompt: HANDOFF }));
+    expect(card().querySelector('[data-folder-note]')?.textContent).toBe(`${SPIN_OFF_FOLDER_NOTE} It runs in ${DEMO}.`);
+    expect(buttons()).toEqual(expect.arrayContaining(['Clear and continue', 'Start new session…']));
+  });
+
+  it('a hand-off in the job’s own folder has no folder note, and says it carries on in the same job (W217)', () => {
+    renderAppShell(fakeServer());
+    expect(card().querySelector('[data-folder-note]')).toBeNull();
+    expect(card().querySelector('h4')?.textContent).toBe(continuationTitle('export-work'));
+  });
+
+  it('an interactive session’s hand-off card keeps the plain hand-off title and no folder note (W217)', () => {
+    renderAppShell(fakeServer(), snap('interactive'));
+    expect(card().querySelector('h4')?.textContent).toBe(handoffTitle('export-work'));
+    expect(card().querySelector('[data-folder-note]')).toBeNull();
+  });
+
   it('Clear and continue asks the server for the proposal by its key, then the card goes with a toast', async () => {
     const server = fakeServer();
     renderAppShell(server);
@@ -181,7 +199,7 @@ describe('a hand-off written by hand, from the recap (W210)', () => {
     expect(statusBadge(asker('background', proposal(HANDOFF))).status).toBe('handed-off');
     expect(statusBadge(asker('background', proposal('Fix the flaky export test.'))).status).toBe('done');
     renderAppShell(fakeServer(), snap('background', fromRecap()));
-    expect(card().querySelector('h4')?.textContent).toBe(handoffTitle('export-work'));
+    expect(card().querySelector('h4')?.textContent).toBe(continuationTitle('export-work'));
   });
 
   it('offers Clear and continue with the prompt shown whole, and sends only the key', async () => {

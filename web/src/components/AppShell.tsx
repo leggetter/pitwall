@@ -520,6 +520,12 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   // Start on a card or in a conversation: which of the four a `reports-back: yes` block comes to is fixed now, at the click.
   const startSpinOff = (checked: CheckedSpinOff) =>
     setSpinOffStart({ ...checked, ...(checked.reportsBack === true && checked.handoff !== true ? { workerKind: workerStartKind(leadStateOf(everyListedById.get(checked.sessionId)?.session)) } : {}) });
+  // Clear and continue worked, from Needs you's card or the Conversation tab's: the job has its new session and
+  // the prompt, so the proposal goes, as a started one does (W168, W217).
+  const clearedSpinOff = (sessionId: string, key: string, from: string) => {
+    dismissedSpinOffs.dismiss(sessionId, key);
+    toasts.show({ tone: 'success', key: `cleared:${sessionId}`, message: clearedText(from) });
+  };
   const selectedGroup = findGroup(groups, selection);
   // Groups hidden from the repo list, under these roots, whether or not they're in the snapshot (W35).
   // The repo list shows the open tab's.
@@ -1726,11 +1732,7 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
       <>
         <SpinOffCards items={tabSpinOffs} onStart={startSpinOff} onDismiss={dismissedSpinOffs.dismiss}
           onOpen={(sessionId) => openSession(sessionId)}
-          onCleared={(sessionId, key, from) => {
-            // The job has its new session and the prompt: the card goes, as a started one does (W168).
-            dismissedSpinOffs.dismiss(sessionId, key);
-            toasts.show({ tone: 'success', key: `cleared:${sessionId}`, message: clearedText(from) });
-          }}
+          onCleared={clearedSpinOff}
         />
         {approvals > 0 && supervisorNotice}
       </>
@@ -2070,7 +2072,7 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
       recaps={snapshot?.recaps}
       leads={leadsOf(session)}
       conversationAsk={conversationAsk?.sessionId === session.sessionId ? conversationAsk.n : undefined}
-      spinOffs={api ? { onStart: startSpinOff, onOpenSession: (sessionId) => openSession(sessionId) } : undefined}
+      spinOffs={api ? { onStart: startSpinOff, onOpenSession: (sessionId) => openSession(sessionId), onCleared: clearedSpinOff } : undefined}
       backLabel={hiddenIn === undefined ? backLabel : undefined}
       prs={{
         owned: work.owned.get(session.sessionId) ?? [],

@@ -33,10 +33,13 @@ export const thresholdOf = (env) => thresholdFrom(env, 'PITWALL_SUBAGENT_THRESHO
  */
 export function nudge(level, context, threshold) {
   const lead = `pitwall: your context is about ${kilo(context)} tokens, past ${kilo(level === 2 ? 2 * threshold : threshold)}, and every step re-reads all of it.`;
-  const finish =
-    `Finish the piece you're on to a safe point, so no change is left half-made, then report: what's done, what's decided, what's left, ` +
-    `and how to check it. Don't start new work; the session that started you will give the next piece to a fresh agent.`;
-  return level === 2 ? `${lead} This is the second warning. Stop at the next safe point and report now. ${finish}` : `${lead} ${finish}`;
+  const report =
+    `Report: what's done, what's decided, what's left, and how to check it. Don't start new work; ` +
+    `the session that started you will give the next piece to a fresh agent.`;
+  return level === 2
+    ? `${lead} This is the second warning. Stop: commit what's safe at the next safe point and report now. ${report}`
+    : `${lead} Finish only if you're about 40 calls or fewer from a checkable end, with no wait over 5 minutes next and no fix ` +
+        `that has failed twice; otherwise commit and report now, so no change is left half-made. ${report}`;
 }
 
 /**
