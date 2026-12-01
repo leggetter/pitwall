@@ -658,7 +658,7 @@ export function SessionView({
           unconfirmedLead={spinUnconfirmedLead}
           spinOff={block}
           settled={proposedKey === block.key ? settled : undefined}
-          current={proposedKey === block.key}
+          current={proposed?.kind === 'proposal' && proposedKey === block.key}
           continuable={spinContinuable}
           jobFolder={spinJobFolder}
           onStart={(checked) => spinOffsRef.current?.onStart(checked)}
