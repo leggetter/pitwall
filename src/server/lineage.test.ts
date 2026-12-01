@@ -329,4 +329,47 @@ describe('the snapshot’s decoration', () => {
     expect(c!.lineage).toEqual({ from: B });
     expect(store.decorate(snapshot(D)).groups[0]!.sessions[0]).not.toHaveProperty('lineage');
   });
+
+  describe('replaces (W230: what the open view follows)', () => {
+    const replacesOf = (store: LineageStore, listed: string[], id: string) => store.decorate(snapshot(...listed)).groups[0]!.sessions.find((each) => each.sessionId === id)!.lineage?.replaces;
+
+    it('names an unlisted session that carried on into the listed one, with when and how', () => {
+      const store = new LineageStore({ now: NOW });
+      store.record({ from: A, to: B, how: 'clear' });
+      expect(replacesOf(store, [B], B)).toEqual([{ sessionId: A, at: '2026-11-17T10:00:00.000Z', how: 'clear' }]);
+    });
+
+    it('follows a chain of two to its end, nearest first, and leaves the listed middle out', () => {
+      const store = new LineageStore({ now: NOW });
+      store.record({ from: A, to: B, how: 'clear' });
+      store.record({ from: B, to: C, how: 'continue' });
+      expect(replacesOf(store, [C], C)?.map((each) => each.sessionId)).toEqual([B, A]);
+      // The middle one is listed: only the unlisted one before it is replaced, and only by the end of the chain.
+      expect(replacesOf(store, [B, C], C)?.map((each) => each.sessionId)).toEqual([A]);
+      expect(replacesOf(store, [B, C], B)).toBeUndefined();
+    });
+
+    it('does not follow an inferred line, which a session can write', () => {
+      const store = new LineageStore({ now: NOW });
+      store.record({ from: A, to: B, how: 'clear', inferred: true });
+      expect(replacesOf(store, [B], B)).toBeUndefined();
+      store.record({ from: B, to: C, how: 'clear' });
+      expect(replacesOf(store, [C], C)?.map((each) => each.sessionId)).toEqual([B]);
+    });
+
+    it('does not follow where two sessions claim to continue one', () => {
+      const store = new LineageStore({ now: NOW });
+      store.record({ from: A, to: B, how: 'clear' });
+      store.record({ from: A, to: C, how: 'continue' });
+      expect(replacesOf(store, [B, C], B)).toBeUndefined();
+      expect(replacesOf(store, [B, C], C)).toBeUndefined();
+    });
+
+    it('stays within REPLACES_MAX and ends on a cycle in a tampered log', () => {
+      const store = new LineageStore({ now: NOW });
+      const id = (n: number) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
+      for (let n = 0; n < 15; n++) store.record({ from: id(n), to: id(n + 1), how: 'clear' });
+      expect(replacesOf(store, [id(15)], id(15))).toHaveLength(10);
+    });
+  });
 });

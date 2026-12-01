@@ -1116,6 +1116,25 @@ export function relayPath(sessionId: string): string {
 export interface SessionLineageLinks {
   from?: string;
   to?: string;
+  /**
+   * The sessions pitwall no longer lists that this one is the newest of (W230): each carried on, one
+   * link at a time, only along lines pitwall saw happen (not `inferred`) and only where each had one
+   * successor, to this session, and this session has no listed successor of its own. The open Session
+   * view of one of them moves here. `at` is when that session's own link was recorded. At most
+   * REPLACES_MAX, nearest first. Ids and times only.
+   */
+  replaces?: ReplacedSession[];
+}
+
+/** The most sessions a session's `lineage.replaces` names. */
+export const REPLACES_MAX = 10;
+
+/** A session that this one replaces in the open view: its id, when it carried on, and how (W230). */
+export interface ReplacedSession {
+  sessionId: string;
+  /** ISO 8601: when pitwall recorded the link out of that session. */
+  at: string;
+  how: 'clear' | 'continue';
 }
 
 /** A lead's side of W218's links: its workers that pitwall lists, by session id, oldest link first. */

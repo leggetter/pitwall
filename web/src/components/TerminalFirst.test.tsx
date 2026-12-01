@@ -285,7 +285,7 @@ describe('the tab a view opens on', () => {
     expect(sockets.sockets).toHaveLength(0);
   });
 
-  it('is Conversation wherever the Terminal tab is off: with no way to attach here, or once the session is no longer listed', async () => {
+  it('is Conversation wherever the Terminal tab is off: with no way to attach here, or once the session is no longer listed, where it has no Terminal tab', async () => {
     const off = renderAppShell(snap(), { attach: false });
     await open('job-one');
     expect(shownTab()).toBe('Conversation');
@@ -302,8 +302,9 @@ describe('the tab a view opens on', () => {
     await settle();
     expect(viewName()).toBe('job-two');
     expect(within(view()!).getByText('This session is no longer listed, so this is what it showed last.')).toBeTruthy();
-    expect(shownTab()).toBe('Conversation');
-    expect(tab('Terminal').getAttribute('aria-disabled')).toBe('true');
+    expect(within(view()!).getByRole('tab', { selected: true }).textContent).toBe('Conversation');
+    // No Terminal tab for a session that isn't listed (W230): there is nothing to attach.
+    expect(within(view()!).queryByRole('tab', { name: /^Terminal/ })).toBeNull();
     expect(sockets.sockets).toHaveLength(1);
   });
 

@@ -2068,3 +2068,47 @@ describe('Where it started: each session in one group (W39)', () => {
     expect(document.activeElement).toBe(listHeading());
   });
 });
+
+describe('the open view follows a /clear (W230)', () => {
+  const OLD = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const NEW = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const ROOT = '/Users/example/code';
+  const AT = '2026-11-30T14:53:54.000Z';
+  const at = new Date(AT).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const live = (...sessions: SessionSummary[]): ConnectionView => ({ state: 'live', snapshot: snapshot([group({ key: `${ROOT}/demo-app`, label: 'demo-app', sessions })]) });
+  const oldSession = () => session({ name: 'cleared-job', sessionId: OLD, shortId: 'abc12345', kind: 'background', alive: true });
+  const newSession = (replaces: Array<{ sessionId: string; at: string; how: 'clear' | 'continue' }> = [{ sessionId: OLD, at: AT, how: 'clear' }]) =>
+    session({ name: 'cleared-job', sessionId: NEW, shortId: 'abc12345', kind: 'background', alive: true, lineage: { from: OLD, replaces } });
+  const open = (navigation: NavigationEnv, view: ConnectionView) => render(<AppShell view={view} navigation={navigation} />);
+
+  it('moves the open view to the session that replaced it, replaces the URL, and says so', () => {
+    const navigation = memoryNavigation(`?session=${OLD}`);
+    const { rerender } = open(navigation, live(oldSession()));
+    expect(navigation.location.search).toContain(`session=${OLD}`);
+
+    // The job's /clear: the old id leaves the listing and the new one is listed.
+    rerender(<AppShell view={live(newSession())} navigation={navigation} />);
+    expect(navigation.location.search).toContain(`session=${NEW}`);
+    expect(navigation.location.search).not.toContain(OLD);
+    const view = document.querySelector('section.session-view')!;
+    expect(within(view as HTMLElement).getByText(`Continued after /clear at ${at}.`)).toBeTruthy();
+    expect(within(view as HTMLElement).queryByText('This session is no longer listed, so this is what it showed last.')).toBeNull();
+  });
+
+  it('follows a ?session= naming a session that was cleared before the page opened', () => {
+    const navigation = memoryNavigation(`?session=${OLD}`);
+    open(navigation, live(newSession()));
+    expect(navigation.location.search).toContain(`session=${NEW}`);
+  });
+
+  it('stays where it is, with the plain note, when nothing listed replaces the session', () => {
+    const navigation = memoryNavigation(`?session=${OLD}`);
+    const { rerender } = open(navigation, live(oldSession()));
+    rerender(<AppShell view={live(newSession([]))} navigation={navigation} />);
+    expect(navigation.location.search).toContain(`session=${OLD}`);
+    const view = document.querySelector('section.session-view') as HTMLElement;
+    expect(within(view).getByText('This session is no longer listed, so this is what it showed last.')).toBeTruthy();
+    // No Terminal tab to attach from, as the page can't attach what isn't listed.
+    expect(within(view).queryByRole('tab', { name: /Terminal/ })).toBeNull();
+  });
+});
