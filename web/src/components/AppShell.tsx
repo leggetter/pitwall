@@ -227,7 +227,7 @@ import { useLeadsOpen } from './LeadRows.js';
 import { arrangeLeads, leadActions, leadChoices, leadDoneText, makeLead, reportedText, reportTo, startWorkerSubtitle, workerStarted, type LeadAction, type LeadScope } from '../leads.js';
 import { ReportToDialog } from './ReportToDialog.js';
 import { StartWorkerDialog } from './StartWorkerDialog.js';
-import { SessionView, UnlistedSessionView, WaitingSessionView } from './SessionView.js';
+import { SessionView, UnlistedSessionView, WaitingSessionView, type Tab as SessionTab } from './SessionView.js';
 import { SupervisorOffPanel, SupervisorPanel } from './SupervisorPanel.js';
 import { ShortcutsDialog } from './ShortcutsDialog.js';
 import { SortMenu } from './SortMenu.js';
@@ -792,6 +792,40 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
       target.on === 'conversation' ? app.current?.querySelector<HTMLElement>('section.session-view:not([hidden]) .session-view-body[role="tabpanel"]:not([hidden])') : undefined;
     (conversation ?? viewHeading.current)?.focus();
   });
+
+  // The open view follows a /clear (W230): once the session it shows is no longer listed, or a ?session= names one that isn't,
+  // and a session pitwall lists replaces it (lineage.replaces: its chain along links pitwall saw happen, one successor each),
+  // it moves to that session, replacing the history entry so a reload and the back button stay on the live one. The tab it was
+  // on carries over where the new session has it, and focus stays in the view if it was there.
+  const viewTabs = useRef(new Map<string, SessionTab>());
+  const [followedTo, setFollowedTo] = useState<{ sessionId: string; from: string; at: string; how: 'clear' | 'continue'; tab: SessionTab | undefined }>();
+  useEffect(() => {
+    if (!snapshot || openId === undefined || listedOpen !== undefined) return;
+    // More than one listed session can name the id (the server asks each of them): the one that carried on newest wins,
+    // not the first in the list (the review's M1, in depth).
+    let target: SessionSummary | undefined;
+    let hop: { at: string; how: 'clear' | 'continue' } | undefined;
+    for (const session of everyListed) {
+      const replaces = session.lineage?.replaces;
+      const found = Array.isArray(replaces) ? replaces.find((each) => each.sessionId === openId) : undefined;
+      if (found !== undefined && (hop === undefined || Date.parse(found.at) > Date.parse(hop.at))) {
+        target = session;
+        hop = found;
+      }
+    }
+    if (target === undefined || hop === undefined) return;
+    const active = document.activeElement;
+    const inView = active instanceof Element && active.closest('section.session-view') !== null;
+    if (inView) focusView.current = { id: target.sessionId, on: active.closest('.session-view-body') !== null ? 'conversation' : 'heading' };
+    setFollowedTo({ sessionId: target.sessionId, from: openId, at: hop.at, how: hop.how, tab: viewTabs.current.get(openId) });
+    opened.open(target.sessionId, 'replace');
+  }, [snapshot, openId, listedOpen, everyListed, opened.open]);
+  // The note and the carried tab belong to the move, not to the session: once the view is on neither the old id nor the new
+  // one, reopening the new session later shows neither (the review's L1).
+  useEffect(() => {
+    if (followedTo !== undefined && openId !== followedTo.sessionId && openId !== followedTo.from) setFollowedTo(undefined);
+  }, [openId, followedTo]);
+  const onViewTab = useCallback((sessionId: string, tab: SessionTab) => viewTabs.current.set(sessionId, tab), []);
 
   // The session the last step, by `j`, `k`, ↑ or ↓, moved the open view to (W54): its view waits
   // before its terminal attaches, and its terminal takes no focus. Any other way of opening one,
@@ -2060,6 +2094,8 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
       openedBy={hiddenIn === undefined && opener.current?.sessionId === session.sessionId ? opener.current.gesture : undefined}
       terminalFocus={terminalFocus}
       polledAt={updatedAt}
+      followed={hiddenIn === undefined && followedTo?.sessionId === session.sessionId ? followedTo : undefined}
+      onTabChange={(tab) => onViewTab(session.sessionId, tab)}
       lineage={
         session.lineage === undefined
           ? undefined

@@ -10,6 +10,7 @@ import { openFromRow, VIEW, viewName } from './_dom.js';
 const q = JSON.stringify;
 const LINE = `${VIEW}?.querySelector('[data-session-lineage]')`;
 const UNLISTED = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const CLEARED_TO = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 
 const part: Part = {
   name: 'lineage',
@@ -51,6 +52,56 @@ const part: Part = {
       await page.click('the Continued from link', `${LINE}.querySelector('button[data-lineage-link="from"]')`);
       await page.waitFor('the earlier session', `${viewName} === ${q(NAMES.running2)}`);
       t.expect(!(await page.evaluate<boolean>(`!!${LINE}`)), 'the earlier session has no line of its own here');
+    });
+
+    // W230: the open view follows a /clear, and a session nothing replaces offers nothing it can't do.
+    await t.step('a cleared session’s open view moves to the session that replaced it, replaces the URL, and says so', async () => {
+      await t.fresh({ search: '?view=all', prs: 'off' });
+      await openFromRow(t, NAMES.running2);
+      const old = id(NAMES.running2);
+      server.world.clearInto(old, CLEARED_TO, '2026-11-30T14:53:54.000Z');
+      server.broadcast();
+      await page.waitFor('the URL on the new session', `location.search.includes(${q(CLEARED_TO)}) && !location.search.includes(${q(old)})`);
+      await page.waitFor('the notice', `${VIEW}?.querySelector('.session-view-followed')?.textContent.startsWith('Continued after /clear')`);
+      t.expectEqual(await page.evaluate<string>(viewName), NAMES.running2, 'the same job’s name');
+      const notice = await page.evaluate<Record<string, unknown>>(`(() => {
+        const view = ${VIEW}.getBoundingClientRect();
+        const box = ${VIEW}.querySelector('.session-view-followed').getBoundingClientRect();
+        return { inside: box.left >= view.left - 1 && box.right <= view.right + 1, listedNote: ${VIEW}.textContent.includes('no longer listed') };
+      })()`);
+      t.expectEqual([notice.inside, notice.listedNote], [true, false], 'the notice inside the view, and no "no longer listed" note');
+      await t.shot('followed');
+    });
+
+    await t.step('a session no longer listed, with nothing replacing it, shows no Terminal tab and no Clear and continue', async () => {
+      await t.fresh({ search: '?view=all', prs: 'off' });
+      await openFromRow(t, NAMES.running);
+      // On the Conversation tab: a running background session opens on its Terminal, which stays while it's attached (next step).
+      await page.click('the Conversation tab', `${VIEW}.querySelector('[role="tab"]')`);
+      server.world.drop(id(NAMES.running));
+      server.broadcast();
+      await page.waitFor('the no-longer-listed note', `${VIEW}?.textContent.includes('no longer listed')`);
+      const state = await page.evaluate<Record<string, unknown>>(`(() => ({
+        tabs: [...${VIEW}.querySelectorAll('[role="tab"]')].map((el) => el.textContent.trim()),
+        clearAndContinue: ${VIEW}.textContent.includes('Clear and continue'),
+        url: location.search,
+      }))()`);
+      t.expect(!(state.tabs as string[]).some((tab) => tab.startsWith('Terminal')), 'no Terminal tab');
+      t.expectEqual(state.clearAndContinue, false, 'no Clear and continue');
+      t.expect((state.url as string).includes('session='), 'still on the session');
+      await t.shot('unlisted');
+    });
+
+    // W230's review (M2): a terminal attached when the session leaves the listing, with nothing replacing it, stays.
+    await t.step('an attached terminal stays when its session is no longer listed and nothing replaces it', async () => {
+      await t.fresh({ search: '?view=all', prs: 'off' });
+      await openFromRow(t, NAMES.running);
+      await page.waitFor('the terminal attached', `!!${VIEW}?.querySelector('.session-tab-dot')`);
+      server.world.drop(id(NAMES.running));
+      server.broadcast();
+      await page.waitFor('the no-longer-listed note', `${VIEW}?.textContent.includes('no longer listed')`);
+      const selected = await page.evaluate<string>(`${VIEW}.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim() ?? ''`);
+      t.expect(selected.startsWith('Terminal'), 'the Terminal tab is still the one shown');
     });
   },
 };

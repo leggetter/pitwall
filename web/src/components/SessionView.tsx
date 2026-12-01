@@ -72,7 +72,7 @@ import { rememberEditor } from '../fileLinks.js';
 import { FileLinksContext, useFileLinks } from './FileLinks.js';
 import { focusGesture, spendGesture, type FocusGesture } from '../focusGesture.js';
 import { DEFAULT_TERMINAL_FOCUS, type TerminalFocus } from '../terminalFocus.js';
-import { formatRoots, plainText, shortenHome } from '../format.js';
+import { clockTime, formatRoots, plainText, shortenHome } from '../format.js';
 import { SESSION_PANE_MENU_STEP, SESSION_PANE_MIN, sessionPaneLimits, sessionPaneReset, shownSessionPane, type SessionPaneWidthStore } from '../sessionPaneWidth.js';
 import { replyInConversation } from '../relay.js';
 import { finishedWaitingOnYou, WAITING_ON_TEXT, waitingPrLink } from '../recap.js';
@@ -379,6 +379,13 @@ export function Top({ compact, onClose, backLabel = 'Back to sessions', children
   );
 }
 
+/** The line under the header of a view that followed a session's successor (W230). */
+export function followedNote(followed: { at: string; how: 'clear' | 'continue' }): string {
+  const time = clockTime(followed.at);
+  const when = time === undefined ? '' : ` at ${time}`;
+  return followed.how === 'clear' ? `Continued after /clear${when}.` : `Continued in a new session${when}.`;
+}
+
 export interface SessionViewProps {
   session: SessionSummary;
   /** Where it started and the repos it worked in: a line of the header, when it worked in any. */
@@ -477,6 +484,14 @@ export interface SessionViewProps {
    */
   lineage?: { from?: LineageTarget | undefined; to?: LineageTarget | undefined; onOpen: (sessionId: string) => void } | undefined;
   /**
+   * The view moved here from a session that carried on into this one (W230): `at` is when, and `how`
+   * says whether it was a /clear or a continuation. Shown as one line under the header; `tab` is the
+   * tab the old view was on, which this opens on where the session has it.
+   */
+  followed?: { at: string; how: 'clear' | 'continue'; tab?: Tab | undefined } | undefined;
+  /** The tab the view is on, as the user last chose it, for a follow to carry over (W230). */
+  onTabChange?: ((tab: Tab) => void) | undefined;
+  /**
    * What a spin-off block's card in the Conversation tab does (W209): Start hands what the server
    * checked to New session, and a started one links to its session. Without it, a block stays a code block.
    */
@@ -493,7 +508,7 @@ export interface SessionViewProps {
   conversationAsk?: number | undefined;
 }
 
-type Tab = 'conversation' | 'terminal' | 'subagents' | 'prs';
+export type Tab = 'conversation' | 'terminal' | 'subagents' | 'prs';
 
 /** A copy from the actions menu that the clipboard refused: the text isn't on screen, so the header shows it. */
 type Refused = { label: string; text: string };
@@ -523,6 +538,8 @@ export function SessionView({
   terminalFocus = DEFAULT_TERMINAL_FOCUS,
   polledAt,
   lineage,
+  followed,
+  onTabChange,
   spinOffs,
   conversationAsk,
   backLabel,
@@ -607,11 +624,28 @@ export function SessionView({
    */
   // Asked for the Conversation tab as it opens, from a worker's "reported" on its row (W218 piece 2).
   const askedConversation = useRef(conversationAsk !== undefined);
-  const openingTab = (): Tab => (!latestSpinOff.current && !askedConversation.current && backgroundTab === 'terminal' && background && session.alive && terminalOff === undefined ? 'terminal' : 'conversation');
+  const followedTab = useRef(followed?.tab);
+  // The tab a followed view was on (W230), where this session has it: a Terminal that attaches needs a running background session.
+  const carriedTab = (): Tab | undefined => {
+    const wanted = followedTab.current;
+    if (wanted === undefined) return undefined;
+    if (wanted === 'terminal') return background && session.alive && !session.ended && terminalOff === undefined ? 'terminal' : undefined;
+    return wanted === 'conversation' ? 'conversation' : undefined;
+  };
+  const openingTab = (): Tab => carriedTab() ?? (!latestSpinOff.current && !askedConversation.current && backgroundTab === 'terminal' && background && session.alive && terminalOff === undefined ? 'terminal' : 'conversation');
   // Undefined until the view is first shown: one that opens hidden, in a root tab that isn't open (W38),
   // as a session started there does, decides when that tab is opened, so it never attaches unseen.
   const [chosen, setChosen] = useState<Tab | undefined>(() => (hidden ? undefined : openingTab()));
-  const tab = chosen ?? 'conversation';
+  const [attachStatus, setAttachStatus] = useState<AttachStatus>();
+  // Not the Terminal tab once the session isn't listed: it can't be attached (W230). A terminal that is attached stays, though,
+  // until you leave it or the view follows a /clear: a follow that doesn't apply must not take away a working terminal and
+  // its restart state (the review's M2).
+  const tab = chosen === 'terminal' && !listed && attachStatus?.kind !== 'attached' ? 'conversation' : (chosen ?? 'conversation');
+  const tabChanged = useRef(onTabChange);
+  tabChanged.current = onTabChange;
+  useEffect(() => {
+    if (chosen !== undefined) tabChanged.current?.(chosen);
+  }, [chosen]);
   useLayoutEffect(() => {
     if (chosen === undefined && !hidden) {
       // A link followed while this view was hidden, in another root tab (W38), opens it at the card, not the Terminal tab.
@@ -637,7 +671,7 @@ export function SessionView({
   const spinIsWorker = session.workerOf !== undefined;
   const spinUnconfirmedLead = session.lead !== undefined && session.lead.trusted !== true;
   // Whether Clear and continue can type into it, and the folder it runs in, for a continuation's card (W217).
-  const spinContinuable = sessionCanContinue(session);
+  const spinContinuable = listed && sessionCanContinue(session);
   const spinJobFolder = session.cwd;
   const proposed = session.spinOff;
   const proposedKey = proposed?.key;
@@ -725,7 +759,6 @@ export function SessionView({
   );
   // Opened by stepping: its first terminal waits, and takes no focus. Opening a tab yourself ends that.
   const [quiet, setQuiet] = useState(stepped);
-  const [attachStatus, setAttachStatus] = useState<AttachStatus>();
   // The terminal's restart confirmation, open or busy, for Escape's layering.
   const [restart, setRestart] = useState<RestartPhase>();
   // Whether the message box has a draft: Escape never closes the view then (6.2). As state too, so a
@@ -1263,6 +1296,11 @@ export function SessionView({
               {refused.label}: <code ref={fallbackRef}>{plainText(refused.text)}</code>
             </p>
           )}
+          {followed !== undefined && listed && (
+            <Alert tone="neutral" role="status" className="session-view-followed">
+              {followedNote(followed)}
+            </Alert>
+          )}
           {!listed && (
             <Alert tone="neutral" role="status">
               This session is no longer listed, so this is what it showed last.
@@ -1294,8 +1332,8 @@ export function SessionView({
             Conversation
           </button>
           {/* Disabled, it says why in a tooltip, which describes it. An ended session has none: there's no process to attach to (W67). */}
-          {!ended && (
-            <Tooltip content={terminalOff} relation="description">
+          {!ended && (listed || tab === 'terminal') && (
+            <Tooltip content={tab === 'terminal' ? undefined : terminalOff} relation="description">
               <button
                 ref={terminalTab}
                 type="button"
@@ -1307,7 +1345,7 @@ export function SessionView({
                 // Attached, it's described by the terminal's hint on how to type to it, which shows while the
                 // terminal doesn't have focus, as on this tab after F6 (W57).
                 aria-describedby={attached ? ids.typeHint : undefined}
-                aria-disabled={terminalOff !== undefined || undefined}
+                aria-disabled={(terminalOff !== undefined && tab !== 'terminal') || undefined}
                 tabIndex={tab === 'terminal' ? 0 : -1}
                 onClick={() => openTab('terminal')}
               >

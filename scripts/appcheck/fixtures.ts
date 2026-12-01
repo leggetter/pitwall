@@ -1475,6 +1475,25 @@ export class World {
     this.#sessions.set(sessionId, { ...rest, ...(snoozed === undefined ? {} : { snoozed }), ...(ended === undefined ? {} : { snoozeEnded: ended }) });
   }
 
+  /**
+   * Until the next reset, the session is cleared (W230): its id leaves the listing and a session under
+   * `newId`, the same job and name, takes its place, with the lineage the server decorates it with
+   * (`replaces`, as lineage.ts's replacedBy() gives it). Returns the new session.
+   */
+  clearInto(sessionId: string, newId: string, at: string): SessionSummary {
+    const was = this.#sessions.get(sessionId);
+    if (!was) throw new Error(`no made-up session ${sessionId}`);
+    const next: SessionSummary = { ...was, sessionId: newId, lineage: { from: sessionId, replaces: [{ sessionId, at, how: 'clear' }] } };
+    this.#sessions.delete(sessionId);
+    this.#sessions.set(newId, next);
+    return next;
+  }
+
+  /** Until the next reset, the session is no longer listed, and nothing replaces it (W230). */
+  drop(sessionId: string): void {
+    this.#sessions.delete(sessionId);
+  }
+
   /** Until the next reset, the session continues another and is continued by a third (W167), or neither. */
   lineage(sessionId: string, lineage: SessionSummary['lineage']): void {
     const session = this.#sessions.get(sessionId);
