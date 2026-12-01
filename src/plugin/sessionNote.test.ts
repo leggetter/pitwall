@@ -235,6 +235,7 @@ describe('runHook', () => {
     const note = noteFor('http://127.0.0.1:4518', SESSION);
     expect(note.split('\n')).toHaveLength(6);
     expect(note).toMatch(/fresh sub-agent/);
+    expect(note).toMatch(/this conversation continues with fresh context/);
     expect(note.length).toBeLessThan(1000);
   });
 });
