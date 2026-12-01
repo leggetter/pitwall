@@ -76,6 +76,8 @@ const part: Part = {
     await t.step('a session no longer listed, with nothing replacing it, shows no Terminal tab and no Clear and continue', async () => {
       await t.fresh({ search: '?view=all', prs: 'off' });
       await openFromRow(t, NAMES.running);
+      // On the Conversation tab: a running background session opens on its Terminal, which stays while it's attached (next step).
+      await page.click('the Conversation tab', `${VIEW}.querySelector('[role="tab"]')`);
       server.world.drop(id(NAMES.running));
       server.broadcast();
       await page.waitFor('the no-longer-listed note', `${VIEW}?.textContent.includes('no longer listed')`);
@@ -88,6 +90,18 @@ const part: Part = {
       t.expectEqual(state.clearAndContinue, false, 'no Clear and continue');
       t.expect((state.url as string).includes('session='), 'still on the session');
       await t.shot('unlisted');
+    });
+
+    // W230's review (M2): a terminal attached when the session leaves the listing, with nothing replacing it, stays.
+    await t.step('an attached terminal stays when its session is no longer listed and nothing replaces it', async () => {
+      await t.fresh({ search: '?view=all', prs: 'off' });
+      await openFromRow(t, NAMES.running);
+      await page.waitFor('the terminal attached', `!!${VIEW}?.querySelector('.session-tab-dot')`);
+      server.world.drop(id(NAMES.running));
+      server.broadcast();
+      await page.waitFor('the no-longer-listed note', `${VIEW}?.textContent.includes('no longer listed')`);
+      const selected = await page.evaluate<string>(`${VIEW}.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim() ?? ''`);
+      t.expect(selected.startsWith('Terminal'), 'the Terminal tab is still the one shown');
     });
   },
 };
