@@ -414,7 +414,16 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
 
   function loadKept(): Map<string, SessionRecap> {
     const loaded = kept.load(now());
-    if (loaded.ignored > 0) log(`ignored ${loaded.ignored} kept recap${loaded.ignored === 1 ? '' : 's'} pitwall couldn't use; those sessions get new ones.`);
+    // Counts only, never a recap's text. Neither line says a session is recapped now: it gets a new one
+    // only once it's idle with its process running, or its view opens (W229).
+    if (loaded.otherVersion > 0) {
+      const one = loaded.otherVersion === 1;
+      log(`${loaded.otherVersion} kept recap${one ? ' is' : 's are'} from another version of pitwall, so ${one ? "it isn't" : "they aren't"} used; ${one ? 'that session gets a new recap' : 'each of those sessions gets a new one'} when it's next recapped, not at startup.`);
+    }
+    if (loaded.ignored > 0) {
+      const one = loaded.ignored === 1;
+      log(`ignored ${loaded.ignored} kept recap${one ? '' : 's'} pitwall couldn't use; ${one ? 'that session gets a new recap' : 'each of those sessions gets a new one'} when it's next recapped, not at startup.`);
+    }
     return loaded.recaps;
   }
 

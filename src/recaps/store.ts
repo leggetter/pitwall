@@ -3,7 +3,7 @@
 // recap again. One file per session, in a 0700 folder of pitwall's own beside `recap/`, never in it:
 //
 //   $PITWALL_HOME/recap-store/<session uuid>.json   0600
-//   {"version":2,"sessionId":"<uuid>","at":"<ISO>","throughAt":"<ISO>",
+//   {"version":3,"sessionId":"<uuid>","at":"<ISO>","throughAt":"<ISO>",
 //    "recap":{"summary":"…","todos":[{"text":"…","owner":"you","after":false}],"waitingOn":"you","title":"…",
 //             "goal":"…","done":"…","workingOn":"…","plan":"…",
 //             "items":[{"text":"…","state":"now"}],"changes":"…"}}
@@ -23,10 +23,12 @@
 // others, at most MAX_BYTES, with exactly these fields, this version, the session id its name says,
 // canonical times, and a recap that readRecapAnswer() (prompt.ts), the check a model's answer gets,
 // takes back unchanged. Version 3 since W210 (2 since W189): a recap kept before W189 was written for a reader with the
-// transcript open, so it's ignored, as a file of any other version is, and that session is recapped
+// transcript open, so it isn't used, as a file of any other version isn't, and that session is recapped
 // again, by itself once it's idle if its process runs, or when its view opens. A pitwall from before
-// W189 ignores a version 2 file the same way. Anything else is ignored and counted, never a crash, and
-// never shown.
+// W189 passes over a version 2 file the same way. A file that's otherwise sound but of another version
+// is counted on its own, `otherVersion`, and left in place: an older or newer pitwall on the same home
+// may still use it, and it ages out like any other (W229, the startup line about kept recaps from an
+// older format). Anything else is ignored and counted, never a crash, and never shown.
 //
 // A file is removed when its session leaves the list for good (the engine's call, remove()), and at
 // load once both its times are older than RECAP_KEEP_MS. Writing fails soft: the recap in memory
@@ -44,7 +46,7 @@ import { readRecapAnswer, todoOf } from './prompt.js';
 export const RECAP_STORE_DIR_NAME = 'recap-store';
 
 /**
- * The file format's version: a file with any other is ignored. 2 since W189 (recaps a cold reader can act
+ * The file format's version: a file with any other isn't used (counted as `otherVersion`, W229). 2 since W189 (recaps a cold reader can act
  * on), 3 since W210 (a hand-off shows as Handed off): the recap prompt now says a hand-off isn't finished
  * and quotes its prompt, so a recap kept before it is made again, and may carry `handoff`.
  */
@@ -82,8 +84,13 @@ const TEMP_MAX_AGE_MS = 10 * 60_000;
 export interface StoredRecaps {
   /** Usable recaps, by session id, each with source 'pitwall'. */
   recaps: Map<string, SessionRecap>;
-  /** Files that weren't usable: odd, too big, the wrong shape or version, or past RECAP_STORE_MAX_FILES. */
+  /** Files that weren't usable: odd, too big, the wrong shape, or past RECAP_STORE_MAX_FILES. */
   ignored: number;
+  /**
+   * Files that are sound but of another version than RECAP_STORE_VERSION, from an older or newer pitwall
+   * (W229): not used, not removed until they expire, and counted apart from `ignored`.
+   */
+  otherVersion: number;
   /** Files older than RECAP_KEEP_MS, removed. */
   expired: number;
 }
@@ -106,16 +113,18 @@ export function memoryRecapStore(initial: ReadonlyMap<string, SessionRecap> = ne
     load(nowMs) {
       const recaps = new Map<string, SessionRecap>();
       let ignored = 0;
+      let otherVersion = 0;
       let expired = 0;
       for (const [id, text] of kept) {
         const read = parseStoredRecap(text, id, nowMs);
         if (read === 'expired') {
           kept.delete(id);
           expired++;
-        } else if (read === undefined) ignored++;
+        } else if (read === 'other-version') otherVersion++;
+        else if (read === undefined) ignored++;
         else recaps.set(id, read);
       }
-      return { recaps, ignored, expired };
+      return { recaps, ignored, otherVersion, expired };
     },
     save(sessionId, recap) {
       if (isSessionUuid(sessionId) && recap.source === 'pitwall') kept.set(sessionId, storedText(sessionId, recap));
@@ -127,7 +136,7 @@ export function memoryRecapStore(initial: ReadonlyMap<string, SessionRecap> = ne
       const out = new Map<string, SessionRecap>();
       for (const [id, text] of kept) {
         const read = parseStoredRecap(text, id, Number.MAX_SAFE_INTEGER / 2, { ignoreAge: true });
-        if (read !== undefined && read !== 'expired') out.set(id, read);
+        if (typeof read === 'object') out.set(id, read);
       }
       return out;
     },
@@ -182,9 +191,11 @@ function storedTime(raw: unknown, nowMs: number): number {
 /**
  * A kept recap read from `text`, the file for `sessionId`, checked as above: the recap, 'expired'
  * once both its times are older than RECAP_KEEP_MS at `nowMs` (whatever the file's version, so an
- * older pitwall's files still age out), or undefined for anything else.
+ * older pitwall's files still age out), 'other-version' for a file of this session with sound times and
+ * a whole-number version other than RECAP_STORE_VERSION (W229; the rest of it isn't checked, since
+ * another version's shape isn't this one's), or undefined for anything else.
  */
-export function parseStoredRecap(text: string, sessionId: string, nowMs: number, { ignoreAge = false } = {}): SessionRecap | 'expired' | undefined {
+export function parseStoredRecap(text: string, sessionId: string, nowMs: number, { ignoreAge = false } = {}): SessionRecap | 'expired' | 'other-version' | undefined {
   if (!isSessionUuid(sessionId)) return undefined;
   let parsed: unknown;
   try {
@@ -199,6 +210,8 @@ export function parseStoredRecap(text: string, sessionId: string, nowMs: number,
   // Age first, whatever the file's version (W192's G1): a file from an older pitwall is never read,
   // but it is still removed once both its times are older than RECAP_KEEP_MS.
   if (!ignoreAge && nowMs - Math.max(atMs, throughMs) > RECAP_KEEP_MS) return 'expired';
+  // Another version's file, counted apart (W229): only after the age check, so it still expires.
+  if (Number.isSafeInteger(parsed.version) && (parsed.version as number) > 0 && parsed.version !== RECAP_STORE_VERSION) return 'other-version';
   if (!hasExactly(parsed, FILE_KEYS) || parsed.version !== RECAP_STORE_VERSION) return undefined;
   const raw = parsed.recap;
   if (!isRecord(raw) || !Array.isArray(raw.todos)) return undefined;
@@ -301,12 +314,13 @@ export function recapStoreDir(home: string, log: (message: string) => void = () 
     load(nowMs) {
       const recaps = new Map<string, SessionRecap>();
       let ignored = 0;
+      let otherVersion = 0;
       let expired = 0;
       try {
         lstatSync(dir);
       } catch {
         // None kept yet.
-        return { recaps, ignored, expired };
+        return { recaps, ignored, otherVersion, expired };
       }
       let names: string[];
       try {
@@ -315,7 +329,7 @@ export function recapStoreDir(home: string, log: (message: string) => void = () 
         names = readdirSync(dir);
       } catch (error) {
         log(`didn't read the recaps kept in ${dir} (${(error as Error).message}), so every session gets a new one.`);
-        return { recaps, ignored: 1, expired };
+        return { recaps, ignored: 1, otherVersion, expired };
       }
       let read = 0;
       for (const name of names) {
@@ -340,10 +354,11 @@ export function recapStoreDir(home: string, log: (message: string) => void = () 
         if (recap === 'expired') {
           unlinkQuietly(file);
           expired++;
-        } else if (recap === undefined) ignored++;
+        } else if (recap === 'other-version') otherVersion++;
+        else if (recap === undefined) ignored++;
         else recaps.set(id, recap);
       }
-      return { recaps, ignored, expired };
+      return { recaps, ignored, otherVersion, expired };
     },
     save(sessionId, recap) {
       if (!isSessionUuid(sessionId) || recap.source !== 'pitwall') return;
