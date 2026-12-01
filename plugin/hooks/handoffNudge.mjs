@@ -45,8 +45,8 @@ export function nudge(context, threshold) {
     `to a safe point first, so no change is left half-made, and if you're waiting on the user for an answer or an ` +
     `approval, ask for it and hand off after. Then hand off: use the handoff skill if this project has one; otherwise ` +
     `write what's done, what's decided and what's next into the file the next session reads first (NOW.md or a notes file), ` +
-    `commit, and tell the user this conversation continues with fresh context: /clear, then "Read NOW.md". ` +
-    `Say nothing is left only when everything tracked (the to-do list, NOW.md, the plan) is done.`
+    `commit, and tell the user this conversation continues with fresh context: /clear, then "Read <that file>", such as "Read NOW.md". ` +
+    `Tell the user nothing is left only when everything tracked (the to-do list, that file, the plan, if any) is done.`
   );
 }
 

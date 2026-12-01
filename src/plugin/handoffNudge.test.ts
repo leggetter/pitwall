@@ -118,8 +118,8 @@ describe('the hook, run as Claude Code runs it', () => {
     expect(message).toMatch(/about 2K tokens/);
     expect(message).toMatch(/handoff skill/);
     expect(message).toMatch(/safe point/);
-    expect(message).toMatch(/this conversation continues with fresh context: \/clear, then "Read NOW\.md"/);
-    expect(message).toMatch(/nothing is left only when everything tracked/);
+    expect(message).toMatch(/this conversation continues with fresh context: \/clear, then "Read <that file>", such as "Read NOW\.md"/);
+    expect(message).toMatch(/Tell the user nothing is left only when everything tracked/);
     expect(message).not.toMatch(/start the next session/);
   });
 
