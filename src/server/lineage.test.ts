@@ -365,11 +365,31 @@ describe('the snapshot’s decoration', () => {
       expect(replacesOf(store, [B, C], C)).toBeUndefined();
     });
 
-    it('stays within REPLACES_MAX and ends on a cycle in a tampered log', () => {
+    it('gives an unlisted id to the end of its chain only, not to a listed session before an unlisted link (M1)', () => {
+      const store = new LineageStore({ now: NOW });
+      store.record({ from: A, to: B, how: 'clear' });
+      store.record({ from: B, to: C, how: 'clear' });
+      store.record({ from: C, to: D, how: 'clear' });
+      // B and D listed, A and C not: B's one successor C is unlisted but D, past it, is listed, so B is no end.
+      expect(replacesOf(store, [B, D], B)).toBeUndefined();
+      expect(replacesOf(store, [B, D], D)?.map((each) => each.sessionId)).toEqual([C, A]);
+    });
+
+    it('stays within REPLACES_MAX along a long chain', () => {
       const store = new LineageStore({ now: NOW });
       const id = (n: number) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
       for (let n = 0; n < 15; n++) store.record({ from: id(n), to: id(n + 1), how: 'clear' });
       expect(replacesOf(store, [id(15)], id(15))).toHaveLength(10);
+    });
+
+    it('ends on a cycle in a hand-made log, which record() would never write', () => {
+      const line = (from: string, to: string) => JSON.stringify({ v: 1, at: '2026-11-17T10:00:00.000Z', from, to, how: 'clear' });
+      writeFileSync(logFile(), [line(A, B), line(B, C), line(C, A), ''].join('\n'), { mode: 0o600 });
+      const store = new LineageStore({ home, now: NOW });
+      expect(store.lines()).toHaveLength(3);
+      // Each has one successor, and the walks stop where they meet an id again instead of looping.
+      expect(replacesOf(store, [C], C)?.map((each) => each.sessionId)).toEqual([B, A]);
+      expect(replacesOf(store, [A, C], A)).toBeUndefined();
     });
   });
 });

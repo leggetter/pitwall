@@ -301,12 +301,18 @@ export class LineageStore {
    * nearest first, at most REPLACES_MAX: walking back along lines pitwall saw happen (never an
    * `inferred` one, which a session can write), a session counts only where its one observed successor
    * is the next one in the walk. `sessionId` itself has to be the end of its chain: none when it has a
-   * listed sole successor, so a view is never moved to a session that something newer has replaced, and
+   * listed session further on along sole observed successors, so a view is never moved to a session that something newer has replaced, and
    * a session two others claim to continue is never followed to one of them.
    */
   replacedBy(sessionId: string, isListed: (id: string) => boolean): ReplacedSession[] {
-    const sole = this.soleSuccessorOf(sessionId, { inferred: false });
-    if (sole !== undefined && isListed(sole)) return [];
+    // An end only if following the sole observed successors forward, through ids pitwall doesn't list,
+    // reaches no listed session (the review's M1): otherwise the listed one further on is the end, and
+    // two listed sessions never both claim the unlisted ids between them.
+    const ahead = new Set<string>([sessionId]);
+    for (let next = this.soleSuccessorOf(sessionId, { inferred: false }); next !== undefined && !ahead.has(next) && ahead.size <= CHAIN_MAX; next = this.soleSuccessorOf(next, { inferred: false })) {
+      if (isListed(next)) return [];
+      ahead.add(next);
+    }
     const { into } = this.#successorMaps();
     const found: ReplacedSession[] = [];
     const seen = new Set<string>([sessionId]);
