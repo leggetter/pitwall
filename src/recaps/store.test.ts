@@ -121,8 +121,7 @@ describe('the file', () => {
   it.each<[string, string]>([
     ['not JSON', '{"version":1,'],
     ['not an object', '[]'],
-    ['another version', edited((file) => (file.version = 4))],
-    ['version 1, from before W189', edited((file) => (file.version = 1))],
+    // Another whole-number version, such as 1 (before W189) or 4, is 'other-version' (W229), below.
     ['no version', edited((file) => delete (file as Record<string, unknown>).version)],
     ['an extra field', edited((file) => (file.transcript = 'Please fix it.'))],
     ['an extra field in the recap', edited((file) => (file.recap.firstPrompt = 'Please fix it.'))],
@@ -263,12 +262,24 @@ describe('the file', () => {
     expect(parseStoredRecap(storedText(A, recap({ at: old })), A, NOW)).toEqual(recap({ at: old }));
   });
 
-  it('says an older version’s file is expired by the same age, and ignores it until then (W192, G1)', () => {
+  it('says an older version’s file is expired by the same age, and another version until then (W192, G1; W229)', () => {
     const old = new Date(NOW - RECAP_KEEP_MS - 1000).toISOString();
     const versionOne = (at: string) => JSON.stringify({ ...JSON.parse(storedText(A, recap({ at, throughAt: at }))), version: 1 });
     expect(parseStoredRecap(versionOne(old), A, NOW)).toBe('expired');
-    expect(parseStoredRecap(versionOne(new Date(NOW - 1000).toISOString()), A, NOW)).toBeUndefined();
+    expect(parseStoredRecap(versionOne(new Date(NOW - 1000).toISOString()), A, NOW)).toBe('other-version');
     expect(parseStoredRecap(versionOne(old), B, NOW)).toBeUndefined();
+  });
+
+  it('says a sound file of another whole-number version is another version’s, and anything odd is ignored (W229)', () => {
+    for (const version of [1, 2, 4]) expect(parseStoredRecap(edited((file) => (file.version = version)), A, NOW), String(version)).toBe('other-version');
+    // Another version's recap isn't checked against this version's shape.
+    expect(parseStoredRecap(edited((file) => { file.version = 2; file.extra = true; delete file.recap.handoff; }), A, NOW)).toBe('other-version');
+    for (const version of ['2', 0, -1, 2.5, null, undefined]) {
+      expect(parseStoredRecap(edited((file) => (file.version = version)), A, NOW), String(version)).toBeUndefined();
+    }
+    // Still this session's file, with sound times, or it's ignored.
+    expect(parseStoredRecap(edited((file) => (file.version = 2)), B, NOW)).toBeUndefined();
+    expect(parseStoredRecap(edited((file) => { file.version = 2; file.at = 'yesterday'; }), A, NOW)).toBeUndefined();
   });
 
   it('keeps only a UUID session id', () => {
@@ -285,7 +296,7 @@ describe('recapStoreDir', () => {
     const dir = await home();
     await mkdir(join(dir, 'recap'), { mode: 0o700 });
     const store = recapStoreDir(dir);
-    expect(store.load(NOW)).toEqual({ recaps: new Map(), ignored: 0, expired: 0 });
+    expect(store.load(NOW)).toEqual({ recaps: new Map(), ignored: 0, otherVersion: 0, expired: 0 });
     store.save(A, recap());
     store.save(B, recap({ title: 'Ship the backport' }));
     const folder = join(dir, RECAP_STORE_DIR_NAME);
@@ -298,7 +309,7 @@ describe('recapStoreDir', () => {
     // Nothing in the recap calls' folder, which stays empty.
     expect(await readdir(join(dir, 'recap'))).toEqual([]);
     const loaded = store.load(NOW);
-    expect(loaded).toMatchObject({ ignored: 0, expired: 0 });
+    expect(loaded).toMatchObject({ ignored: 0, otherVersion: 0, expired: 0 });
     expect(loaded.recaps).toEqual(new Map([[A, recap()], [B, recap({ title: 'Ship the backport' })]]));
     // Replaced in place, and removed.
     store.save(A, recap({ title: 'Fix it again' }));
@@ -329,7 +340,9 @@ describe('recapStoreDir', () => {
     }
     const loaded = store.load(NOW);
     expect([...loaded.recaps.keys()]).toEqual([A]);
-    expect(loaded.ignored).toBe(posix ? 9 : 7);
+    expect(loaded.ignored).toBe(posix ? 8 : 6);
+    // The version 9 file is sound, so it's counted as another version's, apart (W229).
+    expect(loaded.otherVersion).toBe(1);
     // Ignored, not removed: only what's expired, or a write's own leftover, is removed.
     expect(await readdir(folder)).toContain('notes.txt');
     expect(await readdir(folder)).toContain(`${ids[0]}.json`);
@@ -351,8 +364,27 @@ describe('recapStoreDir', () => {
     await utimes(fresh, new Date(NOW), new Date(NOW));
     const loaded = store.load(NOW);
     expect([...loaded.recaps.keys()]).toEqual([B]);
-    expect(loaded).toMatchObject({ ignored: 0, expired: 1 });
+    expect(loaded).toMatchObject({ ignored: 0, otherVersion: 0, expired: 1 });
     expect((await readdir(folder)).sort()).toEqual([`${B}.json`, `${B}.json.124.0123456789ab.tmp`].sort());
+  });
+
+  it('counts another version’s files apart from those it can’t use, leaves them in place, and removes them once expired (W229)', async () => {
+    const dir = await home();
+    const store = recapStoreDir(dir);
+    store.save(A, recap());
+    const folder = join(dir, RECAP_STORE_DIR_NAME);
+    const ids = Array.from({ length: 4 }, (_, i) => `00000000-0000-4000-8000-0000000002${String(i).padStart(2, '0')}`);
+    const old = new Date(NOW - RECAP_KEEP_MS - 1000).toISOString();
+    const versionTwo = (id: string, at?: string) => edited((file) => (file.version = 2), id, at === undefined ? recap() : recap({ at, throughAt: at }));
+    await writeFile(join(folder, `${ids[0]}.json`), versionTwo(ids[0]!), { mode: 0o600 });
+    await writeFile(join(folder, `${ids[1]}.json`), versionTwo(ids[1]!), { mode: 0o600 });
+    await writeFile(join(folder, `${ids[2]}.json`), '{ not json', { mode: 0o600 });
+    await writeFile(join(folder, `${ids[3]}.json`), versionTwo(ids[3]!, old), { mode: 0o600 });
+    const loaded = store.load(NOW);
+    expect([...loaded.recaps.keys()]).toEqual([A]);
+    expect(loaded).toMatchObject({ ignored: 1, otherVersion: 2, expired: 1 });
+    // Another version's files stay for the pitwall that wrote them; only the expired one is removed.
+    expect((await readdir(folder)).sort()).toEqual([A, ids[0], ids[1], ids[2]].map((id) => `${id}.json`).sort());
   });
 
   it.skipIf(!posix)('reads and writes nothing in a folder others can enter, or that is a link, and says so once', async () => {
