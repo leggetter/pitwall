@@ -4,8 +4,8 @@
 // folded into one toggle. Markdown shows as pitwall's own elements, a code block's long lines wrap (W137), and the view opens at the newest.
 
 import { fingerprint } from '../../../src/shared/fingerprint.js';
-import type { ConversationEntry } from '../../../src/shared/protocol.js';
-import { CODE, DEMO_APP_WEB, NAMES, SPIN_OFF, SPIN_OFF_PROMPT } from '../fixtures.js';
+import type { ConversationEntry, SpinOff } from '../../../src/shared/protocol.js';
+import { CODE, DEMO_APP_WEB, handoffProposal, NAMES, SPIN_OFF, SPIN_OFF_PROMPT } from '../fixtures.js';
 import type { Part } from '../runner.js';
 import { DIALOG, dialogButton, dialogName, openFromRow, VIEW, viewClose, viewHeading, viewName, viewTab } from './_dom.js';
 
@@ -14,11 +14,11 @@ const CARD = `${VIEW}?.querySelector('.spin-off-block')`;
 const PROMPT_FIELD = `[...(${DIALOG}?.querySelectorAll('input, select, textarea') ?? [])].find((el) => el.labels?.[0]?.textContent.trim().startsWith('First prompt'))`;
 
 /** The made-up assistant messages for W209: one with a spin-off block (the fence's body is the fixture's proposal, line for line), then a long one, so the newest isn't the card. */
-function blockMessages(link?: string): ConversationEntry[] {
-  const body = ['folder: ' + DEMO_APP_WEB, 'name: pitwall-test-spin-off', 'prompt:', ...SPIN_OFF_PROMPT.split('\n')];
+function blockMessages(link?: string, block?: { folder: string; spinOff: SpinOff & { kind: 'proposal' } }): ConversationEntry[] {
+  const body = block === undefined ? ['folder: ' + DEMO_APP_WEB, 'name: pitwall-test-spin-off', 'prompt:', ...SPIN_OFF_PROMPT.split('\n')] : ['folder: ' + block.folder, 'prompt:', ...block.spinOff.prompt.split('\n')];
   const at = new Date().toISOString();
   return [
-    { kind: 'assistant', markdown: true, at, text: ['That settings work is separate from this session, so here is a proposal for a new one.', '', '```spin-off', ...body, '```'].join('\n'), spinOffs: [{ spinOff: SPIN_OFF, lines: body.length, check: fingerprint(body.join('\n')) }] },
+    { kind: 'assistant', markdown: true, at, text: ['That settings work is separate from this session, so here is a proposal for a new one.', '', '```spin-off', ...body, '```'].join('\n'), spinOffs: [{ spinOff: block === undefined ? SPIN_OFF : { ...block.spinOff, folder: block.folder }, lines: body.length, check: fingerprint(body.join('\n')) }] },
     { kind: 'assistant', markdown: true, at, text: ['Meanwhile, the notes for this session:', '', ...(link ? [`Open the card: [the spin-off card](${link})`, ''] : []), ...Array.from({ length: 40 }, (_, index) => `- Note ${index + 1}: a made-up line, so the conversation is taller than the window.`)].join('\n') },
   ];
 }
@@ -201,6 +201,67 @@ const part: Part = {
       await page.evaluate(`${CARD}.scrollIntoView({ block: 'center' })`);
       await t.shot('spin-off-started');
       server.world.spinOff(id, undefined);
+      server.broadcast();
+    });
+
+    await t.step("a continuation's card in the Conversation tab has Clear and continue first for the current hand-off, Start only for an older block and for new work, and a note when the folder isn't the job's (W217)", async () => {
+      const job = server.world.byName(NAMES.running2);
+      const id = job.sessionId;
+      const handoff = handoffProposal(id) as SpinOff & { kind: 'proposal' };
+      const look = () =>
+        page.evaluate<{ title: string; buttons: string[]; note: string; folderNote: string | null; sideways: boolean }>(`(() => {
+          const c = ${CARD};
+          const r = c.getBoundingClientRect();
+          const b = ${VIEW}.querySelector('.session-view-body').getBoundingClientRect();
+          return { title: c.querySelector('.approval-title').textContent, buttons: [...c.querySelectorAll('.approval-actions button')].map((x) => x.textContent.trim()), note: c.querySelector('.approval-note').textContent, folderNote: c.querySelector('[data-folder-note]')?.textContent ?? null, sideways: r.right > b.right + 1 || r.left < b.left - 1 };
+        })()`);
+      // The session's current proposal is `current`; the Conversation tab shows `shown` (the block's own folder and prompt), or the made-up new-work block.
+      const open = async (current: SpinOff, shown?: { folder: string; spinOff: SpinOff & { kind: 'proposal' } }) => {
+        await t.fresh({ search: '?view=all' });
+        server.world.spinOff(id, current);
+        server.world.blockMessages(id, blockMessages(undefined, shown));
+        server.broadcast();
+        // The link's target: the Conversation tab, even for a background job that might open on its Terminal tab.
+        await page.evaluate(`(location.search = ${q(`?view=all&session=${id}&spinoff=latest`)}, true)`);
+        await page.waitFor('the card', `!!${CARD}`);
+        await page.settle(200);
+      };
+      server.clearRecords();
+      await open(handoff, { folder: job.cwd, spinOff: handoff });
+      t.expectEqual(await page.evaluate(viewTab), 'Conversation', 'the link opens the Conversation tab');
+      const current = await look();
+      t.expectEqual(current.buttons, ['Clear and continue', 'Start new session…'], 'the current hand-off: Clear and continue first, Start new session beside it');
+      t.expect(current.title.includes('carry on in the same job') && current.note.startsWith('Carries on the same piece of work in the same job.'), 'its title and note say it carries on in the same job', current);
+      t.expectEqual(current.folderNote, null, "its folder is the job's, so no folder note");
+      t.expect(!current.sideways, 'inside the view', current);
+      await page.evaluate(`${CARD}.scrollIntoView({ block: 'center' })`);
+      await t.shot('continuation-card');
+
+      await open(handoff, { folder: `${job.cwd}/.worktrees/next`, spinOff: handoff });
+      const elsewhere = await look();
+      t.expectEqual(elsewhere.buttons, ['Clear and continue', 'Start new session…'], 'a different folder still offers Clear and continue');
+      t.expect(elsewhere.folderNote?.startsWith('The job stays in its own folder') === true && elsewhere.folderNote.includes(job.cwd), 'and the note says the job stays in its own folder, naming it', elsewhere);
+      t.expect(!elsewhere.sideways, 'inside the view', elsewhere);
+      await page.evaluate(`${CARD}.scrollIntoView({ block: 'center' })`);
+      await t.shot('continuation-card-folder');
+
+      // An older block: the session has since proposed something else.
+      await open(SPIN_OFF, { folder: job.cwd, spinOff: handoff });
+      t.expectEqual((await look()).buttons, ['Start new session…'], 'an older block in the history: Start only');
+
+      // New work, even as the current proposal: Start only.
+      await open(SPIN_OFF);
+      t.expectEqual((await look()).buttons, ['Start…'], 'new work: Start only');
+
+      // Clear and continue from the card sends the key and nothing else, and the card says it is done.
+      await open(handoff, { folder: job.cwd, spinOff: handoff });
+      server.clearRecords();
+      await page.click('Clear and continue', `[...${CARD}.querySelectorAll('.approval-actions button')].find((b) => b.textContent.trim() === 'Clear and continue')`);
+      await page.waitFor('the card to say it cleared', `${CARD}?.textContent.includes('Cleared')`);
+      t.expectEqual(server.records.clears, [{ name: NAMES.running2, key: handoff.key, status: 200 }], 'the server was asked once, by the proposal’s key');
+      t.expectEqual(server.records.spawns, [], 'nothing was started');
+      server.world.spinOff(id, undefined);
+      server.world.blockMessages(id, []);
       server.broadcast();
     });
 

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SpinOff } from '../../src/shared/protocol.js';
 import type { StorageSource } from './groupState.js';
 import type { ApiClient } from './api.js';
-import { openSpinOffs, readDismissed, useDismissedSpinOffs, SPIN_OFFS_CAP, SPIN_OFFS_KEY, spinOffCount, spinOffId } from './spinOff.js';
+import { folderDiffers, openSpinOffs, readDismissed, sessionCanContinue, useDismissedSpinOffs, SPIN_OFFS_CAP, SPIN_OFFS_KEY, spinOffCount, spinOffId } from './spinOff.js';
 import { NO_WORK } from './work.js';
 import { group, minutesAgo, session } from './test/fixtures.js';
 
@@ -114,5 +114,30 @@ describe('useDismissedSpinOffs', () => {
     await waitFor(() => expect(refuse).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(result.current.set.has(spinOffId('s3', 'k3'))).toBe(true));
     await waitFor(() => expect(result.current.set.has(spinOffId('s2', 'k2'))).toBe(false));
+  });
+});
+
+// W217: a continuation's card follows from whether the session can be typed into, and from the folders.
+describe('sessionCanContinue', () => {
+  const job = { kind: 'background' as const, shortId: 'ab1', alive: true, stale: false };
+  it('holds for a running background job, and for nothing else', () => {
+    expect(sessionCanContinue(job)).toBe(true);
+    expect(sessionCanContinue({ ...job, kind: 'interactive' })).toBe(false);
+    expect(sessionCanContinue({ ...job, shortId: undefined })).toBe(false);
+    expect(sessionCanContinue({ ...job, alive: false })).toBe(false);
+    expect(sessionCanContinue({ ...job, ended: true })).toBe(false);
+    expect(sessionCanContinue({ ...job, stale: true })).toBe(false);
+  });
+});
+
+describe('folderDiffers', () => {
+  it('is true for two different absolute folders, ignoring a trailing slash', () => {
+    expect(folderDiffers('/Users/example/code/demo-app', '/Users/example/code/demo-app/.worktrees/next')).toBe(true);
+    expect(folderDiffers('/Users/example/code/demo-app', '/Users/example/code/demo-app/')).toBe(false);
+    expect(folderDiffers('/Users/example/code/demo-app/', '/Users/example/code/demo-app')).toBe(false);
+  });
+  it('says nothing when the page can’t tell: a ~ path, or no job folder', () => {
+    expect(folderDiffers('/Users/example/code/demo-app', '~/code/demo-app')).toBe(false);
+    expect(folderDiffers(undefined, '/Users/example/code/demo-app')).toBe(false);
   });
 });

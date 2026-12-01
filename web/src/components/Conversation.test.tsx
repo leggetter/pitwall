@@ -9,6 +9,7 @@ import type { AskedQuestion, ConversationEntry, ConversationPage, SessionSummary
 import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { AttachContext } from '../attach.js';
 import { absoluteTime, clockTime } from '../format.js';
+import { clearedText, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE } from '../spinOff.js';
 import { NOW, fakeSockets, minutesAgo, session, withoutSubagents } from '../test/fixtures.js';
 import { fingerprint } from '../../../src/shared/fingerprint.js';
 import { hover, pass, shownTooltip, tooltipText, unhover } from '../test/tooltips.js';
@@ -1173,6 +1174,7 @@ describe('Conversation: spin-off blocks', () => {
     const fetch = withoutSubagents(async (url, init) => {
       if (init?.method === 'POST') {
         posts.push({ url, body: JSON.parse(String(init.body)) });
+        if (url.endsWith('/clear-and-continue')) return new Response(JSON.stringify({ ok: true, sessionId: 'after-clear' }), { status: 200 });
         return new Response(JSON.stringify({ ok: true, cwd: '/home/dev/oss/demo-app', name: 'fix-export', prompt: 'Fix it.' }), { status: 200 });
       }
       return server.fetch(url, init);
@@ -1180,15 +1182,16 @@ describe('Conversation: spin-off blocks', () => {
     const api = createApiClient({ apiKey: API_KEY, fetch });
     const started: unknown[] = [];
     const opened: string[] = [];
+    const cleared: unknown[] = [];
     window.history.replaceState(null, '', `/${search}`);
     const current = target(overrides);
     const result = render(
       <ApiContext.Provider value={api}>
-        <SessionView session={current} listed onClose={() => {}} spinOffs={{ onStart: (checked) => started.push(checked), onOpenSession: (id) => opened.push(id) }} />
+        <SessionView session={current} listed onClose={() => {}} spinOffs={{ onStart: (checked) => started.push(checked), onOpenSession: (id) => opened.push(id), onCleared: (id, key, from) => cleared.push({ id, key, from }) }} />
       </ApiContext.Provider>,
     );
     await settle();
-    return { ...result, body: result.container.querySelector<HTMLElement>('.session-view-body')!, posts, started, opened };
+    return { ...result, body: result.container.querySelector<HTMLElement>('.session-view-body')!, posts, started, opened, cleared };
   }
 
   it('draws a block mid-message as a card with its folder, name and whole prompt, and a block in another fence as code', async () => {
@@ -1226,11 +1229,55 @@ describe('Conversation: spin-off blocks', () => {
     expect(plain.body.querySelector('.spin-off-block [data-worker-note]')).toBeNull();
   });
 
-  it('a hand-off block gets Start only, never Clear and continue', async () => {
+  // W217: a continuation is the session's own hand-off, and its card offers Clear and continue first.
+  describe('a continuation (W217)', () => {
     const prompt = `Continues session ${SID}.\n\nRead NOW.md`;
-    const view = await viewWith([withBlocks(2, [fenced('x')], [proposal(KEY, prompt, {}, 'x')])]);
-    expect(within(view.body).getByRole('button', { name: /Start new session…/ })).toBeTruthy();
-    expect(within(view.body).queryByRole('button', { name: /Clear and continue/ })).toBeNull();
+    const job: Partial<SessionSummary> = { kind: 'background', shortId: 'c7c7c7c7', alive: true, cwd: '/home/dev/oss/demo-app' };
+    const handoffBlock = (key = KEY) => withBlocks(2, [fenced('x')], [proposal(key, prompt, {}, 'x')]);
+    const current = (key = KEY): Partial<SessionSummary> => ({ ...job, spinOff: { kind: 'proposal', key, folder: '/home/dev/oss/demo-app', prompt } });
+    const buttons = (view: { body: HTMLElement }) => [...view.body.querySelectorAll('.spin-off-block .approval-actions button')].map((b) => b.textContent?.trim());
+
+    it('the session’s current hand-off has Clear and continue first, Start new session beside it, and a title that says same job', async () => {
+      const view = await viewWith([handoffBlock()], current());
+      expect(buttons(view)).toEqual(['Clear and continue', 'Start new session…']);
+      expect(view.body.querySelector('.spin-off-block h4')?.textContent).toBe('demo-conversation handed off, and can carry on in the same job');
+      expect(view.body.querySelector('.spin-off-block .approval-note')?.textContent).toBe(SPIN_OFF_CLEAR_NOTE);
+      expect(view.body.querySelector('[data-folder-note]')).toBeNull();
+    });
+
+    it('Clear and continue sends the session id and the block’s key, and nothing else, then says it is done', async () => {
+      const view = await viewWith([handoffBlock()], current());
+      fireEvent.click(within(view.body).getByRole('button', { name: /Clear and continue/ }));
+      await settle();
+      expect(view.posts).toEqual([{ url: `/api/sessions/${SID}/clear-and-continue`, body: { key: KEY } }]);
+      expect(view.cleared).toEqual([{ id: SID, key: KEY, from: 'demo-conversation' }]);
+      expect(view.body.querySelector('.spin-off-block .approval-actions')?.textContent).toBe(clearedText('demo-conversation'));
+    });
+
+    it('an older block in the history, with another key from the current proposal, has Start only', async () => {
+      const view = await viewWith([handoffBlock(KEY)], current(KEY2));
+      expect(buttons(view)).toEqual(['Start new session…']);
+      expect(view.body.querySelector('.spin-off-block h4')?.textContent).toBe('demo-conversation handed off to free up context');
+    });
+
+    it('a session that isn’t a running background job has Start only', async () => {
+      const interactive = await viewWith([handoffBlock()], { ...current(), kind: 'interactive' });
+      expect(buttons(interactive)).toEqual(['Start new session…']);
+      interactive.unmount();
+      const stale = await viewWith([handoffBlock()], { ...current(), stale: true });
+      expect(buttons(stale)).toEqual(['Start new session…']);
+    });
+
+    it('new work, even in the current proposal, has Start only', async () => {
+      const view = await viewWith([withBlocks(2, [fenced('Fix it.')], [proposal(KEY, 'Fix it.')])], { ...job, spinOff: { kind: 'proposal', key: KEY, folder: '/home/dev/oss/demo-app', prompt: 'Fix it.' } });
+      expect(buttons(view)).toEqual(['Start…']);
+    });
+
+    it('a hand-off whose folder isn’t the job’s says the job stays in its own folder, and still offers Clear and continue', async () => {
+      const view = await viewWith([handoffBlock()], { ...current(), cwd: '/home/dev/oss/demo-main' });
+      expect(buttons(view)).toEqual(['Clear and continue', 'Start new session…']);
+      expect(view.body.querySelector('[data-folder-note]')?.textContent).toBe(`${SPIN_OFF_FOLDER_NOTE} It runs in /home/dev/oss/demo-main.`);
+    });
   });
 
   it('shows a block pitwall couldn’t read as code, with why', async () => {
