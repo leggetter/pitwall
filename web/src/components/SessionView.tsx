@@ -636,8 +636,11 @@ export function SessionView({
   // Undefined until the view is first shown: one that opens hidden, in a root tab that isn't open (W38),
   // as a session started there does, decides when that tab is opened, so it never attaches unseen.
   const [chosen, setChosen] = useState<Tab | undefined>(() => (hidden ? undefined : openingTab()));
-  // Not the Terminal tab once the session isn't listed: it can't be attached (W230).
-  const tab = chosen === 'terminal' && !listed ? 'conversation' : (chosen ?? 'conversation');
+  const [attachStatus, setAttachStatus] = useState<AttachStatus>();
+  // Not the Terminal tab once the session isn't listed: it can't be attached (W230). A terminal that is attached stays, though,
+  // until you leave it or the view follows a /clear: a follow that doesn't apply must not take away a working terminal and
+  // its restart state (the review's M2).
+  const tab = chosen === 'terminal' && !listed && attachStatus?.kind !== 'attached' ? 'conversation' : (chosen ?? 'conversation');
   const tabChanged = useRef(onTabChange);
   tabChanged.current = onTabChange;
   useEffect(() => {
@@ -756,7 +759,6 @@ export function SessionView({
   );
   // Opened by stepping: its first terminal waits, and takes no focus. Opening a tab yourself ends that.
   const [quiet, setQuiet] = useState(stepped);
-  const [attachStatus, setAttachStatus] = useState<AttachStatus>();
   // The terminal's restart confirmation, open or busy, for Escape's layering.
   const [restart, setRestart] = useState<RestartPhase>();
   // Whether the message box has a draft: Escape never closes the view then (6.2). As state too, so a
@@ -1330,8 +1332,8 @@ export function SessionView({
             Conversation
           </button>
           {/* Disabled, it says why in a tooltip, which describes it. An ended session has none: there's no process to attach to (W67). */}
-          {!ended && listed && (
-            <Tooltip content={terminalOff} relation="description">
+          {!ended && (listed || tab === 'terminal') && (
+            <Tooltip content={tab === 'terminal' ? undefined : terminalOff} relation="description">
               <button
                 ref={terminalTab}
                 type="button"
@@ -1343,7 +1345,7 @@ export function SessionView({
                 // Attached, it's described by the terminal's hint on how to type to it, which shows while the
                 // terminal doesn't have focus, as on this tab after F6 (W57).
                 aria-describedby={attached ? ids.typeHint : undefined}
-                aria-disabled={terminalOff !== undefined || undefined}
+                aria-disabled={(terminalOff !== undefined && tab !== 'terminal') || undefined}
                 tabIndex={tab === 'terminal' ? 0 : -1}
                 onClick={() => openTab('terminal')}
               >

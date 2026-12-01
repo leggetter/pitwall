@@ -1253,3 +1253,105 @@ describe('Preferences: The terminal takes the keyboard (W57, W59)', () => {
     expect(terminalHasFocus()).toBe(true);
   });
 });
+
+describe('the Session view follows a /clear (W230)', () => {
+  const FRESH = id(8);
+  const AT = '2026-11-30T14:53:54.000Z';
+  const replaces = (how: 'clear' | 'continue' = 'clear') => ({ from: J2, replaces: [{ sessionId: J2, at: AT, how }] });
+  const fresh = () => job(8, 'job-two-fresh', { lineage: replaces() });
+  const freshInteractive = () => session({ sessionId: FRESH, name: 'demo-fresh', lastActivityAt: minutesAgo(2), lineage: replaces() });
+  const without = (...ids: string[]) => sessions().filter((each) => !ids.includes(each.sessionId));
+
+  it('keeps a Terminal that is attached when its session leaves the listing and nothing replaces it, until you leave the tab (the review’s M2)', async () => {
+    const { sockets, update } = renderAppShell();
+    await open('job-two');
+    await waitFor(() => expect(sockets.sockets).toHaveLength(1));
+    await attachIt(sockets.last);
+    expect(shownTab()).toBe('Terminal');
+
+    update(snap(without(J2)));
+    await settle();
+    expect(viewName()).toBe('job-two');
+    expect(within(view()!).getByText('This session is no longer listed, so this is what it showed last.')).toBeTruthy();
+    // Nothing replaces it: the terminal stays, attached, rather than the view going to Conversation under it.
+    expect(shownTab()).toBe('Terminal');
+    expect(tab('Terminal').getAttribute('aria-disabled')).toBeNull();
+    expect(sockets.sockets[0]?.closedByClient).toBe(false);
+    expect(terminals[0]?.disposed).toBe(false);
+
+    // Leaving it ends that: the Terminal tab is gone, as for any session that isn't listed.
+    fireEvent.click(tab('Conversation'));
+    await settle();
+    expect(shownTab).toThrow();
+    expect(within(view()!).queryByRole('tab', { name: /^Terminal/ })).toBeNull();
+    expect(sockets.sockets[0]?.closedByClient).toBe(true);
+  });
+
+  it('carries the Terminal tab over to the session that replaced it, replacing the history entry, where that one can attach', async () => {
+    const { sockets, update, history } = renderAppShell();
+    await open('job-two');
+    await waitFor(() => expect(sockets.sockets).toHaveLength(1));
+    await attachIt(sockets.last);
+    const before = history.entries.length;
+
+    update(snap([...without(J2), fresh()]));
+    await settle();
+    expect(history.location.search).toContain(`session=${FRESH}`);
+    expect(history.entries).toHaveLength(before);
+    expect(viewName()).toBe('job-two-fresh');
+    expect(within(view()!).getByText(/^Continued after \/clear/)).toBeTruthy();
+    expect(shownTab()).toBe('Terminal');
+    await waitFor(() => expect(sockets.sockets).toHaveLength(2));
+    expect(sockets.sockets[0]?.closedByClient).toBe(true);
+  });
+
+  it('says "Continued in a new session" for a continue', async () => {
+    const { update } = renderAppShell();
+    await open('job-two');
+    update(snap([...without(J2), job(8, 'job-two-fresh', { lineage: replaces('continue') })]));
+    await settle();
+    expect(within(view()!).getByText(/^Continued in a new session/)).toBeTruthy();
+  });
+
+  it('opens on Conversation where the replacing session can’t be attached from here', async () => {
+    const { sockets, update } = renderAppShell();
+    await open('job-two');
+    await waitFor(() => expect(sockets.sockets).toHaveLength(1));
+    await attachIt(sockets.last);
+
+    update(snap([...without(J2), freshInteractive()]));
+    await settle();
+    expect(viewName()).toBe('demo-fresh');
+    expect(shownTab()).toBe('Conversation');
+    expect(sockets.sockets).toHaveLength(1);
+  });
+
+  it('follows the back button to an old ?session= again, replacing that entry and adding none', async () => {
+    const { update, history } = renderAppShell();
+    await open('job-two');
+    await open('demo-a');
+    update(snap([...without(J2), fresh()]));
+    await settle();
+    // Not the open view: nothing moves.
+    expect(viewName()).toBe('demo-a');
+    expect(history.entries).toHaveLength(3);
+
+    history.back();
+    await settle();
+    expect(history.entries).toHaveLength(3);
+    expect(history.index()).toBe(1);
+    expect(history.location.search).toContain(`session=${FRESH}`);
+    expect(history.entries[1]).not.toContain(J2);
+    expect(history.entries[2]).toContain(A);
+    expect(viewName()).toBe('job-two-fresh');
+  });
+
+  it('leaves a listed old segment where it is: opened on purpose, it isn’t followed', async () => {
+    const { history } = renderAppShell(snap([...sessions(), fresh()]));
+    await open('job-two');
+    await settle();
+    expect(history.location.search).toContain(`session=${J2}`);
+    expect(viewName()).toBe('job-two');
+    expect(within(view()!).queryByText(/^Continued (after|in a new)/)).toBeNull();
+  });
+});

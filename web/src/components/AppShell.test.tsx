@@ -2111,4 +2111,32 @@ describe('the open view follows a /clear (W230)', () => {
     // No Terminal tab to attach from, as the page can't attach what isn't listed.
     expect(within(view).queryByRole('tab', { name: /Terminal/ })).toBeNull();
   });
+
+  it('says "Continued in a new session" for a continue', () => {
+    const navigation = memoryNavigation(`?session=${OLD}`);
+    open(navigation, live(newSession([{ sessionId: OLD, at: AT, how: 'continue' }])));
+    expect(within(document.querySelector('section.session-view') as HTMLElement).getByText(`Continued in a new session at ${at}.`)).toBeTruthy();
+  });
+
+  it('follows the claimant that carried on newest, not the first listed, when two name the same session (the review’s M1)', () => {
+    const navigation = memoryNavigation(`?session=${OLD}`);
+    const EARLIER = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const earlier = session({ name: 'claimant-earlier', sessionId: EARLIER, shortId: 'def45678', kind: 'background', alive: true, lineage: { from: OLD, replaces: [{ sessionId: OLD, at: '2026-11-30T09:00:00.000Z', how: 'clear' }] } });
+    open(navigation, live(earlier, newSession()));
+    expect(navigation.location.search).toContain(`session=${NEW}`);
+  });
+
+  it('shows the note only for the move: once the view is on another session, reopening the new one has none (the review’s L1)', () => {
+    const navigation = memoryNavigation(`?session=${OLD}`);
+    const other = session({ name: 'other-job', sessionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', shortId: 'ghi90123' });
+    const { rerender } = open(navigation, live(oldSession(), other));
+    rerender(<AppShell view={live(newSession(), other)} navigation={navigation} />);
+    expect(within(document.querySelector('section.session-view') as HTMLElement).getByText(`Continued after /clear at ${at}.`)).toBeTruthy();
+
+    fireEvent.click(within(row('other-job')).getByRole('button', { name: 'other-job' }));
+    expect(navigation.location.search).toContain('dddddddd');
+    fireEvent.click(within(row('cleared-job')).getByRole('button', { name: 'cleared-job' }));
+    expect(navigation.location.search).toContain(`session=${NEW}`);
+    expect(within(document.querySelector('section.session-view') as HTMLElement).queryByText(/^Continued (after|in a new)/)).toBeNull();
+  });
 });

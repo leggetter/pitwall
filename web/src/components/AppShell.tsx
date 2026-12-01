@@ -798,22 +798,33 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   // it moves to that session, replacing the history entry so a reload and the back button stay on the live one. The tab it was
   // on carries over where the new session has it, and focus stays in the view if it was there.
   const viewTabs = useRef(new Map<string, SessionTab>());
-  const [followedTo, setFollowedTo] = useState<{ sessionId: string; at: string; how: 'clear' | 'continue'; tab: SessionTab | undefined }>();
+  const [followedTo, setFollowedTo] = useState<{ sessionId: string; from: string; at: string; how: 'clear' | 'continue'; tab: SessionTab | undefined }>();
   useEffect(() => {
     if (!snapshot || openId === undefined || listedOpen !== undefined) return;
+    // More than one listed session can name the id (the server asks each of them): the one that carried on newest wins,
+    // not the first in the list (the review's M1, in depth).
+    let target: SessionSummary | undefined;
     let hop: { at: string; how: 'clear' | 'continue' } | undefined;
-    const target = everyListed.find((session) => {
+    for (const session of everyListed) {
       const replaces = session.lineage?.replaces;
-      hop = Array.isArray(replaces) ? replaces.find((each) => each.sessionId === openId) : undefined;
-      return hop !== undefined;
-    });
+      const found = Array.isArray(replaces) ? replaces.find((each) => each.sessionId === openId) : undefined;
+      if (found !== undefined && (hop === undefined || Date.parse(found.at) > Date.parse(hop.at))) {
+        target = session;
+        hop = found;
+      }
+    }
     if (target === undefined || hop === undefined) return;
     const active = document.activeElement;
     const inView = active instanceof Element && active.closest('section.session-view') !== null;
     if (inView) focusView.current = { id: target.sessionId, on: active.closest('.session-view-body') !== null ? 'conversation' : 'heading' };
-    setFollowedTo({ sessionId: target.sessionId, at: hop.at, how: hop.how, tab: viewTabs.current.get(openId) });
+    setFollowedTo({ sessionId: target.sessionId, from: openId, at: hop.at, how: hop.how, tab: viewTabs.current.get(openId) });
     opened.open(target.sessionId, 'replace');
   }, [snapshot, openId, listedOpen, everyListed, opened.open]);
+  // The note and the carried tab belong to the move, not to the session: once the view is on neither the old id nor the new
+  // one, reopening the new session later shows neither (the review's L1).
+  useEffect(() => {
+    if (followedTo !== undefined && openId !== followedTo.sessionId && openId !== followedTo.from) setFollowedTo(undefined);
+  }, [openId, followedTo]);
   const onViewTab = useCallback((sessionId: string, tab: SessionTab) => viewTabs.current.set(sessionId, tab), []);
 
   // The session the last step, by `j`, `k`, ↑ or ↓, moved the open view to (W54): its view waits

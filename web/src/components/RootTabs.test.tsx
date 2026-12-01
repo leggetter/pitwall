@@ -416,6 +416,22 @@ describe("each tab's own place", () => {
     expect(view()).toBeUndefined();
   });
 
+  it('does not follow a /clear in a view kept hidden for another root tab: only the open view moves (W230)', async () => {
+    const list = sessions();
+    const { update, history } = renderAppShell(twoRoots(list));
+    await open('w-job');
+    switchTo('~/personal');
+    await settle();
+    await open('p-one');
+    const where = history.location.search;
+    expect(where).toContain(id(11));
+    const cleared = { ...list.bg, sessionId: id(30), lineage: { from: id(5), replaces: [{ sessionId: id(5), at: '2026-11-30T14:53:54.000Z', how: 'clear' as const }] } };
+    update(twoRoots({ ...list, bg: cleared }));
+    await settle();
+    expect(history.location.search).toBe(where);
+    expect(viewName()).toBe('p-one');
+  });
+
   it('keeps a tab’s session view, hidden, while another is open: its terminal stays attached', async () => {
     const { sockets } = renderAppShell();
     await open('w-job');
