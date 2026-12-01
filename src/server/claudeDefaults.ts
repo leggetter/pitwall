@@ -494,7 +494,8 @@ export function claudeDefaults(read: ClaudeSettingsRead, env: Readonly<Record<st
   for (const kind of WORK_KINDS) {
     const sources: ClaudeSources = { files: kind === 'session' || kind === 'subagents' ? read.session : read.managed, env };
     if (kind === 'subagents') {
-      const sub = variable(sources, 'CLAUDE_CODE_SUBAGENT_MODEL');
+      // Settings files' `env` only: pitwall's own environment's CLAUDE_CODE_SUBAGENT_MODEL isn't passed on (W221, childEnvironment()).
+      const sub = variable({ files: sources.files, env: {} }, 'CLAUDE_CODE_SUBAGENT_MODEL');
       model[kind] = sub === undefined ? { source: { kind: 'session' } } : checkedModel(variableDefault('CLAUDE_CODE_SUBAGENT_MODEL', sub), 'subagents');
       effort[kind] = {};
       continue;

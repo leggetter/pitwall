@@ -127,6 +127,10 @@ describe('childEnvironment', () => {
     CLAUDE_JOB_DIR: '/Users/example/.claude/jobs/abc',
     TRACEPARENT: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01',
     TRACESTATE: 'vendor=value',
+    // What that session's Claude Code sets for itself (W221).
+    CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet',
+    CLAUDE_CODE_CHILD_NOTES_DIR: '/tmp/claude-501/-Users-example-repo/99999999-9999-4999-8999-999999999999/started',
+    CLAUDE_CODE_VERSION: '2.1.332 (Claude Code)',
   };
 
   /** The user's own configuration, which every child keeps. */
@@ -139,6 +143,7 @@ describe('childEnvironment', () => {
     CLAUDE_CODE_OAUTH_TOKEN: 'oauth-token',
     CLAUDE_CODE_EFFORT_LEVEL: 'high',
     CLAUDE_CODE_SAFE_MODE: '1',
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
   };
 
   it('drops every variable with a dropped prefix, in any case', () => {
