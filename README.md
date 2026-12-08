@@ -1,6 +1,6 @@
 # pitwall
 
-A pit wall for your Claude Code sessions. Watch every session on your machine, see which ones need you, steer them and start new ones, from a local web UI.
+A pit wall for running many Claude Code sessions at once. Start sessions, see which ones need you, steer them, and split a piece of work across a lead session and its workers, from a local web UI.
 
 [![CI](https://github.com/leggetter/pitwall/actions/workflows/ci.yml/badge.svg)](https://github.com/leggetter/pitwall/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -14,7 +14,7 @@ A pit wall for your Claude Code sessions. Watch every session on your machine, s
 
 *The sessions and the conversation in the screenshot are made up.*
 
-pitwall lists every Claude Code session on your machine in one page, including the ones you started in a terminal. It shows which sessions are waiting on you and why, and lets you message them, attach to them and start new ones.
+pitwall is a harness for Claude Code sessions, the ones you start from it and the ones already running in your terminals. It shows which sessions are waiting on you and why, and lets you message them, attach to them and start new ones. A lead session can hand parts of a piece of work to workers, in any repo, and a supervisor session reads all of them and drafts what to send next.
 
 Every session is a normal Claude Code session. pitwall doesn't replace Claude Code or wrap the model. It runs Claude Code's own commands (`claude agents`, `claude --bg`, `claude attach`) with your existing Claude login.
 
@@ -48,12 +48,12 @@ Recaps and the supervisor send excerpts of your sessions to a model with your Cl
 
 ## What you can do with pitwall
 
-- **See every session, wherever you started it:** Warp, Cursor, iTerm or any other terminal, plus background sessions started with `claude --bg`. pitwall groups sessions into projects, a git repo or a plain directory, within each workspace. A repo's worktrees are listed under the repo.
+- **Steer and start sessions:** message a running interactive session, drive a background session in a terminal in the page, start a new session in any directory in a workspace, and stop, end or resume sessions.
 - **See which sessions need you, and why:** a permission prompt, a question the session asked you, or what its recap says it's waiting on you for. Snooze a session, or flag one that doesn't need you.
-- **Read a recap of any session:** why it started, what's done, what it's working on now, where it is in its plan, and the questions it's waiting on you to answer.
 - **Run a piece of work as a lead and its workers:** mark one session as the lead. The sessions it starts, or that you assign to it, become its workers and are listed under it, even when they're in other repos. Each worker is told its lead in its first prompt, and reports back to it when it's done.
 - **Ask the supervisor instead of visiting each session:** the supervisor is a Claude Code session that reads your sessions, their recaps and your pull requests. It drafts messages, new sessions and resumes, and sends each one only after you click Send.
-- **Steer and start sessions:** message a running interactive session, drive a background session in a terminal in the page, start a new session in any directory in a workspace, and stop, end or resume sessions.
+- **Read a recap of any session:** why it started, what's done, what it's working on now, where it is in its plan, and the questions it's waiting on you to answer.
+- **Pick up sessions you started elsewhere:** in Warp, Cursor, iTerm or any other terminal, or with `claude --bg`, alongside the ones pitwall starts. pitwall groups sessions into projects, a git repo or a plain directory, within each workspace. A repo's worktrees are listed under the repo.
 - **See your pull requests next to their sessions:** your open pull requests, and those that ask for your review, each with its CI and review state and the session that worked on it.
 - **Track context and usage:** each session's context size, a Usage view of tokens by repo, session and model, and your plan's weekly usage against a reserve you set.
 - **Let sessions propose new sessions:** with the [pitwall plugin](#add-the-pitwall-plugin-to-your-sessions), a session can propose a separate session for you to start.
@@ -70,7 +70,8 @@ The table compares pitwall with three tools for running many coding agents. It's
 | --- | --- | --- | --- | --- |
 | Agents | Claude Code only | About ten agent CLIs, plus any ACP agent | Any terminal program | Claude Code or Codex |
 | Platforms | macOS | macOS, Windows, Linux | macOS, Linux, Windows (beta) | macOS, Linux, Windows |
-| Lists sessions started outside it, while they run | ✅ From any terminal | 🟡 Imports the last 30 days once, at first run | ❌ | ❔ |
+| Lead session with workers, or sessions that start sessions | ✅ | ✅ (beta) | ✅ | ✅ |
+| A session you ask about all your sessions | ✅ Sends only on your click | 🟡 Outside agents over MCP | ❌ | ✅ Acts directly |
 | Shows which sessions need you, and why | ✅ | 🟡 Threads that need input move to the top | 🟡 Working, blocked or idle, as the agent reports it | ✅ Question cards with answer buttons |
 | Snooze a session | ✅ | ✅ | ❔ | ❔ |
 | Notifications | 🟡 A count in the tab title | ✅ Mobile | 🟡 | ✅ Telegram |
@@ -78,8 +79,7 @@ The table compares pitwall with three tools for running many coding agents. It's
 | Context size per session | ✅ | ❔ | ❔ | ❔ |
 | Message a running session | ✅ | ✅ | ✅ | ✅ |
 | Answer permission prompts from the app | 🟡 Background sessions only | ✅ | ✅ The real terminal | 🟡 Sessions run without prompts |
-| Lead session with workers, or sessions that start sessions | ✅ | ✅ (beta) | ✅ | ✅ |
-| A session you ask about all your sessions | ✅ Sends only on your click | 🟡 Outside agents over MCP | ❌ | ✅ Acts directly |
+| Lists sessions started outside it, while they run | ✅ From any terminal | 🟡 Imports the last 30 days once, at first run | ❌ | ❔ |
 | A worktree for each session | 🟡 Lists worktrees, doesn't create them | ✅ | 🟡 | ✅ |
 | Diff of a session's changes | ❌ | ✅ | ❔ | ❔ |
 | Commit, push and open a PR from the app | ❌ | ✅ | ❔ | ❔ |
@@ -89,7 +89,7 @@ The table compares pitwall with three tools for running many coding agents. It's
 | Scheduled jobs | ❌ | ✅ (beta) | ❔ | ✅ |
 | License | Apache-2.0 | MIT | Apache-2.0 | Apache-2.0 |
 
-pitwall is built for sessions you start by hand, wherever you are, then watch and steer from one page. If you want several kinds of agent, a phone app, or diff and PR buttons, T3 Code has them today. If you want real terminals that keep running after you close the app, with phone access to them, try Herdr.
+pitwall focuses on running many Claude Code sessions as one body of work, with leads and workers, a supervisor that waits for your click, and what each session needs from you. If you want several kinds of agent, a phone app, or diff and PR buttons, T3 Code has them today. If you want real terminals that keep running after you close the app, with phone access to them, try Herdr.
 
 ## Choose what pitwall sends off your machine
 
