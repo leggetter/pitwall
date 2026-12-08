@@ -103,7 +103,16 @@ plugin/                  the pitwall plugin (W176), for the sessions pitwall wat
 .claude/settings.json    pitwall's own project settings, checked in: disableClaudeAiConnectors, and the Stop hook that runs the
                          plugin's hand-off nudge, plugin/hooks/handoffNudge.mjs, for every session in this repo
                          .claude/settings.local.json, untracked, is a person's own (Efficiency)
-README.md                for newcomers: what pitwall is, how to run it, how it works, the roadmap
+README.md                for newcomers: what pitwall is, the quick start, features, how it compares, what leaves the
+                         machine, the roadmap; short, linking to the docs below for the detail
+CONTRIBUTING.md          for outside contributors: issues first, setup, the rules that matter most
+SECURITY.md              how to report a vulnerability (GitHub private vulnerability reporting) and the scope
+.github/ISSUE_TEMPLATE/  bug report and feature request forms, and the security link
+docs/usage.md            the command line, its options and variables, and a tour of the page (from the README)
+docs/configuration.md    the config file, every setting (from the README; the app links to README#configuration)
+docs/privacy.md          everything pitwall reads, what it sends to a model or GitHub, what it does only on a click
+docs/plugin.md           the pitwall plugin: what it adds, installing it, how it finds pitwall
+docs/how-it-works.md     the architecture diagram, the relay and messaging an interactive session
 docs/decisions.md        settled decisions, D1 to D28, with their reasoning
 docs/design-system.md    the web UI's design system: tokens, layout, components, content, accessibility
 docs/ui-map.md           the web UI's regions, one name each, and where each one's code is (W222)
@@ -176,7 +185,8 @@ scripts/lineage.ts       npx tsx scripts/lineage.ts <session id> [--json]: the s
 scripts/extract-icons.ts regenerates web/src/icons/paths.ts from a pinned Material Symbols commit
 scripts/readme-screenshot.ts
                          writes <outDir>/hero-<theme>.png from made-up sessions on the app check's fake
-                         server; after a UI change it shows, copy it to docs/images/pitwall-light.png
+                         server; after a UI change it shows, copy hero-light.png and hero-dark.png to
+                         docs/images/pitwall-light.png and pitwall-dark.png (the README shows the one for the theme)
 scripts/appcheck/        the app check: a fake server using pitwall's own security code, a Chrome driver,
                          and one part per area in parts/; typechecked, not built, not in npm test
 LICENSE                  Apache-2.0 (D21, docs/decisions.md)
