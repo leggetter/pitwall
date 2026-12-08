@@ -407,12 +407,13 @@ Phil, 2026-11-02, as New session from here was taken out (W130, D27): a future f
 - **To check first:** that `--fork-session` is in Claude Code's documented CLI reference, and how it behaves for a background session that's still running.
 - **The trade-off:** the fork re-reads the whole copied context on every turn, which runs against M5.2's efficiency goal, so it suits trying another direction on the same work, not unrelated work, which is New session's.
 
-### Later: projects, groups of associated sessions (W219, Phil, 2026-11-27)
+### Later: workspaces, projects and pieces of work (W219, Phil, 2026-11-27; settled 2026-12-08)
 
 Phil, 2026-11-27: "I'd like to be able to group things by what I think I'm going to call projects. … I know we've got roots. I'm calling those workspaces. … Projects are groups of associated sessions. We need to dig into that. It's a future work item." Not taken on now.
 
-- **Workspaces** are what pitwall calls roots today: `~/work` and `~/oss` in the docs. Renaming roots to workspaces, in the UI, the config file and the docs, is part of this item, not done yet.
-- **Projects** group associated sessions, across repos and workspaces; how a session joins one, and how projects sit beside the list's repo groups and W218's lead trees, is to dig into first.
+- **The terms** (Phil, 2026-12-08, option A): a **workspace** is a folder pitwall watches, what the code and config file call a root; a **project** is a group in the repo list, a git repo or a plain directory inside a workspace (`SessionGroup`, `kind: 'git' | 'directory'`); a **piece of work** is a lead and its workers (W218), which can span repos. The README and posts use these terms; the code, the config file's `roots` and `docs/ui-map.md`'s "repo list" are unchanged for now.
+- **Why a piece of work is a lead and its workers** (Phil, 2026-12-08: "The idea was to group individual sessions across repos that represented a piece of work"): W218 already groups individual sessions across repos, takes existing sessions with Report to…, and has them report back. A separate named group of sessions, with or without a lead (option B), would give pitwall two overlapping ways to group sessions. A curated workspace of whole projects was also considered and dropped: it would show every session in those repos, not the ones for the piece of work.
+- **What's left to build:** a section in the repo list for each lead's piece of work, and maybe a name for the work apart from the lead session's; then renaming roots to workspaces in the UI, the CLI help, the docs and the config file (accepting `roots` as well, so existing files keep working).
 - **Not labels:** spike 021's option A (labels on rows) was a way to show W218's links, not a way to group sessions; projects are.
 
 ## Open items
