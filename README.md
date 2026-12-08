@@ -39,7 +39,7 @@ npm run build
 node dist/cli.js ~/code
 ```
 
-- **`~/code`** stands for the directory that holds your work. pitwall lists every Claude Code session whose working directory is in it or below it. Give two or more directories, such as `~/work ~/oss`, to get a tab for each. pitwall calls these directories roots.
+- **`~/code`** stands for a workspace: the directory that holds your work. pitwall lists every Claude Code session whose working directory is in it or below it. Give two or more workspaces, such as `~/work ~/oss`, to get a tab for each. The config file and the code still call them roots.
 - **Your browser opens** at `http://127.0.0.1:4517/`. If it doesn't, open the link pitwall prints. The link carries a token that's new each run, so a tab from an earlier run needs the new link.
 - **Stop pitwall** with Ctrl+C. Your sessions keep running.
 - **`npm ci` may warn** that it skipped install scripts for `esbuild`, `fsevents` and `node-pty`, as npm 11 does by default. On macOS that's fine. [Using pitwall](docs/usage.md) has the detail, and what to do on Linux.
@@ -48,12 +48,12 @@ pitwall sends excerpts of your sessions to a model for recaps, and runs a superv
 
 ## Features
 
-- **Every session, wherever you started it:** Warp, Cursor, iTerm or any other terminal, plus background sessions started with `claude --bg`. Sessions are grouped by git repo, with worktrees under the repo they belong to.
+- **Every session, wherever you started it:** Warp, Cursor, iTerm or any other terminal, plus background sessions started with `claude --bg`. Sessions are grouped by project, a git repo or a plain directory, within each workspace, with worktrees under the repo they belong to.
 - **Needs you:** the sessions blocked on you now, and why: a permission prompt, a question it asked you, or what its recap says it's waiting on you for. Snooze one, or flag one that doesn't need you.
 - **Recaps:** each session summarized for someone with no context: why it started, what's done, what it's on now, where it is in its plan, and the questions it's waiting on you to answer.
-- **Leads and workers:** mark a session as a lead, and the sessions it starts, or that you assign to it, become its workers, listed under it. Each worker is told its lead in its first prompt, and reports back to it when it's done.
+- **Leads and workers:** for a piece of work that spans sessions, mark one session as the lead. The sessions it starts, or that you assign to it, become its workers, listed under it, even when they're in other repos. Each worker is told its lead in its first prompt, and reports back to it when it's done.
 - **The supervisor:** a Claude Code session you talk to instead of visiting each session. It reads your sessions, their recaps and your pull requests, and drafts messages, new sessions and resumes. Nothing it drafts is sent until you click Send.
-- **Steer and start sessions:** message a running interactive session, drive a background session in a terminal in the page, start a new session in any directory under a root, and stop, end or resume sessions.
+- **Steer and start sessions:** message a running interactive session, drive a background session in a terminal in the page, start a new session in any directory in a workspace, and stop, end or resume sessions.
 - **Pull requests next to their sessions:** your open pull requests, and those that ask for your review, listed with the session that worked on them, with CI and review state.
 - **Context and usage:** how big each session's context is, a Usage view of tokens by repo, session and model, and your plan's weekly usage against a reserve you set.
 - **The pitwall plugin:** an optional Claude Code plugin that lets a session propose a separate session for you to start, and nudges long sessions to hand off. See [The pitwall plugin](#the-pitwall-plugin).
@@ -102,7 +102,7 @@ A page that can type into your sessions can run code as you, so pitwall guards i
 
 ## Configuration
 
-Roots, the GitHub owners each root lists pull requests for, the model and effort for each kind of work, work profiles for New session, the run rate's reserve and the supervisor's read-only connectors can go in `~/.pitwall/config.json`:
+Workspaces (`roots` in the file), the GitHub owners each one lists pull requests for, the model and effort for each kind of work, work profiles for New session, the run rate's reserve and the supervisor's read-only connectors can go in `~/.pitwall/config.json`:
 
 ```jsonc
 {
@@ -138,7 +138,7 @@ pitwall is one Node process and a page in your browser. It polls `claude agents 
 ## Roadmap
 
 - **Built:** the session index, steering and starting sessions, pull requests, recaps, the supervisor, Needs you with snooze and flags, work profiles, the Usage view and run rate, the plugin, and leads and workers.
-- **Next:** triage, ranking what every session needs from you with reasons; projects, grouping related sessions across repos; and turning Remote Control on for one session from pitwall.
+- **Next:** triage, ranking what every session needs from you with reasons; a place in the repo list for each lead's piece of work; and turning Remote Control on for one session from pitwall.
 
 [`PLAN.md`](PLAN.md) has the detail, [`NOW.md`](NOW.md) where the work stands, and [`docs/decisions.md`](docs/decisions.md) what's been decided and why.
 
