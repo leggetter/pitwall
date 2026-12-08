@@ -1,6 +1,6 @@
 # What pitwall reads and sends
 
-Everything pitwall reads, what it sends to a model or to GitHub, and what it does only when you ask. The [README](../README.md#what-leaves-your-machine) has the summary.
+Everything pitwall reads, what it sends to a model or to GitHub, and what it does only when you ask. The [README](../README.md#choose-what-pitwall-sends-off-your-machine) has the summary.
 
 - **It reads, and changes nothing:**
   - `claude agents --json --all`, every 5 seconds, for the list of sessions.
