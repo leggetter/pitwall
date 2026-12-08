@@ -623,6 +623,15 @@ Branch from `main`, merge into `main` (Phil, 2026-11-18). Planned during M5.4; b
   - Checks first: the app shows a permission prompt from a Remote Control session and the answer reaches it; a background session asks about a tool left off its allowed list rather than denying it; and the session comes back after a pitwall restart and after the Mac sleeps.
   - Security review at xhigh: the first supervisor reachable from outside the machine.
 
+### W240, publish pitwall to npm, so `npx @leggetter/pitwall` runs it (Phil, 2026-12-08)
+
+Phil, 2026-12-08, after the intro post on LinkedIn and X: "So, after." Today pitwall runs from a clone (`git clone`, `npm ci`, `npm run build`). The READMEs compared on 2026-12-08 that have a short quick start (T3 Code, Vibe Kanban, CloudCLI) start with one `npx` command or a binary.
+
+- **The name:** `pitwall` on npm belongs to another project (v0.1.1, "Local web app for reviewing Claude Code sessions", from another author's repo), so the package is `@leggetter/pitwall`, as `package.json` already names it. The command it installs stays `pitwall`.
+- **What changes:** `private: true` comes out; a `files` list (`dist/`, with `dist/web` and `dist/plugin`, `LICENSE`, `THIRD_PARTY_NOTICES.md`); a version and a changelog; a publish workflow that runs from a tag, with npm provenance; the README's install section becomes `npx @leggetter/pitwall ~/code`, with the clone kept for contributors.
+- **To check first:** node-pty from the registry under npm 11, which skips install scripts (W180's fix restores `spawn-helper`'s execute bit in `node_modules`; check it in an installed package); `--plugin-dir` pointing at `dist/plugin` inside the installed package; `docs/plugin.md`'s install, which assumes a clone; and anything else that assumes a clone, such as `.env` for `npm run dev`.
+- **Security review (xhigh):** a published package changes how people get pitwall's code. Check what the package contains, the publish workflow's permissions and token, and that the dependency rule (pinned, 14 days old) holds for what users install.
+
 ## Open questions
   - Fix check (2026-11-25): approve. Left: a settle while that session's recap is running drops the re-queue (`refreshSession` answers `running`), so that recap keeps its stale to-do until the next activity or Refresh; and a proposer that proposes the same name and folder twice, with no started entry for the first, can match the first's session.
 
