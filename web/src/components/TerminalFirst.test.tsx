@@ -37,7 +37,7 @@ import { toastMessages } from '../test/toasts.js';
 import { ATTACH_DELAY_MS } from '../timing.js';
 import { TOKEN_STORAGE_KEY } from '../token.js';
 import { AppShell, listedText } from './AppShell.js';
-import { SessionView } from './SessionView.js';
+import { RESUMED_FOLLOW_NOTE, SessionView } from './SessionView.js';
 import { TYPE_HINT, type TerminalHandle } from './Terminal.js';
 
 // xterm.js, replaced by a terminal whose screen is a textarea, so where focus goes can be seen. A key
@@ -118,10 +118,11 @@ const snap = (list: SessionSummary[] = sessions()): IndexSnapshot => snapshot([g
 /** The session New session starts, which a test then lists (W57). */
 const STARTED = { shortId: 'pt5799', name: 'job-new' };
 
-/** Every GET is a conversation page of one entry; New session starts STARTED; every other POST is refused. All are recorded. */
+/** Every GET is a conversation page of one entry; New session starts STARTED; a resume resumes; every other POST is refused. All are recorded. */
 function fakeServer() {
   return vi.fn<FetchLike>(async (url, init) => {
     if (init.method === 'POST' && url === '/api/sessions') return new Response(JSON.stringify({ ok: true, ...STARTED }), { status: 201 });
+    if (init.method === 'POST' && url.endsWith('/resume')) return new Response(JSON.stringify({ ok: true, shortId: 'pt5403' }), { status: 200 });
     if (init.method === 'POST') return new Response(JSON.stringify({ ok: false, error: 'not in this test' }), { status: 409 });
     const sessionId = decodeURIComponent(url.split('/')[3] ?? '');
     const page: ConversationPage = { sessionId, entries: [{ kind: 'assistant', text: `made-up reply from ${sessionId.slice(-2)}` }] };
@@ -1344,6 +1345,64 @@ describe('the Session view follows a /clear (W230)', () => {
     expect(history.entries[1]).not.toContain(J2);
     expect(history.entries[2]).toContain(A);
     expect(viewName()).toBe('job-two-fresh');
+  });
+
+  describe('after Resume in background on a stopped job that was /clear’ed', () => {
+    const LATEST = id(9);
+    const resumeIt = async () => {
+      fireEvent.click(within(view()!).getByRole('button', { name: 'Resume in background' }));
+      await settle();
+    };
+
+    it('keeps the view’s id and opens Terminal when the job is already listed under its latest session (W245)', async () => {
+      // W245: the stopped job's row carries its latest id, with the id `claude agents` lists it under kept for resume.
+      const stopped = job(9, 'job-cleared', { alive: false, pid: undefined, listedSessionId: J2 });
+      const others = without(J2);
+      const { sockets, update, history, fetch } = renderAppShell(snap([...others, stopped]));
+      await open('job-cleared');
+      expect(shownTab()).toBe('Conversation');
+      const before = history.entries.length;
+      await resumeIt();
+      expect(posts(fetch).map(([url]) => url)).toEqual([`/api/sessions/${LATEST}/resume`]);
+
+      // Woken, the listing gives the same latest id: the view stays, with no follow and no note, and opens on Terminal.
+      update(snap([...others, job(9, 'job-cleared')]));
+      await settle();
+      expect(viewName()).toBe('job-cleared');
+      expect(history.location.search).toContain(`session=${LATEST}`);
+      expect(history.entries).toHaveLength(before);
+      expect(within(view()!).queryByText(/^(Continued|Resumed\.)/)).toBeNull();
+      expect(shownTab()).toBe('Terminal');
+      await waitFor(() => expect(sockets.sockets).toHaveLength(1));
+    });
+
+    it('follows the job to its latest id and opens Terminal there when it was still listed under its first (W245’s fallback)', async () => {
+      // No transcript yet under the latest id, so W245 left the row under its first: the Resume changes the id.
+      const stopped = job(3, 'job-two', { alive: false, pid: undefined });
+      const { sockets, update, history } = renderAppShell(snap([...without(J2), stopped]));
+      await open('job-two');
+      expect(shownTab()).toBe('Conversation');
+      await resumeIt();
+
+      update(snap([...without(J2), job(9, 'job-two', { lineage: { from: J2, replaces: [{ sessionId: J2, at: AT, how: 'clear' }] } })]));
+      await settle();
+      expect(history.location.search).toContain(`session=${LATEST}`);
+      expect(within(view()!).getByText(RESUMED_FOLLOW_NOTE)).toBeTruthy();
+      expect(shownTab()).toBe('Terminal');
+      await waitFor(() => expect(sockets.sockets).toHaveLength(1));
+    });
+
+    it('follows without opening Terminal, saying when the /clear was seen, where the view’s Resume wasn’t pressed', async () => {
+      const stopped = job(3, 'job-two', { alive: false, pid: undefined });
+      const { sockets, update } = renderAppShell(snap([...without(J2), stopped]));
+      await open('job-two');
+
+      update(snap([...without(J2), job(9, 'job-two', { lineage: { from: J2, replaces: [{ sessionId: J2, at: AT, how: 'clear' }] } })]));
+      await settle();
+      expect(within(view()!).getByText(/^Continued after \/clear/)).toBeTruthy();
+      expect(shownTab()).toBe('Conversation');
+      expect(sockets.sockets).toHaveLength(0);
+    });
   });
 
   it('leaves a listed old segment where it is: opened on purpose, it isn’t followed', async () => {

@@ -69,6 +69,12 @@ export const COPY_STARTED = 'Claude Code started a copy instead';
  */
 export const RESUME_LISTED_MS = 15_000;
 
+/**
+ * How long the page keeps a Resume press whose view went without ending it (W230's Resume case): the view
+ * a follow replaces, or one you left while it waited. Past this, a follow from that view isn't the press's.
+ */
+export const RESUME_FOLLOW_MS = 60_000;
+
 /** What a resume can come back with that the view shows: why it didn't resume. */
 export type ResumeFailure = Extract<ResumeOutcome, { kind: 'copied' | 'refused' | 'failed' }>;
 
@@ -114,7 +120,7 @@ export function isDormant(session: Pick<SessionSummary, 'ended' | 'kind' | 'aliv
 }
 
 /** Resume in background for `session`, an ended interactive session or a background one that isn't running. */
-export function useResume(session: SessionSummary): Resume {
+export function useResume(session: SessionSummary, onPressChange?: (pressed: boolean) => void): Resume {
   const api = useContext(ApiContext);
   const toast = useToast();
   const alive = useRef(true);
@@ -123,6 +129,14 @@ export function useResume(session: SessionSummary): Resume {
   const [failure, setFailure] = useState<ResumeFailure>();
   // Set on the press, not on the answer: the snapshot can list the session as running before the server answers.
   const pressed = useRef(false);
+  // Told whenever the press starts or ends (W230): the page keeps it past this view, which a Resume that gives the session a
+  // new id replaces with the new session's view before the press can open its Terminal tab here.
+  const pressChanged = useRef(onPressChange);
+  pressChanged.current = onPressChange;
+  const press = useCallback((value: boolean) => {
+    if (pressed.current !== value) pressChanged.current?.(value);
+    pressed.current = value;
+  }, []);
   const { sessionId, name } = session;
   // Until it's running again: the snapshot then lists it as a running background session.
   const dormant = isDormant(session);
@@ -132,9 +146,9 @@ export function useResume(session: SessionSummary): Resume {
   }, []);
   const takePressed = useCallback(() => {
     const was = pressed.current;
-    pressed.current = false;
+    press(false);
     return was;
-  }, []);
+  }, [press]);
 
   useEffect(() => {
     alive.current = true;
@@ -152,11 +166,11 @@ export function useResume(session: SessionSummary): Resume {
     }
     // Given up on: a listing after this didn't come from the press, as far as the view knows.
     const timer = setTimeout(() => {
-      pressed.current = false;
+      press(false);
       moveTo('idle');
     }, RESUME_LISTED_MS);
     return () => clearTimeout(timer);
-  }, [phase, dormant, moveTo]);
+  }, [phase, dormant, moveTo, press]);
 
   const run = useCallback(() => {
     if (phaseRef.current !== 'idle') return;
@@ -166,7 +180,7 @@ export function useResume(session: SessionSummary): Resume {
       return;
     }
     moveTo('running');
-    pressed.current = true;
+    press(true);
     void resumeSession(api, sessionId).then((outcome) => {
       if (!alive.current) {
         // The view went while the request was out: the result is a toast from the app's stack, which is still there.
@@ -180,7 +194,7 @@ export function useResume(session: SessionSummary): Resume {
         moveTo('waiting');
         return;
       }
-      pressed.current = false;
+      press(false);
       moveTo('idle');
       // A copy keeps running whatever the footer does, so it's a toast too, which stays until it's
       // dismissed: the snapshot that lists the session as running takes the footer and its warning
@@ -192,7 +206,7 @@ export function useResume(session: SessionSummary): Resume {
       // On 'unauthorized' the app has already replaced the dashboard with the token notice.
       if (outcome.kind !== 'unauthorized') setFailure(outcome);
     });
-  }, [api, sessionId, name, toast, moveTo]);
+  }, [api, sessionId, name, toast, moveTo, press]);
 
   return { phase, failure, run, takePressed };
 }

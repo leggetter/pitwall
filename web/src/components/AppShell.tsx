@@ -228,6 +228,7 @@ import { arrangeLeads, leadActions, leadChoices, leadDoneText, makeLead, reporte
 import { ReportToDialog } from './ReportToDialog.js';
 import { StartWorkerDialog } from './StartWorkerDialog.js';
 import { SessionView, UnlistedSessionView, WaitingSessionView, type Tab as SessionTab } from './SessionView.js';
+import { RESUME_FOLLOW_MS } from './EndedSession.js';
 import { SupervisorOffPanel, SupervisorPanel } from './SupervisorPanel.js';
 import { ShortcutsDialog } from './ShortcutsDialog.js';
 import { SortMenu } from './SortMenu.js';
@@ -798,7 +799,15 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   // it moves to that session, replacing the history entry so a reload and the back button stay on the live one. The tab it was
   // on carries over where the new session has it, and focus stays in the view if it was there.
   const viewTabs = useRef(new Map<string, SessionTab>());
-  const [followedTo, setFollowedTo] = useState<{ sessionId: string; from: string; at: string; how: 'clear' | 'continue'; tab: SessionTab | undefined }>();
+  const [followedTo, setFollowedTo] = useState<{ sessionId: string; from: string; at: string; how: 'clear' | 'continue'; tab: SessionTab | undefined; resumed: boolean }>();
+  // A Resume in background press in a view, kept here since the view goes with a follow (W230's Resume case): a stopped,
+  // cleared job W245 couldn't list under its latest id wakes under that id, so the view follows, and the press, which
+  // would have opened the Terminal tab in the old view, opens it in the new one. Cleared when the press ends in the view.
+  const resumePress = useRef<{ sessionId: string; atMs: number } | undefined>(undefined);
+  const onResumePress = useCallback((sessionId: string, pressed: boolean) => {
+    if (pressed) resumePress.current = { sessionId, atMs: Date.now() };
+    else if (resumePress.current?.sessionId === sessionId) resumePress.current = undefined;
+  }, []);
   useEffect(() => {
     if (!snapshot || openId === undefined || listedOpen !== undefined) return;
     // More than one listed session can name the id (the server asks each of them): the one that carried on newest wins,
@@ -817,7 +826,10 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
     const active = document.activeElement;
     const inView = active instanceof Element && active.closest('section.session-view') !== null;
     if (inView) focusView.current = { id: target.sessionId, on: active.closest('.session-view-body') !== null ? 'conversation' : 'heading' };
-    setFollowedTo({ sessionId: target.sessionId, from: openId, at: hop.at, how: hop.how, tab: viewTabs.current.get(openId) });
+    const press = resumePress.current;
+    const resumed = press?.sessionId === openId && Date.now() - press.atMs <= RESUME_FOLLOW_MS;
+    if (press?.sessionId === openId) resumePress.current = undefined;
+    setFollowedTo({ sessionId: target.sessionId, from: openId, at: hop.at, how: hop.how, tab: resumed ? 'terminal' : viewTabs.current.get(openId), resumed });
     opened.open(target.sessionId, 'replace');
   }, [snapshot, openId, listedOpen, everyListed, opened.open]);
   // The note and the carried tab belong to the move, not to the session: once the view is on neither the old id nor the new
@@ -2096,6 +2108,7 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
       polledAt={updatedAt}
       followed={hiddenIn === undefined && followedTo?.sessionId === session.sessionId ? followedTo : undefined}
       onTabChange={(tab) => onViewTab(session.sessionId, tab)}
+      onResumePress={(pressed) => onResumePress(session.sessionId, pressed)}
       lineage={
         session.lineage === undefined
           ? undefined

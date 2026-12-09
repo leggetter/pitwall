@@ -11,6 +11,7 @@ const q = JSON.stringify;
 const LINE = `${VIEW}?.querySelector('[data-session-lineage]')`;
 const UNLISTED = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const CLEARED_TO = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const RESUMED_TO = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
 const part: Part = {
   name: 'lineage',
@@ -71,6 +72,21 @@ const part: Part = {
       })()`);
       t.expectEqual([notice.inside, notice.listedNote], [true, false], 'the notice inside the view, and no "no longer listed" note');
       await t.shot('followed');
+    });
+
+    // W230's Resume case: Resume in background on a session that wakes under a new id (a stopped, cleared job W245 couldn't
+    // list under its latest): the view follows, says it resumed, and opens on Terminal as a Resume press does.
+    await t.step('a Resume that wakes the session under a new id follows it, says so, and opens on Terminal', async () => {
+      const old = id(NAMES.ended);
+      // A ?session= opens it: an ended session's row is in the collapsed Finished section.
+      await t.fresh({ search: `?view=all&session=${old}`, prs: 'off' });
+      server.world.resumeUnder(old, RESUMED_TO, '2026-11-30T14:53:54.000Z');
+      await page.waitFor('its view', `${viewName} === ${q(NAMES.ended)}`);
+      await page.click('Resume in background', `[...${VIEW}.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Resume in background')`);
+      await page.waitFor('the URL on the new session', `location.search.includes(${q(RESUMED_TO)}) && !location.search.includes(${q(old)})`);
+      await page.waitFor('the notice', `${VIEW}?.querySelector('.session-view-followed')?.textContent === ${q('Resumed. It continues in its latest session after /clear.')}`);
+      await page.waitFor('the Terminal tab shown', `${VIEW}?.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim().startsWith('Terminal')`);
+      await t.shot('resumed');
     });
 
     await t.step('a session no longer listed, with nothing replacing it, shows no Terminal tab and no Clear and continue', async () => {

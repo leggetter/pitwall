@@ -375,6 +375,16 @@ describe('the snapshot’s decoration', () => {
       expect(replacesOf(store, [B, D], D)?.map((each) => each.sessionId)).toEqual([C, A]);
     });
 
+    it('follows a Resume that wakes a stopped, cleared job under its latest id, through the line observe() records (W230’s Resume case)', () => {
+      const store = new LineageStore({ now: NOW });
+      // Stopped: `claude agents --all` lists the job under its first id, with no process. Running again: under its latest.
+      const { pid: _pid, ...stopped } = row({ sessionId: A, shortId: 'abc12345' });
+      store.observe(listing(stopped));
+      expect(replacesOf(store, [A], A)).toBeUndefined();
+      store.observe(listing(row({ sessionId: B, shortId: 'abc12345' })));
+      expect(replacesOf(store, [B], B)).toEqual([{ sessionId: A, at: '2026-11-17T10:00:00.000Z', how: 'clear' }]);
+    });
+
     it('stays within REPLACES_MAX along a long chain', () => {
       const store = new LineageStore({ now: NOW });
       const id = (n: number) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;

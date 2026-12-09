@@ -379,8 +379,13 @@ export function Top({ compact, onClose, backLabel = 'Back to sessions', children
   );
 }
 
+/** The line under the header of a view that followed a Resume press into the job's latest session (W230's Resume case). */
+export const RESUMED_FOLLOW_NOTE = 'Resumed. It continues in its latest session after /clear.';
+
 /** The line under the header of a view that followed a session's successor (W230). */
-export function followedNote(followed: { at: string; how: 'clear' | 'continue' }): string {
+export function followedNote(followed: { at: string; how: 'clear' | 'continue'; resumed?: boolean | undefined }): string {
+  // Resumed from the old view (W230's Resume case): the line was seen as the job woke, not when it was cleared, so no time.
+  if (followed.resumed === true && followed.how === 'clear') return RESUMED_FOLLOW_NOTE;
   const time = clockTime(followed.at);
   const when = time === undefined ? '' : ` at ${time}`;
   return followed.how === 'clear' ? `Continued after /clear${when}.` : `Continued in a new session${when}.`;
@@ -486,11 +491,14 @@ export interface SessionViewProps {
   /**
    * The view moved here from a session that carried on into this one (W230): `at` is when, and `how`
    * says whether it was a /clear or a continuation. Shown as one line under the header; `tab` is the
-   * tab the old view was on, which this opens on where the session has it.
+   * tab the old view was on, which this opens on where the session has it. `resumed`: the old view's Resume in
+   * background was pressed, and the session it woke is listed under a new id.
    */
-  followed?: { at: string; how: 'clear' | 'continue'; tab?: Tab | undefined } | undefined;
+  followed?: { at: string; how: 'clear' | 'continue'; tab?: Tab | undefined; resumed?: boolean | undefined } | undefined;
   /** The tab the view is on, as the user last chose it, for a follow to carry over (W230). */
   onTabChange?: ((tab: Tab) => void) | undefined;
+  /** Told as Resume in background's press starts and ends (useResume), so a follow can carry it to the new id (W230). */
+  onResumePress?: ((pressed: boolean) => void) | undefined;
   /**
    * What a spin-off block's card in the Conversation tab does (W209): Start hands what the server
    * checked to New session, and a started one links to its session. Without it, a block stays a code block.
@@ -540,6 +548,7 @@ export function SessionView({
   lineage,
   followed,
   onTabChange,
+  onResumePress,
   spinOffs,
   conversationAsk,
   backLabel,
@@ -592,7 +601,7 @@ export function SessionView({
   const subagents = useSubagents(api, sessionId, signal);
   const actions = useSessionActions(session, onClose);
   // Resumed from this view (W67): it opens its Terminal tab once the snapshot lists it as running.
-  const resume = useResume(session);
+  const resume = useResume(session, onResumePress);
   const { takePressed } = resume;
   // The ended footer went with focus inside it: focus moves in the view, never to the page.
   const footFocus = useRef(false);

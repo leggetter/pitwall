@@ -447,6 +447,8 @@ export class World {
   #roots: 1 | 2 = 1;
   #labels: Readonly<Record<string, string>> = {};
   #sessions = new Map<string, SessionSummary>();
+  /** Sessions a resume lists under a new id, as a stopped job W245 left under its first id wakes under its latest (W230). */
+  #resumeUnder = new Map<string, { newId: string; at: string }>();
   #spawned: Spawned[] = [];
   #nextSpawn = 0;
   /** NAMES.inApi has the most sub-agents a list carries, and more (manySubagents()). */
@@ -516,6 +518,7 @@ export class World {
     this.#roots = options.roots ?? 1;
     this.#labels = options.labels ?? {};
     this.#spawned = [];
+    this.#resumeUnder = new Map();
     this.#manySubagents = false;
     this.#usage = options.usage ?? 'ok';
     this.#runRate = options.runRate ?? 'off';
@@ -1404,8 +1407,11 @@ export class World {
         if (!was) return;
         const resumed: SessionSummary = { ...was };
         delete resumed.ended;
-        this.#sessions.set(sessionId, {
+        const under = this.#resumeUnder.get(sessionId);
+        if (under !== undefined) this.#sessions.delete(sessionId);
+        this.#sessions.set(under?.newId ?? sessionId, {
           ...resumed,
+          ...(under === undefined ? {} : { sessionId: under.newId, lineage: { from: sessionId, replaces: [{ sessionId, at: under.at, how: 'clear' as const }] } }),
           kind: 'background',
           shortId,
           pid: 42_000,
@@ -1487,6 +1493,11 @@ export class World {
     this.#sessions.delete(sessionId);
     this.#sessions.set(newId, next);
     return next;
+  }
+
+  /** Until the next reset, a resume of the session lists it under `newId`, which the line pitwall saw at `at` says replaces it (W230). */
+  resumeUnder(sessionId: string, newId: string, at: string): void {
+    this.#resumeUnder.set(sessionId, { newId, at });
   }
 
   /** Until the next reset, the session is no longer listed, and nothing replaces it (W230). */
