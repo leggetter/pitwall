@@ -1,10 +1,12 @@
 // The Preferences dialog (docs/design-system.md, 4: Preferences and Dialogs; W59, W62, W122): from the
 // header, 840 px wide where there's room and never over the repo list from 900 px, inside the window
-// with its body scrolling on a short one; Tab stays inside it; a choice applies at once; Escape and
+// with its body scrolling on a short one, a tab per section, none of which scrolls at 1,440 px (W244); Tab stays inside it; a choice applies at once; Escape and
 // Close close it, with focus back on its button. Then what its Session view settings do, and its
 // Models and effort (W119): a Model and an Effort select per kind of work, each from its default, the
 // costs, and a change sent to the server at once; with room, a kind, its model and its effort on one
-// line, and Claude Code's resolved defaults in full (W122).
+// line, and Claude Code's resolved defaults in full (W122). W244: each setting's options as tiles,
+// the table's header row, a changed row's Reset and Reset all, a row whose work is off disabled, and
+// every kind in the table, Relay too, each cell its value with where it comes from under it.
 
 import { NAMES } from '../fixtures.js';
 import type { Part } from '../runner.js';
@@ -18,8 +20,19 @@ const stored = (key: string) => `localStorage.getItem(${q(key)})`;
 /** A Models and effort row's select (W119), by the row's name and the select's label. */
 const workSelect = (kind: string, label: 'Model' | 'Effort') =>
   `[...(${DIALOG}?.querySelectorAll('.work-row') ?? [])].find((r) => r.querySelector('.work-row-name')?.textContent === ${q(kind)})?.querySelector('select[id$="-${label === 'Model' ? 'model' : 'effort'}"]')`;
-/** The selects in the order Tab reaches them. */
-const WORK_SELECTS = ['Sessions/Model', 'Sessions/Effort', "Sessions' sub-agents/Model", 'Supervisor/Model', 'Supervisor/Effort', 'Recaps/Model', 'Recaps/Effort', 'Relay/Model', 'Relay/Effort'];
+/** A Models and effort row, by its name. */
+const workRow = (kind: string) => `[...(${DIALOG}?.querySelectorAll('.work-row') ?? [])].find((r) => r.querySelector('.work-row-name')?.textContent === ${q(kind)})`;
+/** Whether a kind's work is on this run, so its selects take focus. */
+const workOn = (kind: string) => `!${workSelect(kind, 'Model')}?.disabled`;
+/** What has focus, as _dom's `focused` says, but an info icon by the row or section it explains (W244). */
+const focusedHere = `(() => { const el = document.activeElement; if (el?.classList.contains('info-tip')) return 'info/' + (el.closest('.work-row')?.querySelector('.work-row-name > span')?.textContent ?? (el.closest('.work-intro') ? 'Models and effort' : el.closest('section')?.querySelector('h3')?.textContent)); return ${focused}; })()`;
+/** A tab of the dialog's, by its name (W244). */
+const prefTab = (name: string) => `[...(${DIALOG}?.querySelectorAll('[role="tab"]') ?? [])].find((t) => t.textContent === ${q(name)})`;
+const openTab = `${DIALOG}?.querySelector('[role="tab"][aria-selected="true"]')?.textContent`;
+/** Whether the dialog's body scrolls, its content taller than its box. */
+const bodyScrolls = `(() => { const b = ${DIALOG}.querySelector('.dialog-body'); return b.scrollHeight > b.clientHeight + 1; })()`;
+/** Shown, not only laid out: a closed panel is laid out, out of sight, so the card keeps one height (W244). */
+const isShown = (el: string) => `(() => { const e = ${el}; return !!e && e.checkVisibility({ visibilityProperty: true }); })()`;
 /** The group line 2 of a row names, in All sessions. */
 const rowGroup = (name: string) => `${row(name)}?.closest('li')?.querySelector('.session-group')?.textContent?.replace(/ · $/, '')`;
 
@@ -38,13 +51,16 @@ const part: Part = {
     const { page, server } = t;
     const width = Math.min(840, t.viewport.width - 32, ...(t.viewport.width >= 900 ? [t.viewport.width - 480] : []));
 
-    await t.step('opens from the header, with focus on its first choice', async () => {
+    await t.step('opens from the header on its Repo list tab, with focus on the tab', async () => {
       await t.fresh({ search: '?view=all' });
       await openDialog(t, 'Preferences');
       await page.waitFor('Models and effort to load', `!!${workSelect('Relay', 'Effort')}`);
-      t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('h3')].map((h) => h.textContent)`), ['Repo list', 'Session view', 'Models and effort'], 'three sections');
-      t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('legend')].map((l) => l.textContent)`), ['Group sessions by', 'Open running background sessions on', 'The terminal takes the keyboard'], 'three settings');
-      t.expectEqual(await page.evaluate(focused), 'Group sessions by/Main repo', "focus on the first group's choice");
+      // A tab per section, and no heading repeating the tab's name (W244).
+      t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('[role="tab"]')].map((t) => t.textContent)`), ['Repo list', 'Session view', 'Models and effort'], 'three tabs');
+      t.expectEqual(await page.evaluate(`${DIALOG}.querySelectorAll('h3').length`), 0, 'no section headings');
+      t.expectEqual(await page.evaluate(openTab), 'Repo list', 'Repo list open');
+      t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('legend')].filter((l) => l.checkVisibility({ visibilityProperty: true })).map((l) => l.textContent)`), ['Group sessions by'], "only the open tab's setting shows");
+      t.expectEqual(await page.evaluate(focused), 'Repo list', 'focus on the open tab');
       const card = await page.evaluate<Box>(dialogBox);
       t.expect(card.left >= 15.5 && card.right <= t.viewport.width - 15.5, 'inside the window, 16 px from its sides at the least', card);
       t.expect(card.top >= 47.5 && card.bottom <= t.viewport.height - 47.5, 'inside the window less 96 px tall', card);
@@ -56,30 +72,75 @@ const part: Part = {
       if (t.viewport.height < 600) {
         t.expect(await page.evaluate(`(() => { const b = ${DIALOG}.querySelector('.dialog-body'); return b.scrollHeight > b.clientHeight; })()`), 'on a short window its body scrolls');
       }
+      // The card keeps one height as the tabs switch: the body is as tall as the tallest panel (W244).
+      const heights: number[] = [];
+      for (const name of ['Repo list', 'Session view', 'Models and effort']) {
+        await page.click(name, prefTab(name));
+        heights.push((await page.evaluate<Box & { height: number }>(dialogBox)).height);
+      }
+      t.expect(Math.max(...heights) - Math.min(...heights) < 1, 'one card height on every tab', heights);
+      await page.click('Repo list', prefTab('Repo list'));
+      // Martyn, 2026-12-09: "I don't like the scroll." Where the card is 840 px, no tab scrolls, Models and effort with Relay included.
+      if (width >= 840 && t.viewport.height >= 900) {
+        for (const name of ['Repo list', 'Session view', 'Models and effort']) {
+          await page.click(name, prefTab(name));
+          t.expect(!(await page.evaluate<boolean>(bodyScrolls)), `${name}: nothing scrolls`);
+        }
+        await page.click('Repo list', prefTab('Repo list'));
+      }
       await t.shot('open');
     });
 
-    await t.step('Tab and Shift+Tab go round inside it', async () => {
+    await t.step('Tab and Shift+Tab go round inside it; ← and → move along the tabs, Enter opens one', async () => {
+      // Repo list: the open tab, its one group's choice, Close, and round.
       const order: string[] = [];
-      for (let i = 0; i < 4 + WORK_SELECTS.length; i += 1) {
+      for (let i = 0; i < 3; i += 1) {
         await page.key('Tab');
-        order.push(await page.evaluate<string>(focused));
-        t.expect(await page.evaluate(`(() => { const r = document.activeElement.getBoundingClientRect(); const b = (${DIALOG}.querySelector('.dialog-body').contains(document.activeElement) ? ${DIALOG}.querySelector('.dialog-body') : ${DIALOG}).getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; })()`), `${order.at(-1)} is in view as it takes focus`);
+        order.push(await page.evaluate<string>(focusedHere));
       }
-      t.expectEqual(
-        order,
-        ['Open running background sessions on/Terminal', 'The terminal takes the keyboard/When you open it', ...WORK_SELECTS, 'Close', 'Group sessions by/Main repo'],
-        "Tab goes from one group's choice to the next, then each model and effort, then Close, then round",
-      );
+      t.expectEqual(order, ['Group sessions by/Main repo', 'Close', 'Repo list'], 'Repo list: its choice, Close, then the open tab');
       await page.key('Tab', { shift: true });
-      t.expectEqual(await page.evaluate(focused), 'Close', 'Shift+Tab from the first choice goes to Close');
-      await page.key('Tab', { shift: true });
-      t.expectEqual(await page.evaluate(focused), 'Relay/Effort', 'and on back to the last select');
+      t.expectEqual(await page.evaluate(focused), 'Close', 'Shift+Tab from the tab goes to Close');
+      await page.key('Tab');
+      // → moves focus without opening; Enter opens.
+      await page.key('ArrowRight');
+      await page.key('ArrowRight');
+      t.expectEqual([await page.evaluate(focused), await page.evaluate(openTab)], ['Models and effort', 'Repo list'], '→ moves focus along the tabs, opening none');
+      await page.key('Enter');
+      t.expectEqual(await page.evaluate(openTab), 'Models and effort', 'Enter opens Models and effort');
+      const supervisorOn = await page.evaluate<boolean>(workOn('Supervisor'));
+      const recapsOn = await page.evaluate<boolean>(workOn('Recaps'));
+      // Each info icon, then each select a row's work takes, Relay's last: no Advanced (W244).
+      const expected = [
+        'info/Models and effort',
+        'info/Sessions',
+        'Sessions/Model',
+        'Sessions/Effort',
+        'info/Sub-agents',
+        'Sub-agents/Model',
+        ...(supervisorOn ? ['Supervisor/Model', 'Supervisor/Effort'] : []),
+        'info/Recaps',
+        ...(recapsOn ? ['Recaps/Model', 'Recaps/Effort'] : []),
+        'Relay/Model',
+        'Relay/Effort',
+        'Close',
+        'Models and effort',
+      ];
+      const work: string[] = [];
+      for (let i = 0; i < expected.length; i += 1) {
+        await page.key('Tab');
+        work.push(await page.evaluate<string>(focusedHere));
+        t.expect(await page.evaluate(`(() => { const r = document.activeElement.getBoundingClientRect(); const b = (${DIALOG}.querySelector('.dialog-body').contains(document.activeElement) ? ${DIALOG}.querySelector('.dialog-body') : ${DIALOG}).getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; })()`), `${work.at(-1)} is in view as it takes focus`);
+      }
+      t.expectEqual(work, expected, "Models and effort: its info icons and selects, Relay's last, then Close, then round to the tab");
       t.expect(await page.evaluate(`${DIALOG}.contains(document.activeElement)`), 'focus never left the dialog');
+      // Back to Repo list for the next step.
+      await page.key('Home');
+      await page.key('Enter');
+      t.expectEqual(await page.evaluate(openTab), 'Repo list', 'Home, then Enter, opens Repo list again');
     });
 
     await t.step('↓ chooses the next option, which applies at once', async () => {
-      await page.key('Tab');
       await page.key('Tab');
       t.expectEqual(await page.evaluate(focused), 'Group sessions by/Main repo', 'back on the first choice');
       const before = await page.evaluate(rowGroup(NAMES.fromRoot));
@@ -100,46 +161,78 @@ const part: Part = {
       await t.fresh({ search: '?view=all', recaps: 'ok' });
       await openDialog(t, 'Preferences');
       await page.waitFor('Models and effort to load', `!!${workSelect('Relay', 'Effort')}`);
+      await page.click('Models and effort', prefTab('Models and effort'));
       const first = (kind: string, label: 'Model' | 'Effort') => page.evaluate<string>(`${workSelect(kind, label)}?.options[0]?.textContent`);
       t.expectEqual(await first('Sessions', 'Model'), 'Default: Opus 5.5 (your Claude Code settings)', "sessions' model, Claude Code's, from made-up settings (W122)");
       t.expectEqual(await first('Sessions', 'Effort'), 'Default: high (the config file)', "sessions' effort, from the made-up config file");
       t.expectEqual(await first('Recaps', 'Model'), "Default: Haiku 5.5 (pitwall's default)", "recaps' own model");
       t.expectEqual(await first('Recaps', 'Effort'), "Default: low (pitwall's default)", "recaps' effort, pitwall's low since W189");
       t.expectEqual(await first('Supervisor', 'Model'), "Default: Opus 5.5 (pitwall's default)", "the supervisor's own model");
-      t.expect(!(await page.evaluate(`!!${workSelect("Sessions' sub-agents", 'Effort')}`)), 'sub-agents have no Effort');
+      t.expect(!(await page.evaluate(`!!${workSelect('Sub-agents', 'Effort')}`)), 'sub-agents have no Effort');
+      t.expectEqual(await page.evaluate(`${workRow('Sub-agents')}?.querySelector('.work-row-same')?.textContent`), 'Same as their session', 'their effort is the session\'s');
+      // A row whose work is off this run is disabled, and says so where its cost would be (W244).
+      for (const kind of ['Supervisor', 'Recaps']) {
+        const off = await page.evaluate<boolean>(`/off for this run/.test(${workRow(kind)}?.querySelector('.work-row-cost')?.textContent ?? '')`);
+        t.expectEqual(await page.evaluate<boolean>(`${workSelect(kind, 'Model')}.disabled && ${workSelect(kind, 'Effort')}.disabled`), off, `${kind}: disabled exactly when it's off this run`);
+      }
       t.expect(/Today: \$[0-9.]+ for \d+ of \d+ calls, at API list prices\./.test(await page.evaluate<string>(`${DIALOG}.textContent`)), "recaps' cost today");
-      // Side by side in a row, or stacked where the body is narrower than 416 px (W122: the card's body, a
-      // container, in place of the window's 480 px), as at 375 px, and at 900 px, where the card is 420 px.
+      // Model and Effort side by side at every width (W244); where the body is 600 px wide, as at 1,200 and
+      // 1,440 px, the kind's name and hint in the first column, on the cells' line, under a header row.
       const body = await page.evaluate<number>(`(() => { const b = ${DIALOG}.querySelector('.dialog-body'); const s = getComputedStyle(b); return b.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); })()`);
       const [model, effort] = await page.evaluate<Box[]>(`[${workSelect('Recaps', 'Model')}, ${workSelect('Recaps', 'Effort')}].map((s) => { const r = s.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; })`);
-      if (body < 416) t.expect(Math.abs(model!.left - effort!.left) < 1 && effort!.top >= model!.bottom, 'Model and Effort stack in a body under 416 px', { model, effort, body });
-      else t.expect(Math.abs(model!.top - effort!.top) < 1 && effort!.left >= model!.right, 'Model and Effort side by side', { model, effort, body });
-      // W122: where the body is 800 px wide (the 840 px card), the kind's name is on the selects' line; from 600 px,
-      // side by side or on one line, each first option fits whole.
+      t.expect(Math.abs(model!.top - effort!.top) < 1 && effort!.left >= model!.right, `Model and Effort side by side in a ${body} px body`, { model, effort, body });
       const name = await page.evaluate<Box>(`(() => { const r = [...${DIALOG}.querySelectorAll('.work-row-name')].find((n) => n.textContent === 'Recaps').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; })()`);
-      if (body >= 800) {
-        t.expect(name.right <= model!.left && name.bottom > model!.top && name.top < model!.bottom, 'a kind, its model and its effort on one line', { name, model, effort, body });
-        const longest = await page.evaluate<number>(`[...${DIALOG}.querySelectorAll('.work-row-name')].find((n) => n.textContent === "Sessions' sub-agents").getBoundingClientRect().height`);
-        t.expect(longest < 40, "Sessions' sub-agents on one line, level with its select", longest);
-      }
-      else t.expect(name.bottom <= model!.top, "the kind's name above its selects", { name, model, body });
       if (body >= 600) {
-        // How wide each select's first option is, in the select's font, against the room for its text.
-        const fits = await page.evaluate<Array<{ text: string; needs: number; room: number }>>(
-          `[...${DIALOG}.querySelectorAll('.work-row select')].map((s) => { const c = document.createElement('canvas').getContext('2d'); const st = getComputedStyle(s); c.font = [st.fontStyle, st.fontWeight, st.fontSize, st.fontFamily].join(' '); const text = s.options[0].textContent; return { text, needs: c.measureText(text).width, room: s.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight) }; })`,
-        );
-        const cut = fits.filter((f) => f.needs > f.room);
-        t.expect(cut.length === 0, "every first option's default fits whole", cut);
+        t.expect(name.right <= model!.left, "the kind's name in the first column, left of its cells", { name, model, body });
+        const head = await page.evaluate<Box[]>(`[...${DIALOG}.querySelectorAll('.work-head-fields > span')].map((s) => { const r = s.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; })`);
+        t.expect(head.length === 2 && Math.abs(head[0]!.left - model!.left) < 1 && Math.abs(head[1]!.left - effort!.left) < 1, 'the header row lines up with the cells', { head, model, effort });
+        t.expect(!(await page.evaluate<boolean>(isShown(`${workRow('Recaps')}?.querySelector('label')`))) || (await page.evaluate<number>(`${workRow('Recaps')}.querySelector('label').getBoundingClientRect().width`)) <= 1, "each cell's label is out of sight");
       }
+      else {
+        t.expect(name.bottom <= model!.top, "the kind's name above its cells", { name, model, body });
+        t.expect(!(await page.evaluate<boolean>(isShown(`${DIALOG}.querySelector('.work-head')`))), 'no header row: each cell has its label');
+      }
+      // Each cell shows its value whole, and where it comes from under it (W244); the select's own text is out of sight.
+      const cells = await page.evaluate<Array<{ main: string; from: string; cut: boolean }>>(
+        `[...${DIALOG}.querySelectorAll('.work-select-value')].filter((v) => v.checkVisibility({ visibilityProperty: true })).map((v) => { const m = v.querySelector('.work-select-main'); return { main: m.textContent, from: v.querySelector('.work-select-from').textContent, cut: m.scrollWidth > m.clientWidth + 1 }; })`,
+      );
+      t.expectEqual(cells.slice(0, 2).map((c) => [c.main, c.from]), [['Opus 5.5', 'Default · your Claude Code settings'], ['High', 'Default · the config file']], "Sessions' cells: the value, then where it comes from");
+      t.expect(cells.every((c) => !c.cut), "every cell's value fits whole", cells.filter((c) => c.cut));
+      // A long value, as your Claude account's effort is, wraps whole rather than ending in an ellipsis (W244; Phil, 2026-12-09).
+      const long = await page.evaluate<{ cut: boolean; lines: number }>(
+        `(() => { const m = ${workSelect('Sessions', 'Effort')}.parentElement.querySelector('.work-select-main'); const was = m.textContent; m.textContent = "Set by your Claude account's model"; const r = { cut: m.scrollWidth > m.clientWidth + 1, lines: Math.round(m.getBoundingClientRect().height / parseFloat(getComputedStyle(m).lineHeight)) }; m.textContent = was; return r; })()`,
+      );
+      t.expect(!long.cut, 'a long value wraps whole', long);
+      t.expectEqual(await page.evaluate(`getComputedStyle(${workSelect('Sessions', 'Model')}).color`), 'rgba(0, 0, 0, 0)', "the select's own text is out of sight");
+      // The table stays where it is as Reset all comes: its line keeps the space (W244).
+      const tableTop = `(() => { const b = ${DIALOG}.querySelector('.dialog-body'); return ${DIALOG}.querySelector('.work-table').getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop; })()`;
+      const before = await page.evaluate<number>(tableTop);
       t.expectEqual(await page.evaluate(chooseOption(workSelect('Recaps', 'Effort'), 'low')), 'low', 'recaps at low effort');
       await page.settle(300);
       t.expectEqual(server.records.workPosts, [{ overrides: { session: {}, subagents: {}, supervisor: {}, recaps: { effort: 'low' }, relay: {} }, status: 200 }], 'the whole set of overrides, sent once');
       t.expect(await page.evaluate(`!${DIALOG}.querySelector('.inline-alert.danger')`), 'no error');
+      // A choice of its own marks the select and brings the row's Reset, and Reset all (W244).
+      t.expect(await page.evaluate<boolean>(`${workSelect('Recaps', 'Effort')}.classList.contains('is-changed') && !${workSelect('Recaps', 'Model')}.classList.contains('is-changed')`), 'the changed select is marked, the other not');
+      t.expectEqual(await page.evaluate(`${workSelect('Recaps', 'Effort')}.parentElement.querySelector('.work-select-from').textContent`), 'Changed for this run', 'the changed cell says so');
+      const resetRecaps = `${workRow('Recaps')}?.querySelector('button[aria-label="Reset Recaps to the defaults"]')`;
+      t.expect(await page.evaluate<boolean>(isShown(resetRecaps)), "the row's Reset");
+      t.expect(!(await page.evaluate<boolean>(`!!${workRow('Sessions')}?.querySelector('.work-row-reset')`)), 'no Reset on a row on its defaults');
+      t.expect(await page.evaluate<boolean>(`[...${DIALOG}.querySelectorAll('button')].some((b) => b.textContent === 'Reset all')`), 'Reset all');
+      const after = await page.evaluate<number>(tableTop);
+      t.expect(Math.abs(after - before) < 1, 'the table stays put as Reset all comes', { before, after });
       await page.evaluate(`${workSelect('Recaps', 'Effort')}.scrollIntoView({ block: 'center' })`);
       await t.shot('models-and-effort');
-      t.expectEqual(await page.evaluate(chooseOption(workSelect('Recaps', 'Effort'), '')), '', 'back to the default');
+      await page.click('Reset Recaps', resetRecaps);
       await page.settle(300);
+      t.expectEqual(await page.evaluate(`${workSelect('Recaps', 'Effort')}.value`), '', 'Reset puts it back on the default');
+      t.expect(await page.evaluate<boolean>(`document.activeElement === ${workSelect('Recaps', 'Model')}`), "focus moves to the row's Model as its Reset goes", await page.evaluate(focused));
       t.expectEqual(server.records.workPosts.length, 2, 'sent again');
+      t.expect(!(await page.evaluate<boolean>(`[...${DIALOG}.querySelectorAll('button')].some((b) => b.textContent === 'Reset all')`)), 'no Reset all with nothing changed');
+      // Relay is in the table with the rest: no Advanced (W244).
+      t.expect(await page.evaluate<boolean>(isShown(workSelect('Relay', 'Model'))), 'Relay in the table');
+      t.expect(!(await page.evaluate<boolean>(`[...${DIALOG}.querySelectorAll('button')].some((b) => b.textContent === 'Advanced')`)), 'no Advanced');
+      await page.evaluate(`${workSelect('Relay', 'Model')}.scrollIntoView({ block: 'center' })`);
+      await t.shot('relay');
     });
 
     await t.step('Escape closes it, with focus back on Preferences', async () => {
@@ -157,6 +250,7 @@ const part: Part = {
 
     await t.step('Conversation: a running background session opens on Conversation, attaching nothing', async () => {
       await openDialog(t, 'Preferences');
+      await page.click('Session view', prefTab('Session view'));
       await page.click('Conversation', `${radio('Open running background sessions on', 'Conversation')}?.labels[0]`);
       t.expectEqual(await page.evaluate(stored('pitwall.background-tab.v1')), 'conversation', 'stored');
       await page.key('Escape');
@@ -173,9 +267,21 @@ const part: Part = {
         await page.waitFor('the view to close', `!${VIEW}?.querySelector('h2')`);
       }
       await openDialog(t, 'Preferences');
+      await page.click('Session view', prefTab('Session view'));
       await page.click('Terminal', `${radio('Open running background sessions on', 'Terminal')}?.labels[0]`);
-      await page.click('Never', `${radio('The terminal takes the keyboard', 'Never')}?.labels[0]`);
+      // Tiles (W244): every option's line shows, and a click anywhere on a tile chooses, since its label covers it (the harness clicks the middle,
+      // over the line, and refuses to unless the label there is the tile's).
+      t.expectEqual(
+        await page.evaluate(`[...${group('The terminal takes the keyboard')}.querySelectorAll('.radio-option-description')].map((p) => p.textContent)`),
+        ['Right after you open the session or its Terminal tab with a click or Enter. Never after a reload, the back button or j and k.', 'Click the terminal, or Tab to it, to type to the session.'],
+        'both lines',
+      );
+      await page.click("Never's tile", `${group('The terminal takes the keyboard')}.querySelectorAll('.radio-tile')[1]`);
       t.expectEqual(await page.evaluate(stored('pitwall.terminal-focus.v1')), 'never', 'stored');
+      // Side by side where the body has room for two at 200 px, one above the other on a phone.
+      const tops = await page.evaluate<number[]>(`[...${group('The terminal takes the keyboard')}.querySelectorAll('.radio-tile')].map((tile) => Math.round(tile.getBoundingClientRect().top))`);
+      const body = await page.evaluate<number>(`${DIALOG}.querySelector('.dialog-body').clientWidth`);
+      t.expectEqual(tops[0] === tops[1], body >= 2 * 200 + 12 + 32, `the tiles ${tops[0] === tops[1] ? 'side by side' : 'stacked'} in a ${body} px body`);
       await t.shot('session-choices');
       await page.key('Escape');
       await page.waitFor('the dialog to close', `!${dialogName}`);

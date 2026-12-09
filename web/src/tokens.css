@@ -88,6 +88,7 @@
   --pw-surface-hover-bg: #EBEBEB;
   --pw-surface-overlay: #FFFFFF;
   --pw-selected: #E5ECFA;
+  --pw-selected-subtle: #E5ECFA;
   --pw-selected-border: #0044CC;
   --pw-highlight: #FFEB99;
   --pw-backdrop: rgb(0 0 0 / 0.1);
@@ -159,6 +160,7 @@
   --pw-surface-hover-bg: #222220;
   --pw-surface-overlay: #1D1D1B;
   --pw-selected: #001B52;
+  --pw-selected-subtle: #24282F;
   --pw-selected-border: #668FE0;
   --pw-highlight: #665200;
   --pw-backdrop: rgb(0 0 0 / 0.5);
@@ -218,6 +220,7 @@
     --pw-surface-hover-bg: #222220;
     --pw-surface-overlay: #1D1D1B;
     --pw-selected: #001B52;
+    --pw-selected-subtle: #24282F;
     --pw-selected-border: #668FE0;
     --pw-highlight: #665200;
     --pw-backdrop: rgb(0 0 0 / 0.5);
