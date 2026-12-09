@@ -94,6 +94,7 @@ import {
   isEffortLevel,
   isWorkModel,
   removePath,
+  resumeIdOf,
   resumePath,
   SPAWN_PATH,
   SPAWN_PROMPT_MAX,
@@ -799,7 +800,7 @@ export interface ResumeRunner {
  * supervisor's resume_session (W127) both check with it, before the fresh listing.
  */
 export function resumeProblem(session: SessionSummary): string | undefined {
-  if (!isResumable(session) || !isSessionUuid(session.sessionId)) {
+  if (!isResumable(session) || !isSessionUuid(session.sessionId) || !isSessionUuid(resumeIdOf(session))) {
     return "Only an interactive session that has ended, or a background session that isn't running, can be resumed from pitwall.";
   }
   if (session.cwdMissing === true) return `It started in ${session.cwd}, which no longer exists, and Claude Code resumes a session only from where it started.`;
@@ -846,6 +847,10 @@ export function createResumeRunner(
     const answer = (result: ResumeResult, status: ResumeOutcome['status'], extra: Partial<ResumeOutcome> = {}): ResumeOutcome => ({ status, result, ...extra });
     // From the resolved summary, never a route parameter or a tool's input. A UUID only: `claude --resume` takes a name too.
     const { sessionId, cwd } = session;
+    // What Claude Code's CLI and its listing know the session by (W245): for a stopped job that was
+    // /clear'ed, its first session, which `claude --resume` wakes, while pitwall shows and keys it by its
+    // latest. `--resume <latest id>` isn't known to wake the job rather than start a copy (W197's F1).
+    const cliId = resumeIdOf(session);
     // A background session that isn't running, stopped or finished, comes back the same way, under
     // its own short id: Claude Code "woke session <id> with its saved options" (W107, checked live).
     const stoppedJob = isStoppedJob(session);
@@ -880,8 +885,9 @@ export function createResumeRunner(
       }
       if (stoppedJob) {
         // Its own row is listed, as a background job's always is: it must still be one, with no process.
-        const rows = listing.rows.filter((row) => row.sessionId === sessionId);
-        if (sessionPids(listing, sessionId).size > 0 || rows.some((row) => row.kind !== 'background')) {
+        const rows = listing.rows.filter((row) => row.sessionId === cliId);
+        // Woken since the poll, it's listed under its latest session (W245), the one pitwall shows.
+        if (sessionPids(listing, cliId).size > 0 || sessionPids(listing, sessionId).size > 0 || rows.some((row) => row.kind !== 'background')) {
           indexer.pollSoon();
           return answer({ ok: false, error: "It's running again, so pitwall didn't resume it." }, 409, { running: true });
         }
@@ -933,7 +939,7 @@ export function createResumeRunner(
       // review, F1, Claude Code 2.1.326). So it wakes with none: its saved options already hold the
       // model, and the plugin's folder when pitwall started it after W197. The environment's effort
       // still applies, since it isn't a flag.
-      const args = stoppedJob ? resumeArgs(sessionId, {}, prompt) : resumeArgs(sessionId, work.session, prompt, pluginDir);
+      const args = stoppedJob ? resumeArgs(cliId, {}, prompt) : resumeArgs(cliId, work.session, prompt, pluginDir);
       const result = await run(claudeBin, args, { cwd: dir.path, env: { ...withEffort(env(), work.session, work.subagents), PWD: cwd }, timeoutMs });
       if (result.kind === 'failed') {
         if (result.reason === 'timeout') {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2077,5 +2077,137 @@ describe("withJobLinks: the job file's links beside the transcript's (W225)", ()
     expect(withJobLinks([mention], [linked(7, '2026-11-26T16:00:00.000Z')])).toEqual([mention, linked(7, '2026-11-26T16:00:00.000Z')]);
     expect(withJobLinks([linked(7)], [linked(7, '2026-11-26T16:00:00.000Z'), linked(8)])).toEqual([linked(7), linked(8)]);
     expect(withJobLinks([mention], undefined)).toEqual([mention]);
+  });
+});
+
+describe('a stopped job that was /clear\'ed is listed under its latest session (W245)', () => {
+  let dir: string;
+  let root: string;
+  let cwd: string;
+  let configDir: string;
+  let projectDir: string;
+  let jobsDir: string;
+  const FIRST = '71000000-0000-4000-8000-000000000001';
+  const LATEST = '71000000-0000-4000-8000-000000000002';
+  const SHORT = 'cb000001';
+  const at = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+  const lines = (...entries: unknown[]) => entries.map((e) => `${JSON.stringify(e)}\n`).join('');
+  const prompt = (minutes: number, content: string) => ({ type: 'user', timestamp: at(minutes), message: { role: 'user', content } });
+
+  beforeEach(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'pitwall-test-index-latest-')));
+    root = path.join(dir, 'work');
+    cwd = path.join(root, 'app');
+    await mkdir(cwd, { recursive: true });
+    configDir = path.join(dir, 'claude');
+    projectDir = path.join(configDir, 'projects', encodeProjectDir(cwd));
+    await mkdir(projectDir, { recursive: true });
+    jobsDir = path.join(configDir, 'jobs');
+    await writeFile(path.join(projectDir, `${FIRST}.jsonl`), lines(prompt(60, 'Before the clear')));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const writeState = async (text: string) => {
+    await mkdir(path.join(jobsDir, SHORT), { recursive: true });
+    await writeFile(path.join(jobsDir, SHORT, 'state.json'), text);
+  };
+  const cleared = (extra: Record<string, unknown> = {}) => JSON.stringify({ sessionId: FIRST, resumeSessionId: LATEST, state: 'blocked', needs: 'Which table goes first?', ...extra });
+  const writeLatest = () => writeFile(path.join(projectDir, `${LATEST}.jsonl`), lines(prompt(10, 'After the clear')));
+  const stopped = (sessionId = FIRST, overrides: Partial<AgentRow> = {}) =>
+    row(sessionId, cwd, { kind: 'background', shortId: SHORT, pid: undefined, status: undefined, state: 'blocked', startedAt: at(90), ...overrides });
+
+  async function snapshotOf(rows: AgentRow[], extra: Partial<IndexerDeps> = {}) {
+    const now = () => NOW;
+    const listings: string[][] = [];
+    const indexer = createIndexer(
+      { roots: [root], intervalMs: 60_000, listing: (result) => listings.push(result.rows.map((r) => r.sessionId)) },
+      {
+        agents: { list: async () => ({ ok: true, rows }) },
+        groups: { resolve: async (p) => ({ key: p, kind: 'directory' }), prune() {} },
+        transcripts: createTranscriptReader({ configDir, now }),
+        jobs: createJobReader({ jobsDir }),
+        now,
+        home: dir,
+        concurrency: 4,
+        ...extra,
+      },
+    );
+    const snapshot = await new Promise<IndexSnapshot>((resolve) => indexer.subscribe(resolve));
+    indexer.stop();
+    return { sessions: snapshot.groups.flatMap((g) => g.sessions), listings, indexer };
+  }
+
+  it('moves the row to the latest session, keeps the listed id for the CLI, and reads its needs and transcript', async () => {
+    await writeState(cleared());
+    await writeLatest();
+    const { sessions, listings } = await snapshotOf([stopped()]);
+    expect(sessions.map((s) => s.sessionId)).toEqual([LATEST]);
+    expect(sessions[0]?.listedSessionId).toBe(FIRST);
+    expect(sessions[0]?.shortId).toBe(SHORT);
+    expect(sessions[0]?.lastUserPrompt).toBe('After the clear');
+    // W228's needs line matches the latest session, which the row now carries.
+    expect(sessions[0]?.needsYou).toEqual({ reason: 'claude-code', text: 'Which table goes first?' });
+    // Lineage gets the ids `claude agents` lists.
+    expect(listings).toEqual([[FIRST]]);
+  });
+
+  it("stays under the listed id when the latest session's transcript isn't found", async () => {
+    await writeState(cleared());
+    const { sessions } = await snapshotOf([stopped()]);
+    expect(sessions.map((s) => s.sessionId)).toEqual([FIRST]);
+    expect(sessions[0]?.listedSessionId).toBeUndefined();
+    expect(sessions[0]?.lastUserPrompt).toBe('Before the clear');
+  });
+
+  it('stays under the listed id when state.json is missing, malformed, a symlink, or names no UUID latest', async () => {
+    await writeLatest();
+    // Missing.
+    expect((await snapshotOf([stopped()])).sessions.map((s) => s.sessionId)).toEqual([FIRST]);
+    // Malformed.
+    await writeState('{"sessionId":');
+    expect((await snapshotOf([stopped()])).sessions.map((s) => s.sessionId)).toEqual([FIRST]);
+    // Not a canonical UUID: it would become a file name.
+    await writeState(cleared({ resumeSessionId: 'not-a-uuid-at-all' }));
+    expect((await snapshotOf([stopped()])).sessions.map((s) => s.sessionId)).toEqual([FIRST]);
+    // Another job's first session.
+    await writeState(cleared({ sessionId: '71000000-0000-4000-8000-0000000000ff' }));
+    expect((await snapshotOf([stopped()])).sessions.map((s) => s.sessionId)).toEqual([FIRST]);
+    // A symlink, opened with O_NOFOLLOW.
+    await rm(path.join(jobsDir, SHORT, 'state.json'));
+    await writeFile(path.join(dir, 'elsewhere.json'), cleared());
+    await symlink(path.join(dir, 'elsewhere.json'), path.join(jobsDir, SHORT, 'state.json'));
+    const { sessions } = await snapshotOf([stopped()]);
+    expect(sessions.map((s) => s.sessionId)).toEqual([FIRST]);
+    expect(sessions[0]?.listedSessionId).toBeUndefined();
+  });
+
+  it('leaves a running job, listed under its latest session already, as it is', async () => {
+    await writeState(cleared({ state: 'working', needs: null }));
+    await writeLatest();
+    const { sessions } = await snapshotOf([stopped(LATEST, { pid: 4242, status: 'busy', state: 'working' })]);
+    expect(sessions.map((s) => s.sessionId)).toEqual([LATEST]);
+    expect(sessions[0]?.listedSessionId).toBeUndefined();
+    expect(sessions[0]?.lastUserPrompt).toBe('After the clear');
+  });
+
+  it('counts the first and the latest session as listed, so neither becomes an ended row', async () => {
+    await writeState(cleared());
+    await writeLatest();
+    const tracked: string[][] = [];
+    const ended: EndedScanner = {
+      track: (listed) => void tracked.push([...listed].sort()),
+      sessions: () => [],
+      file: () => undefined,
+      subscribe: () => () => undefined,
+      settled: async () => undefined,
+      stats: () => ({ scans: 0, statted: 0, bytesRead: 0, tailReads: 0, fullReads: 0, lastScanMs: 0 }),
+      stop: () => undefined,
+    };
+    const { sessions } = await snapshotOf([stopped()], { ended });
+    expect(sessions.map((s) => s.sessionId)).toEqual([LATEST]);
+    expect(tracked).toEqual([[FIRST, LATEST]]);
   });
 });

@@ -1147,6 +1147,36 @@ describe("resume a background session that isn't running (W107)", () => {
     }
   });
 
+  it("wakes a /clear'ed job shown under its latest session by the id claude agents lists, and keys the restart by the latest (W245)", async () => {
+    const LATEST = '99999999-9999-4999-8999-000000000002';
+    const agents = fakeAgents({ ok: true, rows: [ownRow()] });
+    const indexer = fakeIndexer(snapshotWith(stopped({ sessionId: LATEST, listedSessionId: STOPPED_ID })));
+    const started = await start(fakeRunner(woken), { agents, pluginDir: '/opt/pitwall/plugin' }, indexer);
+    const res = await postAsPage(started, resumePath(LATEST));
+    expect([res.status, res.json]).toEqual([200, { ok: true, shortId: '99999999' }]);
+    // `--resume <first id>` wakes the job, which goes on in its latest session; the latest isn't known to (W197's F1).
+    expect(started.run.calls.map((call) => call.args)).toEqual([['--resume', STOPPED_ID, '--bg']]);
+    expect(indexer.noteRestart).toHaveBeenCalledWith(LATEST, expect.any(Number));
+  });
+
+  it("answers 409 for a /clear'ed job that woke since the poll, listed under its latest session with a process (W245)", async () => {
+    const LATEST = '99999999-9999-4999-8999-000000000002';
+    const agents = fakeAgents({ ok: true, rows: [agentRow(LATEST, { kind: 'background', shortId: '99999999', pid: 7777, status: 'busy', state: 'working' })] });
+    const started = await start(fakeRunner(woken), { agents }, fakeIndexer(snapshotWith(stopped({ sessionId: LATEST, listedSessionId: STOPPED_ID }))));
+    const res = await postAsPage(started, resumePath(LATEST));
+    expect(res.status).toBe(409);
+    expect(errorOf(res)).toMatch(/running again/);
+    expect(started.run.calls).toEqual([]);
+  });
+
+  it('answers 409 without checking anything when the listed id is no UUID (W245)', async () => {
+    const agents = fakeAgents({ ok: true, rows: [ownRow()] });
+    const started = await start(fakeRunner(woken), { agents }, fakeIndexer(snapshotWith(stopped({ listedSessionId: 'deploy' }))));
+    expect((await postAsPage(started, resumePath(STOPPED_ID))).status).toBe(409);
+    expect(agents.list).not.toHaveBeenCalled();
+    expect(started.run.calls).toEqual([]);
+  });
+
   it('says so when Claude Code is refused for trust, with the command, as for an ended session', async () => {
     const agents = fakeAgents({ ok: true, rows: [ownRow()] });
     const started = await start(fakeRunner(exited(1, '', 'Workspace not trusted. Run `claude` in /x once and accept the trust prompt, then retry.\n')), { agents }, fakeIndexer(snapshotWith(stopped())));
