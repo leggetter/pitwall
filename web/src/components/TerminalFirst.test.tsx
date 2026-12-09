@@ -1392,6 +1392,21 @@ describe('the Session view follows a /clear (W230)', () => {
       await waitFor(() => expect(sockets.sockets).toHaveLength(1));
     });
 
+    it('follows the job after a Resume but stays on Conversation with View preferences on Conversation (W245’s fallback)', async () => {
+      const storage = memory({ [BACKGROUND_TAB_KEY]: 'conversation' });
+      const stopped = job(3, 'job-two', { alive: false, pid: undefined });
+      const { sockets, update, history } = renderAppShell(snap([...without(J2), stopped]), { storage });
+      await open('job-two');
+      await resumeIt();
+
+      update(snap([...without(J2), job(9, 'job-two', { lineage: { from: J2, replaces: [{ sessionId: J2, at: AT, how: 'clear' }] } })]));
+      await settle();
+      expect(history.location.search).toContain(`session=${LATEST}`);
+      expect(within(view()!).getByText(RESUMED_FOLLOW_NOTE)).toBeTruthy();
+      expect(shownTab()).toBe('Conversation');
+      expect(sockets.sockets).toHaveLength(0);
+    });
+
     it('follows without opening Terminal, saying when the /clear was seen, where the view’s Resume wasn’t pressed', async () => {
       const stopped = job(3, 'job-two', { alive: false, pid: undefined });
       const { sockets, update } = renderAppShell(snap([...without(J2), stopped]));

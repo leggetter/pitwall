@@ -827,9 +827,11 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
     const inView = active instanceof Element && active.closest('section.session-view') !== null;
     if (inView) focusView.current = { id: target.sessionId, on: active.closest('.session-view-body') !== null ? 'conversation' : 'heading' };
     const press = resumePress.current;
+    // After a Resume press the followed view opens on the tab View preferences picks, as the press itself would (W67, W54):
+    // no carried tab, since the old view was dormant on Conversation (the re-review's M1).
     const resumed = press?.sessionId === openId && Date.now() - press.atMs <= RESUME_FOLLOW_MS;
     if (press?.sessionId === openId) resumePress.current = undefined;
-    setFollowedTo({ sessionId: target.sessionId, from: openId, at: hop.at, how: hop.how, tab: resumed ? 'terminal' : viewTabs.current.get(openId), resumed });
+    setFollowedTo({ sessionId: target.sessionId, from: openId, at: hop.at, how: hop.how, tab: resumed ? undefined : viewTabs.current.get(openId), resumed });
     opened.open(target.sessionId, 'replace');
   }, [snapshot, openId, listedOpen, everyListed, opened.open]);
   // The note and the carried tab belong to the move, not to the session: once the view is on neither the old id nor the new
