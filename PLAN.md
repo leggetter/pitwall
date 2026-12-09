@@ -394,6 +394,37 @@ Phil, 2026-11-26: "When I try and orchestrate from one session to the other, I t
   - Which work needs a sub-session at all, rather than a fresh sub-agent in the lead, which already reports back? Spike 021's rule: inline, a sub-agent, a worker or a spin-off, by who steers it, whether the result must come back into the lead's context, and whether it outlives the lead's turn.
   - ~~Does Claude Code's [agent teams](https://code.claude.com/docs/en/agent-teams), cited above, already give this shape, so pitwall shows it rather than builds it? Check before designing.~~ No (spike 021, finding 1): agent teams are experimental, teammates aren't listed as sessions, share the lead's folder and end with it, and an existing session can't join a team. Claude Code does record which session launched another, in an undocumented `derived-from` transcript entry (finding 2), which pitwall can read behind the transcript adapter.
 
+### M7 - Desktop app (Phil, 2026-12-01)
+
+A first-class desktop app for pitwall, with the browser still working (Phil, 2026-12-01: "The goal here is that we create a first class desktop application", and pitwall should still run from a browser). Planned, not started; where it goes in the order is Phil's call. Spike 023 picks the shell first, since Phil wants the alternatives to Electron looked at too.
+
+- **The shape: one server, two kinds of window.** pitwall already is a loopback server with browser clients. The app becomes the server's owner and one more client of it, so the web UI isn't forked.
+  - **The server stays a loopback HTTP server, in its own process.** The supervisor's MCP server (`src/server/mcp.ts`), the plugin's hooks (through `server.json`, `src/server/serverFile.ts`) and the session links (`http://127.0.0.1:<port>/?session=…`) all need it. A separate process keeps sessions, recaps and the supervisor running when the window closes, and a server crash doesn't take the app down.
+  - **The app always owns the server** (Phil, 2026-12-01, "yes"). It starts and stops pitwall; the CLI stays for headless and dev use. The app creates the token, passes it to the server in the environment, never on a command line (D7: the browser is opened through a launch file, not a URL with the token in it), and hands it to its window through a preload bridge, so the window needs no launch file.
+  - **The browser still works.** "Open in browser" in the app's menu writes a launch file and opens it, as the CLI does. Tabs then use the launch file and link codes (W175, a pitwall link in a new tab) as today.
+  - **The web UI checks whether it's in the app.** With the bridge there, it uses the app's Dock badge (the Needs you count), native notifications and tray status; without it, a browser tab falls back to the Web Notifications API. The views are the same in both.
+  - **Before starting its own server, the app reads `server.json`** and says when another pitwall already runs on the home, rather than starting a second one beside it. Attaching to a pitwall the app didn't start needs a token handoff that doesn't exist; out of scope unless Phil asks.
+- **The shell's candidates** (checked 2026-12-01 against each project's releases page and docs; spike 023 confirms them by building). Because the server runs in its own process, the shell needn't run Node: it starts `node dist/cli.js`, shows a window and gives the native extras. That makes non-Node shells viable.
+  - **Electron** (45.5.0 stable, 2026-11-24): Chromium, the engine the app check already tests. TypeScript. About 200 MB. A server under the system Node needs no `@electron/rebuild` of `node-pty`; one under Electron's own Node would.
+  - **Electrobun** (2.0.7 stable, 2026-11-20): TypeScript on Bun. The system WebView (WKWebView) by default, or a bundled Chromium (CEF) per app or per window (`bundleCEF`, `renderer: "cef"`). Tray and notifications documented; a Dock badge and custom URL schemes not found in its docs. Young ecosystem.
+  - **Tauri 2** (2.13.0 stable, 2026-11-28): Rust shell, WKWebView on macOS, so WebKit, which the app check doesn't cover. Strong capability-based permission model. Tauri 3's CEF runtime, which would give Chromium, is alpha only.
+  - **Wails 3** (3.0.0 stable, October 2026): Go shell, system WebView. Phil writes Go; the Node server is a sidecar either way.
+  - **A native Swift shell** (WKWebView, `NSStatusItem`, `SMAppService` for the login item): the most native on macOS and the smallest, but macOS only and WebKit.
+  - **Also looked at, not shortlisted:** Neutralinojs (6.11.0, system WebView, a thinner native layer), NW.js (no release or date found on its site or GitHub), and an installed Chrome app (its own Dock icon and ⌘Tab entry, but no tray, login item or token handoff without the link code).
+- **The shell must keep the Security section's rules** (localhost only, a token on every request and WebSocket, Host and Origin checks), and adds its own, written into Security with W234:
+  - The window loads only `http://127.0.0.1:<port>`; navigation to any other origin is refused, and links leave for the default browser.
+  - No Node, Bun or native API in the page: context isolation and the sandbox on, and the preload bridge exposes only the token and the badge, notification and tray calls.
+  - Permission requests are denied, except notifications. Remote debugging is off in a built app.
+- **Packaging:** a local, unsigned build in `~/Applications` is enough for Phil. Anyone else needs signing and notarization (Apple's check that lets Gatekeeper open the app without a warning), and D5 (the stack; pitwall runs from a clone and isn't published) would change.
+
+Work breakdown:
+
+- **W233, spike 023 (which desktop shell):** build the same thin shell in Electron and in one other candidate (Electrobun with CEF is the lean, as TypeScript and Chromium; Tauri 2 or Swift if WebKit holds up): start the server, pass the token, show the window, Open in browser, a Dock badge. Measure size, start time, memory, and whether the app check's driver can drive it over the Chrome DevTools Protocol (CDP). Findings to Phil; the choice becomes a decision.
+- **W234, the shell:** the chosen shell, owning the server: start, stop, the token handoff, the window with the security rules above, Open in browser, and its own check. Security review (xhigh).
+- **W235, the native extras:** the Dock badge with the Needs you count, notifications when a session enters Needs you, tray status and the login item; the web UI's bridge check and its Web Notifications fallback in a browser tab.
+- **W236, `pitwall://` links:** the plugin's hooks write links the app opens when it's installed, so session links reach the app, not the browser.
+- **W237, the security review** of the milestone before it merges (xhigh), as M3 to M5.4 had.
+
 ### Later: chatting with a session, and sessions pitwall hosts ([#108](https://github.com/leggetter/pitwall/issues/108))
 
 Phil, 2026-10-29: the Terminal tab takes input, so why can't a more chat-like view? A lean yes to both parts, but not a priority: after M5. Part A, a message box for background sessions, is W207 since 2026-11-20 ("Open items"); part B, sessions pitwall hosts, stays here.
