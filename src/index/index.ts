@@ -457,7 +457,9 @@ async function poll(
       (async () => {
         const state = await readJobState(deps, listedRow);
         const latest = latestSessionOf(listedRow, state);
-        if (latest !== undefined) {
+        // Never onto an id the listing already gives another row, such as a copy resumed under the
+        // latest id: two rows with one id would let Stop or Remove on one reach the other (W245's review, M1).
+        if (latest !== undefined && !listed.has(latest)) {
           tried.add(latest);
           // Only once its transcript is found, as locate() finds one: never from a path in state.json.
           const read = await deps.transcripts.read(latest, [listedRow.cwd, cwd]);

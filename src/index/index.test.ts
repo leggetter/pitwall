@@ -2184,6 +2184,17 @@ describe('a stopped job that was /clear\'ed is listed under its latest session (
     expect(sessions[0]?.listedSessionId).toBeUndefined();
   });
 
+  it('stays under the listed id when the listing already gives its latest session to another row', async () => {
+    await writeState(cleared());
+    await writeLatest();
+    // A copy resumed under the latest id, a different job: two rows with one id would let Stop or Remove on one reach the other.
+    const copy = row(LATEST, cwd, { kind: 'background', shortId: 'cb000002', pid: 4343, status: 'idle', state: 'working', startedAt: at(5) });
+    const { sessions } = await snapshotOf([stopped(), copy]);
+    expect(sessions.map((s) => s.sessionId).sort()).toEqual([FIRST, LATEST].sort());
+    expect(sessions.find((s) => s.shortId === SHORT)?.sessionId).toBe(FIRST);
+    expect(sessions.find((s) => s.shortId === SHORT)?.listedSessionId).toBeUndefined();
+  });
+
   it('leaves a running job, listed under its latest session already, as it is', async () => {
     await writeState(cleared({ state: 'working', needs: null }));
     await writeLatest();

@@ -144,7 +144,7 @@ export class SessionLaunches {
    * for a record not yet linked to one, by its short id. A record linked to another session id never
    * matches, so a short id Claude Code used again can't bring another session's settings.
    */
-  lookup(session: Pick<SessionSummary, 'sessionId' | 'shortId'>): LaunchWork | undefined {
+  lookup(session: Pick<SessionSummary, 'sessionId' | 'shortId' | 'listedSessionId'>): LaunchWork | undefined {
     const record = this.#find(session);
     const launch = record === undefined ? undefined : checkedLaunch(record.launch);
     return launch === undefined ? undefined : workOf(launch);
@@ -156,7 +156,7 @@ export class SessionLaunches {
    * profile you approved it on instead (W156), which its next resume uses too; a session with no
    * record gets one. Without, nothing for a session with no record.
    */
-  resumed(session: Pick<SessionSummary, 'sessionId' | 'shortId'>, shortId: string, launch?: SessionLaunch): void {
+  resumed(session: Pick<SessionSummary, 'sessionId' | 'shortId' | 'listedSessionId'>, shortId: string, launch?: SessionLaunch): void {
     const record = this.#find(session);
     const checked = launch === undefined || launch.profile === undefined ? undefined : checkedLaunch(launch);
     if ((record === undefined && checked === undefined) || !SHORT_ID.test(shortId) || !isSessionUuid(session.sessionId)) return;
@@ -191,8 +191,12 @@ export class SessionLaunches {
     return this.#records.size;
   }
 
-  #find(session: Pick<SessionSummary, 'sessionId' | 'shortId'>): LaunchRecord | undefined {
-    for (const record of this.#records.values()) if (record.sessionId === session.sessionId) return record;
+  #find(session: Pick<SessionSummary, 'sessionId' | 'shortId' | 'listedSessionId'>): LaunchRecord | undefined {
+    // A stopped job shown under its latest session after /clear was linked under the id it was first
+    // listed under, which listedSessionId keeps (W245's review, L1).
+    for (const record of this.#records.values()) {
+      if (record.sessionId === session.sessionId || (session.listedSessionId !== undefined && record.sessionId === session.listedSessionId)) return record;
+    }
     if (session.shortId === undefined) return undefined;
     const byShortId = this.#records.get(session.shortId);
     return byShortId !== undefined && byShortId.sessionId === undefined ? byShortId : undefined;
