@@ -31,7 +31,8 @@ const prefTab = (name: string) => `[...(${DIALOG}?.querySelectorAll('[role="tab"
 const openTab = `${DIALOG}?.querySelector('[role="tab"][aria-selected="true"]')?.textContent`;
 /** Whether the dialog's body scrolls, its content taller than its box. */
 const bodyScrolls = `(() => { const b = ${DIALOG}.querySelector('.dialog-body'); return b.scrollHeight > b.clientHeight + 1; })()`;
-const isShown = (el: string) => `(() => { const e = ${el}; return !!e && e.getClientRects().length > 0; })()`;
+/** Shown, not only laid out: a closed panel is laid out, out of sight, so the card keeps one height (W244). */
+const isShown = (el: string) => `(() => { const e = ${el}; return !!e && e.checkVisibility({ visibilityProperty: true }); })()`;
 /** The group line 2 of a row names, in All sessions. */
 const rowGroup = (name: string) => `${row(name)}?.closest('li')?.querySelector('.session-group')?.textContent?.replace(/ · $/, '')`;
 
@@ -58,7 +59,7 @@ const part: Part = {
       t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('[role="tab"]')].map((t) => t.textContent)`), ['Repo list', 'Session view', 'Models and effort'], 'three tabs');
       t.expectEqual(await page.evaluate(`${DIALOG}.querySelectorAll('h3').length`), 0, 'no section headings');
       t.expectEqual(await page.evaluate(openTab), 'Repo list', 'Repo list open');
-      t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('legend')].filter((l) => l.getClientRects().length > 0).map((l) => l.textContent)`), ['Group sessions by'], "only the open tab's setting shows");
+      t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('legend')].filter((l) => l.checkVisibility({ visibilityProperty: true })).map((l) => l.textContent)`), ['Group sessions by'], "only the open tab's setting shows");
       t.expectEqual(await page.evaluate(focused), 'Repo list', 'focus on the open tab');
       const card = await page.evaluate<Box>(dialogBox);
       t.expect(card.left >= 15.5 && card.right <= t.viewport.width - 15.5, 'inside the window, 16 px from its sides at the least', card);
@@ -71,6 +72,14 @@ const part: Part = {
       if (t.viewport.height < 600) {
         t.expect(await page.evaluate(`(() => { const b = ${DIALOG}.querySelector('.dialog-body'); return b.scrollHeight > b.clientHeight; })()`), 'on a short window its body scrolls');
       }
+      // The card keeps one height as the tabs switch: the body is as tall as the tallest panel (W244).
+      const heights: number[] = [];
+      for (const name of ['Repo list', 'Session view', 'Models and effort']) {
+        await page.click(name, prefTab(name));
+        heights.push((await page.evaluate<Box & { height: number }>(dialogBox)).height);
+      }
+      t.expect(Math.max(...heights) - Math.min(...heights) < 1, 'one card height on every tab', heights);
+      await page.click('Repo list', prefTab('Repo list'));
       // Martyn, 2026-12-09: "I don't like the scroll." Where the card is 840 px, no tab scrolls, Models and effort with Relay included.
       if (width >= 840 && t.viewport.height >= 900) {
         for (const name of ['Repo list', 'Session view', 'Models and effort']) {
@@ -185,11 +194,19 @@ const part: Part = {
       }
       // Each cell shows its value whole, and where it comes from under it (W244); the select's own text is out of sight.
       const cells = await page.evaluate<Array<{ main: string; from: string; cut: boolean }>>(
-        `[...${DIALOG}.querySelectorAll('.work-select-value')].filter((v) => v.getClientRects().length > 0).map((v) => { const m = v.querySelector('.work-select-main'); return { main: m.textContent, from: v.querySelector('.work-select-from').textContent, cut: m.scrollWidth > m.clientWidth + 1 }; })`,
+        `[...${DIALOG}.querySelectorAll('.work-select-value')].filter((v) => v.checkVisibility({ visibilityProperty: true })).map((v) => { const m = v.querySelector('.work-select-main'); return { main: m.textContent, from: v.querySelector('.work-select-from').textContent, cut: m.scrollWidth > m.clientWidth + 1 }; })`,
       );
       t.expectEqual(cells.slice(0, 2).map((c) => [c.main, c.from]), [['Opus 5.5', 'Default · your Claude Code settings'], ['High', 'Default · the config file']], "Sessions' cells: the value, then where it comes from");
       t.expect(cells.every((c) => !c.cut), "every cell's value fits whole", cells.filter((c) => c.cut));
+      // A long value, as your Claude account's effort is, wraps whole rather than ending in an ellipsis (W244; Phil, 2026-12-09).
+      const long = await page.evaluate<{ cut: boolean; lines: number }>(
+        `(() => { const m = ${workSelect('Sessions', 'Effort')}.parentElement.querySelector('.work-select-main'); const was = m.textContent; m.textContent = "Set by your Claude account's model"; const r = { cut: m.scrollWidth > m.clientWidth + 1, lines: Math.round(m.getBoundingClientRect().height / parseFloat(getComputedStyle(m).lineHeight)) }; m.textContent = was; return r; })()`,
+      );
+      t.expect(!long.cut, 'a long value wraps whole', long);
       t.expectEqual(await page.evaluate(`getComputedStyle(${workSelect('Sessions', 'Model')}).color`), 'rgba(0, 0, 0, 0)', "the select's own text is out of sight");
+      // The table stays where it is as Reset all comes: its line keeps the space (W244).
+      const tableTop = `(() => { const b = ${DIALOG}.querySelector('.dialog-body'); return ${DIALOG}.querySelector('.work-table').getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop; })()`;
+      const before = await page.evaluate<number>(tableTop);
       t.expectEqual(await page.evaluate(chooseOption(workSelect('Recaps', 'Effort'), 'low')), 'low', 'recaps at low effort');
       await page.settle(300);
       t.expectEqual(server.records.workPosts, [{ overrides: { session: {}, subagents: {}, supervisor: {}, recaps: { effort: 'low' }, relay: {} }, status: 200 }], 'the whole set of overrides, sent once');
@@ -201,6 +218,8 @@ const part: Part = {
       t.expect(await page.evaluate<boolean>(isShown(resetRecaps)), "the row's Reset");
       t.expect(!(await page.evaluate<boolean>(`!!${workRow('Sessions')}?.querySelector('.work-row-reset')`)), 'no Reset on a row on its defaults');
       t.expect(await page.evaluate<boolean>(`[...${DIALOG}.querySelectorAll('button')].some((b) => b.textContent === 'Reset all')`), 'Reset all');
+      const after = await page.evaluate<number>(tableTop);
+      t.expect(Math.abs(after - before) < 1, 'the table stays put as Reset all comes', { before, after });
       await page.evaluate(`${workSelect('Recaps', 'Effort')}.scrollIntoView({ block: 'center' })`);
       await t.shot('models-and-effort');
       await page.click('Reset Recaps', resetRecaps);

@@ -17,6 +17,27 @@
 }
 
 /*
+ * Every panel in one cell, the closed ones laid out but out of sight, so the body is as tall as the
+ * tallest panel at this width and the card keeps one height as the tabs switch (W244). A closed panel
+ * keeps its `hidden` attribute; visibility, not display, hides it here, which takes it out of the
+ * accessibility tree and the Tab order as display would. The `!important` outweighs the page's own
+ * `[hidden]` rule (styles.css), which is `!important` too.
+ */
+.preferences-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.preferences-panels > .preferences-panel {
+  grid-area: 1 / 1;
+}
+
+.preferences-panels > .preferences-panel[hidden] {
+  display: block !important;
+  visibility: hidden;
+}
+
+/*
  * From 900 px, where the repo list is a column at the window's left, the card never covers it: at most
  * the window less the list's width on each side, so a new grouping shows beside the dialog as it's
  * chosen (W59's reason for no Save button). That's 420 px at 900 px, 624 px at 1,104 px, and 840 px
@@ -73,11 +94,17 @@
  * W122's words in full, "Default: Opus 5.5 (your Claude Code settings)", for the open list and for
  * screen readers.
  */
+/*
+ * Reset all sits at the line's right, over space the line always keeps for it, so the line doesn't
+ * rewrap, and the table below doesn't move, as the button comes and goes with a choice (W244).
+ */
 .work-intro {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--pw-space-3);
+  position: relative;
+}
+
+.work-intro > .field-hint {
+  /* Reset all's width, a ghost sm button with its icon, about 90 px, and 12 px: the app check holds the table still. */
+  padding-right: calc(6rem + var(--pw-space-3));
 }
 
 /* Under its heading, as in the gallery, it sits with the title; in the dialog the tab names the section. */
@@ -92,7 +119,9 @@
 }
 
 .work-intro > .button {
-  flex: none;
+  position: absolute;
+  top: calc((var(--pw-leading-s) - var(--pw-control-sm)) / 2);
+  right: 0;
 }
 
 .work-table {
@@ -220,13 +249,12 @@
   pointer-events: none;
 }
 
+/* A long value, such as "Set by your Claude account's model", wraps rather than ending in an ellipsis: the cell grows, and its row with it. */
 .work-select-main {
-  overflow: hidden;
   color: var(--pw-text);
   font-size: var(--pw-text-m);
   line-height: var(--pw-leading-m);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .work-select-from {

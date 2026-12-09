@@ -465,11 +465,14 @@ export function PreferencesDialog({ onClose, groupBy, onGroupBy, backgroundTab, 
           </button>
         ))}
       </div>
-      {PREFERENCE_TABS.map((key) => (
-        <div key={key} className="preferences-panel" role="tabpanel" id={`${ids.panel}-${key}`} aria-labelledby={`${ids.tab}-${key}`} hidden={open !== key}>
-          {panels[key]}
-        </div>
-      ))}
+      {/* Every panel in one cell, so the card is as tall as the tallest panel on every tab (Preferences.css, W244). */}
+      <div className="preferences-panels">
+        {PREFERENCE_TABS.map((key) => (
+          <div key={key} className="preferences-panel" role="tabpanel" id={`${ids.panel}-${key}`} aria-labelledby={`${ids.tab}-${key}`} hidden={open !== key}>
+            {panels[key]}
+          </div>
+        ))}
+      </div>
     </Dialog>
   );
 }
