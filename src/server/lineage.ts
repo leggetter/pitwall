@@ -38,7 +38,7 @@ import { isRecord } from '../index/guards.js';
 import { readJobSessionIds, type JobSessionIds } from '../index/jobs.js';
 import { cleanBranch, cleanCwd, findTranscript, readOpening, type TranscriptOpening } from '../index/lineageSources.js';
 import { isSessionUuid } from '../index/transcripts.js';
-import type { IndexSnapshot, SessionLineageLinks } from '../shared/protocol.js';
+import { REPLACES_MAX, type IndexSnapshot, type ReplacedSession, type SessionLineageLinks } from '../shared/protocol.js';
 import { ensureLaunchDir } from './launch.js';
 import { createDecoratedView } from './snapshotRecaps.js';
 import type { SnapshotView } from './snapshotLinks.js';
@@ -225,7 +225,7 @@ export class LineageStore {
   readonly #listeners = new Set<() => void>();
   #version = 0;
   #indexed: { version: number; index: LineIndex } | undefined;
-  #successors: { version: number; next: Map<string, Set<string>>; observed: Map<string, Set<string>> } | undefined;
+  #successors: { version: number; next: Map<string, Set<string>>; observed: Map<string, Set<string>>; into: Map<string, LineageLine[]> } | undefined;
   /** The last listing's background rows by job short id. */
   #jobs = new Map<string, Seen>();
   /** Jobs backfilled this run, by short id and the session id the listing gave. */
@@ -275,17 +275,57 @@ export class LineageStore {
    * backfill()'s, built from a job's state.json and a transcript's opening, which a session can write.
    */
   soleSuccessorOf(sessionId: string, options: { inferred?: boolean } = {}): string | undefined {
+    const found = (options.inferred === false ? this.#successorMaps().observed : this.#successorMaps().next).get(sessionId);
+    return found?.size === 1 ? [...found][0] : undefined;
+  }
+
+  #successorMaps(): { next: Map<string, Set<string>>; observed: Map<string, Set<string>>; into: Map<string, LineageLine[]> } {
     if (this.#successors === undefined || this.#successors.version !== this.#version) {
       const next = new Map<string, Set<string>>();
       const observed = new Map<string, Set<string>>();
+      const into = new Map<string, LineageLine[]>();
       for (const line of this.#lines) {
         next.set(line.from, (next.get(line.from) ?? new Set()).add(line.to));
-        if (line.inferred !== true) observed.set(line.from, (observed.get(line.from) ?? new Set()).add(line.to));
+        if (line.inferred !== true) {
+          observed.set(line.from, (observed.get(line.from) ?? new Set()).add(line.to));
+          into.set(line.to, [...(into.get(line.to) ?? []), line]);
+        }
       }
-      this.#successors = { version: this.#version, next, observed };
+      this.#successors = { version: this.#version, next, observed, into };
     }
-    const found = (options.inferred === false ? this.#successors.observed : this.#successors.next).get(sessionId);
-    return found?.size === 1 ? [...found][0] : undefined;
+    return this.#successors;
+  }
+
+  /**
+   * The sessions `isListed` says pitwall no longer lists that `sessionId` is the newest of (W230),
+   * nearest first, at most REPLACES_MAX: walking back along lines pitwall saw happen (never an
+   * `inferred` one, which a session can write), a session counts only where its one observed successor
+   * is the next one in the walk. `sessionId` itself has to be the end of its chain: none when it has a
+   * listed session further on along sole observed successors, so a view is never moved to a session that something newer has replaced, and
+   * a session two others claim to continue is never followed to one of them.
+   */
+  replacedBy(sessionId: string, isListed: (id: string) => boolean): ReplacedSession[] {
+    // An end only if following the sole observed successors forward, through ids pitwall doesn't list,
+    // reaches no listed session (the review's M1): otherwise the listed one further on is the end, and
+    // two listed sessions never both claim the unlisted ids between them.
+    const ahead = new Set<string>([sessionId]);
+    for (let next = this.soleSuccessorOf(sessionId, { inferred: false }); next !== undefined && !ahead.has(next) && ahead.size <= CHAIN_MAX; next = this.soleSuccessorOf(next, { inferred: false })) {
+      if (isListed(next)) return [];
+      ahead.add(next);
+    }
+    const { into } = this.#successorMaps();
+    const found: ReplacedSession[] = [];
+    const seen = new Set<string>([sessionId]);
+    for (let queue = [sessionId]; queue.length > 0 && seen.size <= CHAIN_MAX; ) {
+      const id = queue.shift()!;
+      for (const line of into.get(id) ?? []) {
+        if (seen.has(line.from) || this.soleSuccessorOf(line.from, { inferred: false }) !== id) continue;
+        seen.add(line.from);
+        queue.push(line.from);
+        if (!isListed(line.from) && found.length < REPLACES_MAX) found.push({ sessionId: line.from, at: line.at, how: line.how });
+      }
+    }
+    return found;
   }
 
   /**
@@ -441,10 +481,14 @@ export class LineageStore {
   decorate(snapshot: IndexSnapshot): IndexSnapshot {
     if (this.#lines.length === 0) return snapshot;
     let changed = false;
+    const listed = new Set<string>();
+    for (const group of snapshot.groups) for (const session of group.sessions) listed.add(session.sessionId);
     const groups = snapshot.groups.map((group) => {
       let groupChanged = false;
       const sessions = group.sessions.map((session) => {
         const lineage = this.linksOf(session.sessionId);
+        const replaces = this.replacedBy(session.sessionId, (id) => listed.has(id));
+        if (replaces.length > 0) lineage.replaces = replaces;
         if (lineage.from === undefined && lineage.to === undefined) return session;
         groupChanged = true;
         return { ...session, lineage };

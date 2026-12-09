@@ -447,6 +447,8 @@ export class World {
   #roots: 1 | 2 = 1;
   #labels: Readonly<Record<string, string>> = {};
   #sessions = new Map<string, SessionSummary>();
+  /** Sessions a resume lists under a new id, as a stopped job W245 left under its first id wakes under its latest (W230). */
+  #resumeUnder = new Map<string, { newId: string; at: string }>();
   #spawned: Spawned[] = [];
   #nextSpawn = 0;
   /** NAMES.inApi has the most sub-agents a list carries, and more (manySubagents()). */
@@ -516,6 +518,7 @@ export class World {
     this.#roots = options.roots ?? 1;
     this.#labels = options.labels ?? {};
     this.#spawned = [];
+    this.#resumeUnder = new Map();
     this.#manySubagents = false;
     this.#usage = options.usage ?? 'ok';
     this.#runRate = options.runRate ?? 'off';
@@ -1404,8 +1407,11 @@ export class World {
         if (!was) return;
         const resumed: SessionSummary = { ...was };
         delete resumed.ended;
-        this.#sessions.set(sessionId, {
+        const under = this.#resumeUnder.get(sessionId);
+        if (under !== undefined) this.#sessions.delete(sessionId);
+        this.#sessions.set(under?.newId ?? sessionId, {
           ...resumed,
+          ...(under === undefined ? {} : { sessionId: under.newId, lineage: { from: sessionId, replaces: [{ sessionId, at: under.at, how: 'clear' as const }] } }),
           kind: 'background',
           shortId,
           pid: 42_000,
@@ -1473,6 +1479,30 @@ export class World {
     if (!session) return;
     const { snoozed: _old, snoozeEnded: _end, ...rest } = session;
     this.#sessions.set(sessionId, { ...rest, ...(snoozed === undefined ? {} : { snoozed }), ...(ended === undefined ? {} : { snoozeEnded: ended }) });
+  }
+
+  /**
+   * Until the next reset, the session is cleared (W230): its id leaves the listing and a session under
+   * `newId`, the same job and name, takes its place, with the lineage the server decorates it with
+   * (`replaces`, as lineage.ts's replacedBy() gives it). Returns the new session.
+   */
+  clearInto(sessionId: string, newId: string, at: string): SessionSummary {
+    const was = this.#sessions.get(sessionId);
+    if (!was) throw new Error(`no made-up session ${sessionId}`);
+    const next: SessionSummary = { ...was, sessionId: newId, lineage: { from: sessionId, replaces: [{ sessionId, at, how: 'clear' }] } };
+    this.#sessions.delete(sessionId);
+    this.#sessions.set(newId, next);
+    return next;
+  }
+
+  /** Until the next reset, a resume of the session lists it under `newId`, which the line pitwall saw at `at` says replaces it (W230). */
+  resumeUnder(sessionId: string, newId: string, at: string): void {
+    this.#resumeUnder.set(sessionId, { newId, at });
+  }
+
+  /** Until the next reset, the session is no longer listed, and nothing replaces it (W230). */
+  drop(sessionId: string): void {
+    this.#sessions.delete(sessionId);
   }
 
   /** Until the next reset, the session continues another and is continued by a third (W167), or neither. */
