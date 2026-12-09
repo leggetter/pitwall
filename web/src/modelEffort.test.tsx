@@ -77,6 +77,8 @@ function renderSection(fetch: FetchLike, props: Parameters<typeof WorkPreference
 }
 
 const rowOf = (name: string) => screen.getByRole('group', { name });
+/** Recaps and the supervisor on, so their rows take choices. */
+const ON: Parameters<typeof WorkPreferences>[0] = { recaps: { calls: 37, budget: 200, costUsd: 0.04 }, supervisor: { status: 'idle', approvals: [], costUsd: 0.12 } };
 const selectIn = (row: HTMLElement, label: 'Model' | 'Effort') => within(row).getByLabelText(label) as HTMLSelectElement;
 const optionTexts = (select: HTMLSelectElement) => [...select.options].map((option) => option.textContent);
 
@@ -204,13 +206,16 @@ describe("Preferences' Models and effort", () => {
     renderSection(fetch, { recaps: { calls: 37, budget: 200, costUsd: 0.04 }, supervisor: { status: 'idle', approvals: [], costUsd: 0.12 } });
     expect(screen.getByText('Loading the models…')).toBeTruthy();
     await settle();
-    expect(screen.getByText(/pitwall's server keeps these until it stops. They don't change the config file/)).toBeTruthy();
+    expect(screen.getByText(/Kept until pitwall stops; the config file's "work" block sets the defaults/)).toBeTruthy();
     for (const name of ['Sessions', 'Supervisor', 'Recaps', 'Relay']) {
       expect(selectIn(rowOf(name), 'Model').value, name).toBe('');
       expect(selectIn(rowOf(name), 'Effort').value, name).toBe('');
     }
-    expect(within(rowOf("Sessions' sub-agents")).queryByLabelText('Effort')).toBeNull();
-    expect(within(rowOf("Sessions' sub-agents")).getByText(/Claude Code has no separate setting for it/)).toBeTruthy();
+    expect(within(rowOf('Sub-agents')).queryByLabelText('Effort')).toBeNull();
+    expect(within(rowOf('Sub-agents')).getByText('Same as their session')).toBeTruthy();
+    // The rest of a hint is behind the info icon by the row's name (W241).
+    expect(within(rowOf('Sub-agents')).getByRole('button', { name: /Claude Code has no separate setting for it/ })).toBeTruthy();
+    expect(within(rowOf('Recaps')).getByRole('button', { name: /its effort stops at high/ })).toBeTruthy();
     expect(optionTexts(selectIn(rowOf('Sessions'), 'Model'))[0]).toBe('Default: opus (the config file)');
     expect(optionTexts(selectIn(rowOf('Recaps'), 'Model'))).toEqual(["Default: Haiku 5.5 (pitwall's default)", "Claude Code's default", 'opus', 'sonnet', 'haiku', 'fable', 'Haiku 5.5']);
     expect(within(rowOf('Recaps')).getByText(/Today: \$0\.04 for 37 of 200 calls/)).toBeTruthy();
@@ -219,7 +224,7 @@ describe("Preferences' Models and effort", () => {
 
   it('sends the whole set of overrides at once for each change, and keeps what the server answers', async () => {
     const fetch = fakeServer(settings());
-    renderSection(fetch);
+    renderSection(fetch, ON);
     await settle();
     fireEvent.change(selectIn(rowOf('Recaps'), 'Effort'), { target: { value: 'low' } });
     fireEvent.change(selectIn(rowOf('Supervisor'), 'Model'), { target: { value: 'sonnet' } });
@@ -249,7 +254,7 @@ describe("Preferences' Models and effort", () => {
       open -= 1;
       return new Response(JSON.stringify({ ...settings(), overrides: body.overrides }), { status: response.status });
     });
-    renderSection(fetch);
+    renderSection(fetch, ON);
     await settle();
     fireEvent.change(selectIn(rowOf('Recaps'), 'Effort'), { target: { value: 'low' } });
     fireEvent.change(selectIn(rowOf('Supervisor'), 'Model'), { target: { value: 'sonnet' } });
@@ -267,6 +272,69 @@ describe("Preferences' Models and effort", () => {
       { overrides: { ...empty(), supervisor: { model: 'sonnet' }, recaps: { effort: 'low' }, relay: { effort: 'max' } } },
     ]);
     expect([selectIn(rowOf('Recaps'), 'Effort').value, selectIn(rowOf('Supervisor'), 'Model').value, selectIn(rowOf('Relay'), 'Effort').value]).toEqual(['low', 'sonnet', 'max']);
+  });
+
+  it('marks a changed select and gives its row a Reset, and the section Reset all, each sending the defaults back (W241)', async () => {
+    const fetch = fakeServer(settings());
+    renderSection(fetch, ON);
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Reset all' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Reset .* to the defaults$/ })).toBeNull();
+    fireEvent.change(selectIn(rowOf('Recaps'), 'Effort'), { target: { value: 'low' } });
+    fireEvent.change(selectIn(rowOf('Sessions'), 'Model'), { target: { value: 'sonnet' } });
+    await settle();
+    expect([selectIn(rowOf('Recaps'), 'Effort'), selectIn(rowOf('Recaps'), 'Model')].map((select) => select.classList.contains('is-changed'))).toEqual([true, false]);
+    expect(screen.getAllByRole('button', { name: /^Reset .* to the defaults$/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Reset Sessions to the defaults', 'Reset Recaps to the defaults']);
+    fireEvent.click(within(rowOf('Recaps')).getByRole('button', { name: 'Reset Recaps to the defaults' }));
+    await settle();
+    // The Reset goes with the choice; focus moves to its row's Model, not out of the dialog.
+    expect(document.activeElement).toBe(selectIn(rowOf('Recaps'), 'Model'));
+    expect(posts(fetch, WORK_PATH).at(-1)).toEqual({ overrides: { ...empty(), session: { model: 'sonnet' } } });
+    expect(selectIn(rowOf('Recaps'), 'Effort').value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset all' }));
+    await settle();
+    expect(document.activeElement).toBe(selectIn(rowOf('Sessions'), 'Model'));
+    expect(posts(fetch, WORK_PATH).at(-1)).toEqual({ overrides: empty() });
+    expect(screen.queryByRole('button', { name: 'Reset all' })).toBeNull();
+  });
+
+  it("disables a row whose work is off this run, which says so in place of its cost, and gives it no Reset (W241)", async () => {
+    renderSection(fakeServer(settings({ overrides: { ...empty(), supervisor: { model: 'sonnet' } } })));
+    await settle();
+    for (const name of ['Supervisor', 'Recaps']) expect([selectIn(rowOf(name), 'Model').disabled, selectIn(rowOf(name), 'Effort').disabled], name).toEqual([true, true]);
+    expect(selectIn(rowOf('Sessions'), 'Model').disabled).toBe(false);
+    expect(within(rowOf('Supervisor')).getByText('The supervisor is off for this run (--no-supervisor).')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reset Supervisor to the defaults' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reset all' })).toBeNull();
+  });
+
+  it('lists every kind in one table, Relay included, with no Advanced (W241)', async () => {
+    renderSection(fakeServer(settings()), ON);
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Advanced' })).toBeNull();
+    expect([...document.querySelectorAll('.work-table > .work-row')].map((row) => row.querySelector('.work-row-name > span')?.textContent)).toEqual([
+      'Sessions',
+      'Sub-agents',
+      'Supervisor',
+      'Recaps',
+      'Relay',
+    ]);
+  });
+
+  it("shows each cell's value, and under it where it comes from or that it's this run's choice; the option keeps W122's words (W241)", async () => {
+    renderSection(fakeServer(settings()), ON);
+    await settle();
+    const cell = (row: string, label: 'Model' | 'Effort') => {
+      const value = selectIn(rowOf(row), label).parentElement?.querySelector('.work-select-value');
+      return [value?.querySelector('.work-select-main')?.textContent, value?.querySelector('.work-select-from')?.textContent, value?.getAttribute('aria-hidden')];
+    };
+    expect(cell('Sessions', 'Model')).toEqual(['Opus', 'Default · the config file', 'true']);
+    expect(cell('Recaps', 'Model')).toEqual(['Haiku 5.5', "Default · pitwall's default", 'true']);
+    expect(optionTexts(selectIn(rowOf('Recaps'), 'Model'))[0]).toBe("Default: Haiku 5.5 (pitwall's default)");
+    fireEvent.change(selectIn(rowOf('Recaps'), 'Model'), { target: { value: 'sonnet' } });
+    await settle();
+    expect(cell('Recaps', 'Model')).toEqual(['Sonnet', 'Changed for this run', 'true']);
+    expect(selectIn(rowOf('Recaps'), 'Model').parentElement?.classList.contains('is-changed')).toBe(true);
   });
 
   it("puts the choice back and says why when the server refuses it", async () => {

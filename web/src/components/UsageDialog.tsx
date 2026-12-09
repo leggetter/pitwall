@@ -78,7 +78,7 @@ export function UsageDialog({ onClose, sessions }: UsageDialogProps) {
         </Button>
       }
     >
-      <div className="usage-tabs" role="tablist" aria-label="Window">
+      <div className="dialog-tabs usage-tabs" role="tablist" aria-label="Window">
         {USAGE_WINDOWS.map((key, index) => (
           <button
             key={key}

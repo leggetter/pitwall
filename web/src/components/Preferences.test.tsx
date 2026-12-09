@@ -26,7 +26,7 @@ import { createThemeStore, THEME_KEY, ThemeStoreContext } from '../theme.js';
 import { block, declarations, withoutComments } from '../test/css.js';
 import { group, minutesAgo, NOW, session, snapshot } from '../test/fixtures.js';
 import { fakeHistory } from '../test/history.js';
-import { chosenPreference, choosePreference, openPreferences, preferenceOption, preferenceOptions, preferencesButton, preferencesDialog } from '../test/preferences.js';
+import { chosenPreference, choosePreference, openPreferences, openPreferencesTab, preferenceGroup, preferenceOption, preferenceOptions, preferencesButton, preferencesDialog } from '../test/preferences.js';
 import { shownTooltip } from '../test/tooltips.js';
 import { AppShell } from './AppShell.js';
 
@@ -180,16 +180,33 @@ describe('the Preferences dialog', () => {
     expect(within(dialog).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Close']);
   });
 
-  it('has a section for each area, each named by its heading, and a radio group for each setting in it, each option with its line', () => {
+  it("has a tab for each area, its panel named by the tab, opening on Repo list, and a radio group for each setting in it: every option a tile with its line (W241)", () => {
     renderApp();
     const dialog = openPreferences();
-    const sections = within(dialog).getAllByRole('region');
-    expect(sections.map((section) => document.getElementById(section.getAttribute('aria-labelledby') ?? '')?.textContent)).toEqual(['Repo list', 'Session view', 'Models and effort']);
-    expect(within(dialog).getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Repo list', 'Session view', 'Models and effort']);
-    const groupsIn = (section: HTMLElement) => within(section).getAllByRole('group').map((each) => each.querySelector('legend')?.textContent);
+    const tablist = within(dialog).getByRole('tablist');
+    expect(tablist.getAttribute('aria-label')).toBe('Preferences');
+    const tabs = within(tablist).getAllByRole('tab');
+    expect(tabs.map((tab) => [tab.textContent, tab.getAttribute('aria-selected'), tab.tabIndex])).toEqual([
+      ['Repo list', 'true', 0],
+      ['Session view', 'false', -1],
+      ['Models and effort', 'false', -1],
+    ]);
+    // Every panel is in the page, hidden but the open one's, each named by its tab and controlled by it.
+    const panels = [...dialog.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
+    expect(panels.map((panel) => [document.getElementById(panel.getAttribute('aria-labelledby') ?? '')?.textContent, panel.hidden])).toEqual([
+      ['Repo list', false],
+      ['Session view', true],
+      ['Models and effort', true],
+    ]);
+    expect(tabs.map((tab) => tab.getAttribute('aria-controls'))).toEqual(panels.map((panel) => panel.id));
+    // No heading says the tab's name again.
+    expect(within(dialog).queryAllByRole('heading', { level: 3 })).toEqual([]);
+    const groupsIn = (panel: HTMLElement) => within(panel).getAllByRole('group').map((each) => each.querySelector('legend')?.textContent);
     // Models and effort (W119) has none without the API: its selects load from the server.
-    expect(sections.slice(0, 2).map(groupsIn)).toEqual([[GROUP_BY], [BACKGROUND_TAB, TERMINAL_FOCUS]]);
-    for (const each of within(dialog).getAllByRole('group')) {
+    expect(groupsIn(within(dialog).getByRole('tabpanel'))).toEqual([GROUP_BY]);
+    expect(groupsIn(openPreferencesTab('Session view'))).toEqual([BACKGROUND_TAB, TERMINAL_FOCUS]);
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
+    for (const each of [...dialog.querySelectorAll('fieldset')]) {
       expect(each.tagName).toBe('FIELDSET');
       expect(each.firstElementChild?.tagName).toBe('LEGEND');
     }
@@ -207,10 +224,13 @@ describe('the Preferences dialog', () => {
       ['When you open it', 'Right after you open the session or its Terminal tab with a click or Enter. Never after a reload, the back button or j and k.', true],
       ['Never', 'Click the terminal, or Tab to it, to type to the session.', false],
     ]);
+    expect([GROUP_BY, BACKGROUND_TAB, TERMINAL_FOCUS].map((setting) => preferenceGroup(setting).classList.contains('tiles'))).toEqual([true, true, true]);
+    // A tile's line stays out of its label, so the radio's name is the label alone.
+    expect(preferenceGroup(GROUP_BY).querySelectorAll('.radio-tile')).toHaveLength(3);
     // No group has a hint: each option's line says it.
-    expect(within(dialog).getAllByRole('group').map((each) => each.hasAttribute('aria-describedby'))).toEqual([false, false, false]);
+    expect([...dialog.querySelectorAll('fieldset')].map((each) => each.hasAttribute('aria-describedby'))).toEqual([false, false, false]);
     // Each group's radios share a name no other group has, so the browser keeps them apart.
-    const names = within(dialog).getAllByRole('group').map((each) => new Set(within(each).getAllByRole<HTMLInputElement>('radio').map((radio) => radio.name)));
+    const names = [...dialog.querySelectorAll('fieldset')].map((each) => new Set([...each.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((radio) => radio.name)));
     expect(names.every((set) => set.size === 1)).toBe(true);
     expect(new Set(names.map((set) => [...set][0])).size).toBe(3);
   });
@@ -218,14 +238,14 @@ describe('the Preferences dialog', () => {
   it('repeats no setting that has a button of its own: no Keyboard or Appearance section, and no theme or shortcuts control (W62)', () => {
     renderApp();
     const dialog = openPreferences();
-    const headings = within(dialog).getAllByRole('heading').map((heading) => heading.textContent);
-    expect(headings).toEqual(['Preferences', 'Repo list', 'Session view', 'Models and effort']);
+    expect(within(dialog).getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Preferences']);
+    expect(within(dialog).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Repo list', 'Session view', 'Models and effort']);
     expect(within(dialog).queryByRole('group', { name: 'Single-key shortcuts' })).toBeNull();
     expect(within(dialog).queryByRole('group', { name: 'Theme' })).toBeNull();
     // Nothing else to tick or press, and no radio for the shortcuts' On and Off or the theme's three.
     expect(within(dialog).queryAllByRole('checkbox')).toEqual([]);
     expect(within(dialog).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Close']);
-    const labels = within(dialog).getAllByRole<HTMLInputElement>('radio').map(labelOf);
+    const labels = [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map(labelOf);
     expect(labels).toEqual(['Main repo', 'Where it started', 'Every repo it worked in', 'Terminal', 'Conversation', 'When you open it', 'Never']);
     expect(dialog.textContent).not.toMatch(/shortcut|theme|light|dark/i);
   });
@@ -236,12 +256,12 @@ describe('the Preferences dialog', () => {
     expect([GROUP_BY, BACKGROUND_TAB, TERMINAL_FOCUS].map(chosenPreference)).toEqual(['Every repo it worked in', 'Conversation', 'Never']);
   });
 
-  it("moves focus to the first group's choice as it opens, and back to its button when Escape, Close or the backdrop closes it, without its tooltip", () => {
+  it('moves focus to the open tab, Repo list, as it opens, and back to its button when Escape, Close or the backdrop closes it, without its tooltip (W241)', () => {
     renderApp({ mode: 'where-started' });
     const button = preferencesButton();
     act(() => button.focus());
     fireEvent.click(button);
-    expect(document.activeElement).toBe(preferenceOption(GROUP_BY, 'Where it started'));
+    expect(document.activeElement).toBe(within(openPreferences()).getByRole('tab', { name: 'Repo list' }));
     expect(shownTooltip()).toBeNull();
     // Escape is the dialog's: it closes, and goes no further.
     expect(fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })).toBe(false);
@@ -262,11 +282,24 @@ describe('the Preferences dialog', () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("keeps Tab inside, one stop for each radio group, its choice: from the last group's choice to Close, and back", () => {
+  it("keeps Tab inside the open tab's panel, one stop for each radio group, its choice: from the last group's choice round to Close, then the open tab (W241)", () => {
     renderApp();
     const dialog = openPreferences();
     const close = within(dialog).getByRole('button', { name: 'Close' });
-    // When you open it, the default, is the last group's choice, and the dialog's last stop: Never isn't a stop.
+    const repoList = within(dialog).getByRole('tab', { name: 'Repo list' });
+    // Repo list: Close, the header's, is the first stop, then the open tab, then Main repo, the last, and round.
+    const main = preferenceOption(GROUP_BY, 'Main repo');
+    main.focus();
+    expect(fireEvent.keyDown(main, { key: 'Tab' })).toBe(false);
+    expect(document.activeElement).toBe(close);
+    expect(fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(main);
+    // From Close on to the tab, and from the tab to Main repo, is the browser's own.
+    close.focus();
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(true);
+    repoList.focus();
+    expect(fireEvent.keyDown(repoList, { key: 'Tab' })).toBe(true);
+    // Session view: When you open it, the default, is the last group's choice, and the panel's last stop: Never isn't a stop.
     const afterOpen = preferenceOption(TERMINAL_FOCUS, 'When you open it');
     afterOpen.focus();
     expect(fireEvent.keyDown(afterOpen, { key: 'Tab' })).toBe(false);
@@ -279,9 +312,29 @@ describe('the Preferences dialog', () => {
     fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(preferenceOption(TERMINAL_FOCUS, 'Never'));
     // Tab from a choice that isn't the last is the browser's: the dialog leaves it alone.
-    const main = preferenceOption(GROUP_BY, 'Main repo');
-    main.focus();
-    expect(fireEvent.keyDown(main, { key: 'Tab' })).toBe(true);
+    const terminal = preferenceOption(BACKGROUND_TAB, 'Terminal');
+    terminal.focus();
+    expect(fireEvent.keyDown(terminal, { key: 'Tab' })).toBe(true);
+  });
+
+  it('moves along its tabs with ← and →, wrapping, and Home and End, opening one only on Enter, Space or a click (W241)', () => {
+    renderApp();
+    const dialog = openPreferences();
+    const [repoList, sessionView, work] = within(dialog).getAllByRole('tab');
+    const open = () => within(dialog).getAllByRole('tab').find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent;
+    repoList!.focus();
+    fireEvent.keyDown(repoList!, { key: 'ArrowRight' });
+    expect([document.activeElement, open()]).toEqual([sessionView, 'Repo list']);
+    fireEvent.keyDown(sessionView!, { key: 'End' });
+    expect(document.activeElement).toBe(work);
+    fireEvent.keyDown(work!, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(repoList);
+    fireEvent.keyDown(repoList!, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(work);
+    fireEvent.click(work!);
+    expect([open(), work!.tabIndex, repoList!.tabIndex]).toEqual(['Models and effort', 0, -1]);
+    fireEvent.keyDown(work!, { key: 'Home' });
+    expect([document.activeElement, open()]).toEqual([repoList, 'Models and effort']);
   });
 
   it('takes no single-key shortcut while it is open: it is modal', () => {
@@ -311,29 +364,33 @@ describe('the Preferences dialog', () => {
     expect(body.get('min-height')).toBe('0');
   });
 
-  it('puts a kind of work, its model and its effort on one line where the body is 800 px wide, as at 1,440 px, side by side under its name at 1,104 and 1,200 px, and stacks them at 900 and 375 px (W122)', () => {
+  it('puts a kind of work in the first column and its Model and Effort cells in the other two under a header row where the body is 600 px wide, as at 1,440 and 1,200 px, and its cells under its name, still side by side, at 1,104, 900 and 375 px (W241)', () => {
     const css = withoutComments(preferencesCss);
     expect(new Map(declarations(block(css, /\.preferences-dialog \.dialog-body\s*\{/))).get('container')).toBe('preferences / inline-size');
-    const oneLine = block(css, /@container preferences \(min-width: 800px\)\s*\{/);
-    const row = new Map(declarations(block(oneLine, /\.work-row\s*\{/)));
-    expect(row.get('grid-template-areas')).toBe("'name fields' 'hint hint'");
-    expect(row.get('grid-template-columns')).toBe('9rem minmax(0, 1fr)');
-    expect(new Map(declarations(block(css, /\n\.work-row-fields\s*\{/))).get('grid-template-columns')).toBe('minmax(0, 1.3fr) minmax(0, 1fr)');
-    const narrow = block(css, /@container preferences \(max-width: 415px\)\s*\{/);
-    expect(new Map(declarations(block(narrow, /\.work-row-fields\s*\{/))).get('grid-template-columns')).toBe('minmax(0, 1fr)');
+    const oneLine = block(css, /@container preferences \(min-width: 600px\)\s*\{/);
+    const row = new Map(declarations(block(oneLine, /(?<!,\s*)\.work-row\s*\{/)));
+    // The hint sits with the name, in the first column.
+    expect(row.get('grid-template-areas')).toBe("'head fields'");
+    expect(new Map(declarations(block(oneLine, /\.work-head,\s*\.work-row\s*\{/))).get('grid-template-columns')).toBe('minmax(0, 1fr) minmax(0, 2fr)');
+    // The header row shows only here, where each cell's label is out of sight.
+    expect(new Map(declarations(block(css, /\n\.work-head\s*\{/))).get('display')).toBe('none');
+    expect(new Map(declarations(block(oneLine, /\.work-head\s*\{/))).get('display')).toBe('grid');
+    expect(new Map(declarations(block(oneLine, /\.work-field-label\s*\{/))).get('clip')).toBe('rect(0 0 0 0)');
+    // Model and Effort side by side at every width.
+    expect(new Map(declarations(block(css, /\n\.work-row-fields,\s*\.work-head-fields\s*\{/))).get('grid-template-columns')).toBe('minmax(0, 1fr) minmax(0, 1fr)');
     // The card's width at each window width, by the rules above and Dialog.css's 16 px margins, and its body's, less 32 px of padding.
     const lg = 840;
     const sidebar = 240;
     const cardAt = (window: number) => Math.min(lg, window - 32, window >= 900 ? window - 2 * sidebar : Infinity);
     const layoutAt = (window: number) => {
       const body = cardAt(window) - 32;
-      return body >= 800 ? 'one line' : body <= 415 ? 'stacked' : 'side by side';
+      return body >= 600 ? 'one line' : 'stacked';
     };
     expect([375, 900, 1104, 1200, 1440].map((width) => [width, cardAt(width), layoutAt(width)])).toEqual([
       [375, 343, 'stacked'],
       [900, 420, 'stacked'],
-      [1104, 624, 'side by side'],
-      [1200, 720, 'side by side'],
+      [1104, 624, 'stacked'],
+      [1200, 720, 'one line'],
       [1440, 840, 'one line'],
     ]);
   });

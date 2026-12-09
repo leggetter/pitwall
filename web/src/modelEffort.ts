@@ -28,33 +28,38 @@ import {
 } from '../../src/shared/protocol.js';
 import type { ApiClient } from './api.js';
 
-/** Each kind's name in Preferences. */
+/** Each kind's name in Preferences. Sub-agents sit under Sessions, whose sub-agents they are (W241). */
 export const WORK_LABELS: Readonly<Record<WorkKind, string>> = {
   session: 'Sessions',
-  subagents: "Sessions' sub-agents",
+  subagents: 'Sub-agents',
   supervisor: 'Supervisor',
   recaps: 'Recaps',
   relay: 'Relay',
 };
 
-/** What each kind is, and when a change reaches it. */
-export const WORK_HINTS: Readonly<Record<WorkKind, string>> = {
-  session:
-    "Where no dialog chooses: the supervisor's new sessions, and resuming one pitwall didn't start with a profile. New session fills Model and Effort from a profile. From the next session you start.",
-  subagents:
-    "For sub-agents whose definition names no model, where no dialog chooses: the supervisor's new sessions, and resuming one pitwall didn't start with a profile. New session fills Sub-agents from a profile. From the next session you start. Their effort is the session's: Claude Code has no separate setting for it.",
-  supervisor: 'From its next start.',
-  recaps: 'From the next recap. At most high effort: a recap may write 4,096 tokens, thinking included.',
-  relay: 'Passes on the messages you write to interactive sessions. From its next start.',
+/** What each kind is, in a few words, under its selects (W241). The supervisor and recaps say their cost instead. */
+export const WORK_HINTS: Readonly<Partial<Record<WorkKind, string>>> = {
+  session: "When no dialog chooses, such as the supervisor's new sessions.",
+  subagents: "For sub-agents that don't name their own model.",
+  relay: 'Passes your messages to interactive sessions.',
 };
 
-/** The section's words: where the overrides live, and how they relate to the config file. */
-export const WORK_SECTION_TEXT =
-  "pitwall's server keeps these until it stops. They don't change the config file: its \"work\" block sets the defaults.";
+/** The rest of what each kind's old hint said, behind an info icon by its name: at most two sentences (W241). */
+export const WORK_DETAILS: Readonly<Partial<Record<WorkKind, string>>> = {
+  session: "Also when you resume a session pitwall didn't start with a profile. New session fills Model and Effort from a profile instead.",
+  subagents: 'New session fills Sub-agents from a profile. Their effort is the session\'s: Claude Code has no separate setting for it.',
+  recaps: 'A recap may write 4,096 tokens, thinking included, so its effort stops at high.',
+};
 
-/** The section's words on Claude Code's own defaults (W122), once the server has sent them. */
+/** What a sub-agent's empty Effort cell says. */
+export const SUBAGENTS_EFFORT_TEXT = 'Same as their session';
+
+/** The section's line: where the overrides live, how they relate to the config file, and when a change applies. */
+export const WORK_SECTION_TEXT = "Kept until pitwall stops; the config file's \"work\" block sets the defaults. A change applies from each one's next start.";
+
+/** Claude Code's own defaults (W122), behind the section's info icon once the server has sent them. */
 export const CLAUDE_DEFAULTS_TEXT =
-  "Claude Code's own defaults are read from its settings files and your environment as this opens. A project's settings can change a session's, as New session shows, and your organization's default or policy from claude.ai can change any.";
+  "Claude Code's own defaults come from its settings files and your environment. A project's settings, or your organization's from claude.ai, can change them.";
 
 /** Claude Code's own default, as a choice, when its value isn't known. */
 export const CLAUDE_DEFAULT_TEXT = "Claude Code's default";
@@ -283,17 +288,30 @@ export function sourceText(source: ClaudeDefaultSource): string {
   }
 }
 
+/** A default in two parts: its value, and where it comes from, if that's worth saying (W241). */
+export interface DefaultParts {
+  value: string;
+  source?: string;
+}
+
+const joinParts = ({ value, source }: DefaultParts): string => (source === undefined ? value : `${value} (${source})`);
+
+/** Claude Code's default, resolved, in its two parts: "Opus 5.5" from "your Claude Code settings". */
+export function claudeParts(field: 'model' | 'effort', resolved: ClaudeDefault): DefaultParts {
+  const { value, source } = resolved;
+  if (source.kind === 'account') return { value: field === 'effort' ? "set by your Claude account's model" : 'set by your Claude account' };
+  if (source.kind === 'session') return { value: "the session's model" };
+  if (resolved.note === 'unrecognised') return { value: "a model pitwall doesn't recognise", source: sourceText(source) };
+  if (value === undefined) return { value: field === 'effort' ? "the model's own" : CLAUDE_DEFAULT_TEXT };
+  if (resolved.note === 'may-not-apply') return { value: fieldValueText(field, value), source: `${sourceText(source)}, may not apply to this model` };
+  if (field === 'effort' && value === 'auto') return { value: "none sent, the API's own", source: sourceText(source) };
+  if (field === 'effort' && value === 'none') return { value: 'none', source: 'the model takes none' };
+  return { value: fieldValueText(field, value), source: sourceText(source) };
+}
+
 /** Claude Code's default, resolved, as words after "Default: ": "Opus 5.5 (your Claude Code settings)". */
 export function claudeText(field: 'model' | 'effort', resolved: ClaudeDefault): string {
-  const { value, source } = resolved;
-  if (source.kind === 'account') return field === 'effort' ? "set by your Claude account's model" : 'set by your Claude account';
-  if (source.kind === 'session') return "the session's model";
-  if (resolved.note === 'unrecognised') return `a model pitwall doesn't recognise (${sourceText(source)})`;
-  if (value === undefined) return field === 'effort' ? "the model's own" : CLAUDE_DEFAULT_TEXT;
-  if (resolved.note === 'may-not-apply') return `${fieldValueText(field, value)} (${sourceText(source)}, may not apply to this model)`;
-  if (field === 'effort' && value === 'auto') return `none sent, the API's own (${sourceText(source)})`;
-  if (field === 'effort' && value === 'none') return 'none (the model takes none)';
-  return `${fieldValueText(field, value)} (${sourceText(source)})`;
+  return joinParts(claudeParts(field, resolved));
 }
 
 /**
@@ -321,10 +339,26 @@ export function defaultOf(settings: WorkSettings, kind: WorkKind, field: 'model'
   return builtIn === undefined ? { source: 'pitwall' } : { value: builtIn, source: 'pitwall' };
 }
 
+/** Claude Code's default's parts, resolved where the server said, else "Claude Code's". */
+function claudeDefaultParts(settings: WorkSettings, kind: WorkKind, field: 'model' | 'effort', model?: string): DefaultParts {
+  const resolved = claudeDefault(settings, kind, field, model);
+  return resolved === undefined ? { value: "Claude Code's" } : claudeParts(field, resolved);
+}
+
 /** "Default: " and Claude Code's default, resolved where the server said, else "Claude Code's". */
 function claudeDefaultText(settings: WorkSettings, kind: WorkKind, field: 'model' | 'effort', model?: string): string {
-  const resolved = claudeDefault(settings, kind, field, model);
-  return resolved === undefined ? "Default: Claude Code's" : `Default: ${claudeText(field, resolved)}`;
+  return `Default: ${joinParts(claudeDefaultParts(settings, kind, field, model))}`;
+}
+
+/**
+ * Preferences' default, in its two parts (W241), which its cell shows on two lines: "Opus 5.5" from
+ * "your Claude Code settings", "opus" from "the config file", "Haiku 5.5" from "pitwall's default".
+ * An effort's is on the model in effect.
+ */
+export function defaultParts(settings: WorkSettings, kind: WorkKind, field: 'model' | 'effort'): DefaultParts {
+  const { value, source } = defaultOf(settings, kind, field);
+  if (value === undefined || value === WORK_DEFAULT) return claudeDefaultParts(settings, kind, field, field === 'effort' ? modelInEffect(settings, kind) : undefined);
+  return { value: fieldValueText(field, value), source: source === 'config' ? 'the config file' : "pitwall's default" };
 }
 
 /**
@@ -333,9 +367,7 @@ function claudeDefaultText(settings: WorkSettings, kind: WorkKind, field: 'model
  * settings)", "Default: medium (the model's own)". An effort's is on the model in effect.
  */
 export function defaultText(settings: WorkSettings, kind: WorkKind, field: 'model' | 'effort'): string {
-  const { value, source } = defaultOf(settings, kind, field);
-  if (value === undefined || value === WORK_DEFAULT) return claudeDefaultText(settings, kind, field, field === 'effort' ? modelInEffect(settings, kind) : undefined);
-  return `Default: ${fieldValueText(field, value)} (${source === 'config' ? 'the config file' : "pitwall's default"})`;
+  return `Default: ${joinParts(defaultParts(settings, kind, field))}`;
 }
 
 /**
