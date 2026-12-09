@@ -1,0 +1,32 @@
+name: Bug report
+description: Something in pitwall doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Leave session content out of this issue. A transcript can hold code, paths and secrets.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+  - type: input
+    id: commit
+    attributes:
+      label: pitwall commit
+      description: The output of `git rev-parse --short HEAD` in your clone.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: macOS, Node and Claude Code versions
+      placeholder: macOS 26.1, Node 22.12.0, Claude Code 2.1.312
+    validations:
+      required: true

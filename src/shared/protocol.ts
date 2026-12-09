@@ -198,8 +198,18 @@ export interface NeedsYou {
 }
 
 export interface SessionSummary {
-  /** Full session UUID, usable with `claude --resume`. */
+  /**
+   * Full session UUID: the one pitwall keys the session by, its transcript, recap, lineage, URL and
+   * Needs you. A background job that was `/clear`ed is shown under its latest session (W245), which
+   * `claude --resume` may not wake: hand the CLI resumeIdOf() instead.
+   */
   sessionId: string;
+  /**
+   * The id `claude agents --json --all` lists the job under, when it isn't sessionId (W245): a stopped
+   * job that was `/clear`ed is listed under its first session, a running one under its latest.
+   * `claude --resume <this id> --bg` wakes the stopped job, which goes on in its latest session.
+   */
+  listedSessionId?: string;
   /** Short id for `claude attach` / `claude logs`. Background sessions only. */
   shortId?: string;
   /** Display name: the set name, or Claude Code's default such as `demo-app-3f`. */
@@ -3364,3 +3374,11 @@ export interface RunRateChart {
 export const RUN_RATE_CHART_POINTS = 336;
 /** Readings further apart than this, as across a night with no page open, aren't joined by a line. */
 export const RUN_RATE_CHART_GAP_MS = 90 * 60_000;
+
+/**
+ * The session id to hand `claude --resume` and to look the session up by in `claude agents`' listing:
+ * the listed one, which can be a cleared job's first session, not the latest that pitwall shows (W245).
+ */
+export function resumeIdOf(session: Pick<SessionSummary, 'sessionId' | 'listedSessionId'>): string {
+  return session.listedSessionId ?? session.sessionId;
+}

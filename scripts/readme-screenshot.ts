@@ -4,7 +4,8 @@
 // opened by a hero session (W95), and made-up recaps (W111): the open one's strip, and a row's quiet
 // reason. No real session, transcript, recap or pull request is read.
 //   npm run build && npx tsx scripts/readme-screenshot.ts <outDir> [light|dark]
-// then copy <outDir>/hero-light.png to docs/images/pitwall-light.png. Needs the app check's pinned
+// once for each theme, then copy <outDir>/hero-light.png and hero-dark.png to docs/images/pitwall-light.png
+// and pitwall-dark.png. Needs the app check's pinned
 // chrome-headless-shell (npm run appcheck:install-shell).
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -64,6 +65,17 @@ const docs = make('quickstarts', 'Docs link check', 2, {
   titleSource: 'pitwall',
   recap: { waitingOn: 'you', title: docsRecap.title, forYou: 1, next: docsRecap.todos[0]!.text, at: docsRecap.at, source: 'pitwall' },
 });
+// A lead and its workers (W218): the lead lists its workers' ids, each worker names the lead. Workers
+// show indented under the lead in the list.
+const w1 = make('hookdeck-cli', 'Release notes draft', 5, { status: 'busy', lastUserPrompt: 'Draft the 1.4 release notes from the merged PRs.', workerOf: { lead: '', how: 'started' } });
+const w2 = make('hookdeck-cli', 'Changelog check', 11, { status: 'waiting', waitingFor: 'permission prompt', needsYou: { reason: 'prompt' }, workerOf: { lead: '', how: 'started' } });
+const w3 = job('hookdeck-cli', 'Homebrew formula', 18, { state: 'done', workerOf: { lead: '', how: 'launched' } });
+const lead = make('hookdeck-cli', 'release-1.4', 3, {
+  status: 'busy',
+  lastUserPrompt: 'Get 1.4 out: notes, changelog and the Homebrew formula.',
+  lead: { workers: [w1.sessionId, w2.sessionId, w3.sessionId], marked: true },
+});
+for (const w of [w1, w2, w3]) w.workerOf!.lead = lead.sessionId;
 const recapHealth: RecapHealth = { calls: 23, budget: 200, costUsd: 0.025 };
 const starred = [
   job('mcp-events-bridge', 'Bridge release', 4, { state: 'blocked', needsYou: { reason: 'claude-code', text: 'May I push the branch and open the PR?' } }),
@@ -82,6 +94,10 @@ const starred = [
     prLinks: [{ kind: 'pushed', repo: 'example/hookdeck-go-sdk', branch: 'fix-57', lastAt: ago(13) }],
   }),
   docs,
+  lead,
+  w1,
+  w2,
+  w3,
   job('outpost', 'Dependency updates', 16, { state: 'blocked', needsYou: { reason: 'claude-code', text: 'Merge the minor bumps, or review each one?' } }),
   make('hookdeck-typescript-sdk', 'Build fix', 25, {
     lastUserPrompt: 'Open the PR once the build passes.',

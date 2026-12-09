@@ -81,6 +81,15 @@ describe('SessionLaunches (W155)', () => {
     expect(again.lookup({ sessionId: OTHER, shortId: 'a1b2c3d4' })).toBeUndefined();
   });
 
+  it('finds a stopped job shown under its latest session after /clear by the id it was linked under, and links the latest on resume (W245)', () => {
+    const launches = store();
+    launches.record('a1b2c3d4', REVIEW);
+    launches.link(snapshotWith({ sessionId: ID, shortId: 'a1b2c3d4' }));
+    expect(launches.lookup({ sessionId: OTHER, shortId: 'a1b2c3d4', listedSessionId: ID })?.launch).toEqual(REVIEW);
+    launches.resumed({ sessionId: OTHER, shortId: 'a1b2c3d4', listedSessionId: ID }, 'a1b2c3d4');
+    expect(store().lookup({ sessionId: OTHER })?.launch).toEqual(REVIEW);
+  });
+
   it('after a resume on a profile you approved (W156), keeps that profile instead, and gives a session with no record one', () => {
     const launches = store();
     launches.record('a1b2c3d4', REVIEW);
