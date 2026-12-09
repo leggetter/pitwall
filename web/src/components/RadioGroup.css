@@ -80,3 +80,78 @@
   font-size: var(--pw-text-s);
   line-height: var(--pw-leading-s);
 }
+
+/*
+ * The tiles variant (W244): the options in a grid, 12 px apart, as many across as fit at 200 px or
+ * more, so three sit side by side in the 840 px card and stack on a phone. Each tile: a 1 px control
+ * border, 8 px corners, 12 px by 16 px inside; its radio level with the label's first line, the label
+ * in body type 500, its line 2 px under it in meta type. The chosen tile takes
+ * --pw-selected-subtle, its edge --pw-selected-border: a chosen list row's colours in light, a faint
+ * blue in dark, where the list row's navy overpowered at tile size; it still shows there, where the
+ * muted and overlay surfaces are one colour. The label stretches over the tile, so a click
+ * anywhere on it chooses, and the focus ring is the tile's.
+ */
+.radio-group.tiles .radio-group-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--pw-space-3);
+}
+
+.radio-tile {
+  position: relative;
+  /* A tile stretches to its row's tallest: its label and line stay at the top, together. */
+  align-content: start;
+  align-items: start;
+  row-gap: var(--pw-space-0-5);
+  padding: var(--pw-space-3) var(--pw-space-4);
+  border: 1px solid var(--pw-border-control);
+  border-radius: var(--pw-radius-lg);
+  background: var(--pw-surface);
+  transition:
+    background-color var(--pw-duration-fast) var(--pw-ease-standard),
+    border-color var(--pw-duration-fast) var(--pw-ease-standard);
+}
+
+/* The 16 px radio on the label's 20 px line. */
+.radio-tile .radio-control {
+  margin-top: var(--pw-space-0-5);
+}
+
+.radio-tile label::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+@media (hover: hover) {
+  .radio-tile:hover {
+    background: var(--pw-surface-hover-bg);
+  }
+}
+
+.radio-tile:has(input:checked) {
+  border-color: var(--pw-selected-border);
+  background: var(--pw-selected-subtle);
+}
+
+.radio-tile .radio-control:has(input:focus-visible) {
+  box-shadow: none;
+}
+
+.radio-tile:has(input:focus-visible) {
+  box-shadow: var(--pw-ring-focus);
+}
+
+/* Forced colours drop the fill and the ring: the chosen tile keeps a thicker edge (6.1, item 17). */
+@media (forced-colors: active) {
+  .radio-tile:has(input:checked) {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+
+  .radio-tile:has(input:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}

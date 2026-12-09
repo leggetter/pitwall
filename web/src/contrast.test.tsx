@@ -20,6 +20,7 @@ const NEUTRAL = [
   '--pw-surface-hover-bg',
   '--pw-surface-overlay',
   '--pw-selected',
+  '--pw-selected-subtle',
 ];
 const TINTS = TONES.map((tone) => `--pw-${tone}-tint`);
 /** "Every surface and tint" (2.5): where --pw-text, -muted and -subtle may sit. */

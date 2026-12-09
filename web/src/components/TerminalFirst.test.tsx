@@ -31,7 +31,7 @@ import { computeProof } from '../proof.js';
 import { TERMINAL_FOCUS_KEY } from '../terminalFocus.js';
 import { fakeSockets, group, minutesAgo, NOW, session, snapshot, type FakeSocket, withoutSubagents } from '../test/fixtures.js';
 import { fakeHistory } from '../test/history.js';
-import { choosePreference, openPreferences, preferenceGroup, preferenceOption, preferenceOptions, preferencesButton, preferencesDialog } from '../test/preferences.js';
+import { choosePreference, openPreferences, openPreferencesTab, preferenceGroup, preferenceOption, preferenceOptions, preferencesButton, preferencesDialog } from '../test/preferences.js';
 import { chooseFirstDirectory } from '../test/newSession.js';
 import { toastMessages } from '../test/toasts.js';
 import { ATTACH_DELAY_MS } from '../timing.js';
@@ -1128,19 +1128,16 @@ describe('Preferences: Open running background sessions on', () => {
   const describedBy = (element: Element) => document.getElementById(element.getAttribute('aria-describedby') ?? '')?.textContent;
   const checked = () => preferenceOptions(SETTING).map((radio) => radio.checked);
 
-  it("is the Session view section's first radio group: Terminal, chosen by default, and Conversation, each with a line saying what it does", () => {
+  it("is the Session view tab's first radio group, as tiles: Terminal, chosen by default, and Conversation, each with its line (W244)", () => {
     renderAppShell();
     const dialog = openPreferences();
-    const section = within(dialog).getByRole('region', { name: 'Session view' });
-    expect(within(section).getAllByRole('group')[0]).toBe(preferenceGroup(SETTING));
+    // Opening focuses the open tab, Repo list, the dialog's first (W244).
+    expect(document.activeElement).toBe(within(dialog).getByRole('tab', { name: 'Repo list' }));
+    const panel = openPreferencesTab('Session view');
+    expect(within(panel).getAllByRole('group')[0]).toBe(preferenceGroup(SETTING));
     expect(preferenceOptions(SETTING).map(labelOf)).toEqual(['Terminal', 'Conversation']);
-    expect(preferenceOptions(SETTING).map(describedBy)).toEqual([
-      'The session attaches as its view opens, so its terminal is ready to use.',
-      'The session attaches only once you open its Terminal tab.',
-    ]);
+    expect(preferenceOptions(SETTING).map(describedBy)).toEqual(['The session attaches as its view opens, so its terminal is ready to use.', 'The session attaches only once you open its Terminal tab.']);
     expect(checked()).toEqual([true, false]);
-    // Opening focuses the choice of Group sessions by, the dialog's first group.
-    expect(document.activeElement).toBe(preferenceOption('Group sessions by', 'Main repo'));
   });
 
   it('applies a choice at once, with the dialog still open, stores it alone, and Escape then gives focus back to the button', () => {
@@ -1228,10 +1225,11 @@ describe('Preferences: The terminal takes the keyboard (W57, W59)', () => {
   const SETTING = 'The terminal takes the keyboard';
   const labelOf = (radio: HTMLInputElement) => radio.labels?.[0]?.textContent;
 
-  it("is the Session view section's second radio group: When you open it, chosen by default, then Never", () => {
+  it("is the Session view tab's second radio group: When you open it, chosen by default, then Never", () => {
     renderAppShell();
-    const section = within(openPreferences()).getByRole('region', { name: 'Session view' });
-    expect(within(section).getAllByRole('group')[1]).toBe(preferenceGroup(SETTING));
+    openPreferences();
+    const panel = openPreferencesTab('Session view');
+    expect(within(panel).getAllByRole('group')[1]).toBe(preferenceGroup(SETTING));
     expect(preferenceOptions(SETTING).map(labelOf)).toEqual(['When you open it', 'Never']);
     expect(preferenceOptions(SETTING).map((radio) => radio.checked)).toEqual([true, false]);
   });
