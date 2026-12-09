@@ -235,9 +235,9 @@
   line-height: var(--pw-leading-xs);
 }
 
-/* A choice of its own, over the defaults: the selected colours, a chosen list row's, and its value 500. */
+/* A choice of its own, over the defaults: the chosen tile's colours (RadioGroup.css), and its value 500. */
 .work-select.is-changed .select-input {
-  background: var(--pw-selected);
+  background: var(--pw-selected-subtle);
   box-shadow: inset 0 0 0 1px var(--pw-selected-border);
 }
 

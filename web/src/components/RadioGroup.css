@@ -85,9 +85,10 @@
  * The tiles variant (W244): the options in a grid, 12 px apart, as many across as fit at 200 px or
  * more, so three sit side by side in the 840 px card and stack on a phone. Each tile: a 1 px control
  * border, 8 px corners, 12 px by 16 px inside; its radio level with the label's first line, the label
- * in body type 500, its line 2 px under it in meta type. The chosen tile takes the selected colours, a
- * list row's when it's chosen (--pw-selected, its edge --pw-selected-border), so it shows in dark,
- * where the muted and overlay surfaces are one colour. The label stretches over the tile, so a click
+ * in body type 500, its line 2 px under it in meta type. The chosen tile takes
+ * --pw-selected-subtle, its edge --pw-selected-border: a chosen list row's colours in light, a faint
+ * blue in dark, where the list row's navy overpowered at tile size; it still shows there, where the
+ * muted and overlay surfaces are one colour. The label stretches over the tile, so a click
  * anywhere on it chooses, and the focus ring is the tile's.
  */
 .radio-group.tiles .radio-group-options {
@@ -131,7 +132,7 @@
 
 .radio-tile:has(input:checked) {
   border-color: var(--pw-selected-border);
-  background: var(--pw-selected);
+  background: var(--pw-selected-subtle);
 }
 
 .radio-tile .radio-control:has(input:focus-visible) {
