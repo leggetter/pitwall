@@ -82,7 +82,7 @@
 }
 
 /*
- * The tiles variant (W241): the options in a grid, 12 px apart, as many across as fit at 200 px or
+ * The tiles variant (W244): the options in a grid, 12 px apart, as many across as fit at 200 px or
  * more, so three sit side by side in the 840 px card and stack on a phone. Each tile: a 1 px control
  * border, 8 px corners, 12 px by 16 px inside; its radio level with the label's first line, the label
  * in body type 500, its line 2 px under it in meta type. The chosen tile takes the selected colours, a

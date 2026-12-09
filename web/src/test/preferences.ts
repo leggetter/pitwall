@@ -20,7 +20,7 @@ export function openPreferences(): HTMLElement {
   return screen.getByRole('dialog', { name: 'Preferences' });
 }
 
-/** One of the dialog's tabs (W241), by its name. */
+/** One of the dialog's tabs (W244), by its name. */
 export const preferencesTab = (name: string): HTMLElement => within(openPreferences()).getByRole('tab', { name });
 
 /** Opens the dialog's tab named `name`, as a click does. */
@@ -29,7 +29,7 @@ export function openPreferencesTab(name: string): HTMLElement {
   return within(openPreferences()).getByRole('tabpanel');
 }
 
-/** A setting's radio group, by its legend, in the open dialog, its tab opened first if another is open (W241). */
+/** A setting's radio group, by its legend, in the open dialog, its tab opened first if another is open (W244). */
 export function preferenceGroup(setting: string): HTMLElement {
   const dialog = openPreferences();
   const panel = [...dialog.querySelectorAll('fieldset')].find((each) => each.querySelector('legend')?.textContent === setting)?.closest<HTMLElement>('[role="tabpanel"]');

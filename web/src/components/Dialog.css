@@ -122,7 +122,7 @@
 /*
  * A dialog's tabs (docs/design-system.md, 4: Tabs): the session view's tabs' look, on a row with a 1 px
  * line under it, full bleed in the card, at the top of the body, where it stays as the body scrolls
- * under it on a short window. The Usage view's windows (W158) and Preferences' sections (W241).
+ * under it on a short window. The Usage view's windows (W158) and Preferences' sections (W244).
  */
 .dialog-tabs {
   position: sticky;

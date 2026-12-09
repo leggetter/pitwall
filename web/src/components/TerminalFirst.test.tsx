@@ -1126,10 +1126,10 @@ describe('Preferences: Open running background sessions on', () => {
   const describedBy = (element: Element) => document.getElementById(element.getAttribute('aria-describedby') ?? '')?.textContent;
   const checked = () => preferenceOptions(SETTING).map((radio) => radio.checked);
 
-  it("is the Session view tab's first radio group, as tiles: Terminal, chosen by default, and Conversation, each with its line (W241)", () => {
+  it("is the Session view tab's first radio group, as tiles: Terminal, chosen by default, and Conversation, each with its line (W244)", () => {
     renderAppShell();
     const dialog = openPreferences();
-    // Opening focuses the open tab, Repo list, the dialog's first (W241).
+    // Opening focuses the open tab, Repo list, the dialog's first (W244).
     expect(document.activeElement).toBe(within(dialog).getByRole('tab', { name: 'Repo list' }));
     const panel = openPreferencesTab('Session view');
     expect(within(panel).getAllByRole('group')[0]).toBe(preferenceGroup(SETTING));

@@ -28,7 +28,7 @@ import {
 } from '../../src/shared/protocol.js';
 import type { ApiClient } from './api.js';
 
-/** Each kind's name in Preferences. Sub-agents sit under Sessions, whose sub-agents they are (W241). */
+/** Each kind's name in Preferences. Sub-agents sit under Sessions, whose sub-agents they are (W244). */
 export const WORK_LABELS: Readonly<Record<WorkKind, string>> = {
   session: 'Sessions',
   subagents: 'Sub-agents',
@@ -37,14 +37,14 @@ export const WORK_LABELS: Readonly<Record<WorkKind, string>> = {
   relay: 'Relay',
 };
 
-/** What each kind is, in a few words, under its selects (W241). The supervisor and recaps say their cost instead. */
+/** What each kind is, in a few words, under its selects (W244). The supervisor and recaps say their cost instead. */
 export const WORK_HINTS: Readonly<Partial<Record<WorkKind, string>>> = {
   session: "When no dialog chooses, such as the supervisor's new sessions.",
   subagents: "For sub-agents that don't name their own model.",
   relay: 'Passes your messages to interactive sessions.',
 };
 
-/** The rest of what each kind's old hint said, behind an info icon by its name: at most two sentences (W241). */
+/** The rest of what each kind's old hint said, behind an info icon by its name: at most two sentences (W244). */
 export const WORK_DETAILS: Readonly<Partial<Record<WorkKind, string>>> = {
   session: "Also when you resume a session pitwall didn't start with a profile. New session fills Model and Effort from a profile instead.",
   subagents: 'New session fills Sub-agents from a profile. Their effort is the session\'s: Claude Code has no separate setting for it.',
@@ -288,7 +288,7 @@ export function sourceText(source: ClaudeDefaultSource): string {
   }
 }
 
-/** A default in two parts: its value, and where it comes from, if that's worth saying (W241). */
+/** A default in two parts: its value, and where it comes from, if that's worth saying (W244). */
 export interface DefaultParts {
   value: string;
   source?: string;
@@ -351,7 +351,7 @@ function claudeDefaultText(settings: WorkSettings, kind: WorkKind, field: 'model
 }
 
 /**
- * Preferences' default, in its two parts (W241), which its cell shows on two lines: "Opus 5.5" from
+ * Preferences' default, in its two parts (W244), which its cell shows on two lines: "Opus 5.5" from
  * "your Claude Code settings", "opus" from "the config file", "Haiku 5.5" from "pitwall's default".
  * An effort's is on the model in effect.
  */

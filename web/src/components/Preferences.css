@@ -1,6 +1,6 @@
 /*
  * The Preferences dialog (docs/design-system.md, 4: Preferences), W59: its sections, a tab each
- * (W241), so the body scrolls only on a short or narrow window. W241 gave it three steps of type and space, so a squint shows section, setting, then
+ * (W244), so the body scrolls only on a short or narrow window. W244 gave it three steps of type and space, so a squint shows section, setting, then
  * choice: each section after a 1 px line and 24 px, its title in l 16/24 600, 12 px above its first
  * setting, its settings 24 px apart; each setting's legend in m 14/20 600, 8 px above its options;
  * options as tiles 12 px apart (RadioGroup.css), each label in m 14/20 500, 2 px above its line.
@@ -55,7 +55,7 @@
   line-height: var(--pw-leading-l);
 }
 
-/* A setting's legend names the question, so it outweighs its answers (W241). */
+/* A setting's legend names the question, so it outweighs its answers (W244). */
 .preferences-dialog .radio-group-legend {
   font-size: var(--pw-text-m);
   font-weight: var(--pw-weight-bold);
@@ -63,7 +63,7 @@
 }
 
 /*
- * Models and effort (W119, W122, W241): its line, with Reset all at the right while any kind has a
+ * Models and effort (W119, W122, W244): its line, with Reset all at the right while any kind has a
  * choice of its own; then a table of every kind, Relay included, a row each, each after a 1 px line
  * and 12 px. Each row: its name, with the rest of its hint behind an info icon and, while it has a
  * choice of its own, Reset at the name's end; under the name, its hint and its cost, muted, the cost
@@ -183,7 +183,7 @@
 }
 
 /*
- * A cell (W241): for the eye, the value in body type and, under it in meta type, where it comes from,
+ * A cell (W244): for the eye, the value in body type and, under it in meta type, where it comes from,
  * wrapping rather than cut short, so the cell is as tall as its words, at least two lines. Behind
  * them, filling the cell, the native select, its box the cell's edge and its own text out of sight:
  * the select stays the thing you click, focus and read, so the open list, the keyboard and the focus

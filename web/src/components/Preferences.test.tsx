@@ -180,7 +180,7 @@ describe('the Preferences dialog', () => {
     expect(within(dialog).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Close']);
   });
 
-  it("has a tab for each area, its panel named by the tab, opening on Repo list, and a radio group for each setting in it: every option a tile with its line (W241)", () => {
+  it("has a tab for each area, its panel named by the tab, opening on Repo list, and a radio group for each setting in it: every option a tile with its line (W244)", () => {
     renderApp();
     const dialog = openPreferences();
     const tablist = within(dialog).getByRole('tablist');
@@ -256,7 +256,7 @@ describe('the Preferences dialog', () => {
     expect([GROUP_BY, BACKGROUND_TAB, TERMINAL_FOCUS].map(chosenPreference)).toEqual(['Every repo it worked in', 'Conversation', 'Never']);
   });
 
-  it('moves focus to the open tab, Repo list, as it opens, and back to its button when Escape, Close or the backdrop closes it, without its tooltip (W241)', () => {
+  it('moves focus to the open tab, Repo list, as it opens, and back to its button when Escape, Close or the backdrop closes it, without its tooltip (W244)', () => {
     renderApp({ mode: 'where-started' });
     const button = preferencesButton();
     act(() => button.focus());
@@ -282,7 +282,7 @@ describe('the Preferences dialog', () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("keeps Tab inside the open tab's panel, one stop for each radio group, its choice: from the last group's choice round to Close, then the open tab (W241)", () => {
+  it("keeps Tab inside the open tab's panel, one stop for each radio group, its choice: from the last group's choice round to Close, then the open tab (W244)", () => {
     renderApp();
     const dialog = openPreferences();
     const close = within(dialog).getByRole('button', { name: 'Close' });
@@ -317,7 +317,7 @@ describe('the Preferences dialog', () => {
     expect(fireEvent.keyDown(terminal, { key: 'Tab' })).toBe(true);
   });
 
-  it('moves along its tabs with ← and →, wrapping, and Home and End, opening one only on Enter, Space or a click (W241)', () => {
+  it('moves along its tabs with ← and →, wrapping, and Home and End, opening one only on Enter, Space or a click (W244)', () => {
     renderApp();
     const dialog = openPreferences();
     const [repoList, sessionView, work] = within(dialog).getAllByRole('tab');
@@ -364,7 +364,7 @@ describe('the Preferences dialog', () => {
     expect(body.get('min-height')).toBe('0');
   });
 
-  it('puts a kind of work in the first column and its Model and Effort cells in the other two under a header row where the body is 600 px wide, as at 1,440 and 1,200 px, and its cells under its name, still side by side, at 1,104, 900 and 375 px (W241)', () => {
+  it('puts a kind of work in the first column and its Model and Effort cells in the other two under a header row where the body is 600 px wide, as at 1,440 and 1,200 px, and its cells under its name, still side by side, at 1,104, 900 and 375 px (W244)', () => {
     const css = withoutComments(preferencesCss);
     expect(new Map(declarations(block(css, /\.preferences-dialog \.dialog-body\s*\{/))).get('container')).toBe('preferences / inline-size');
     const oneLine = block(css, /@container preferences \(min-width: 600px\)\s*\{/);

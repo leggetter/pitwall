@@ -8,7 +8,7 @@
 // onChange at once: there's nothing to submit. The radios share a name of their own, from useId(),
 // so two groups on one page, as in the gallery, never join.
 //
-// The tiles variant (W241), for two or three options whose lines matter to the choice: the same native
+// The tiles variant (W244), for two or three options whose lines matter to the choice: the same native
 // radios, each option a tile with its radio, label and line, the tiles side by side where they fit, so
 // the lines are short and every one shows to compare. The keyboard is the native group's, unchanged.
 
@@ -31,7 +31,7 @@ export interface RadioGroupProps<T extends string> {
   options: readonly RadioOption<T>[];
   /** Called with the option just chosen, never for the one already chosen. */
   onChange: (value: T) => void;
-  /** `tiles`: each option a tile with its line, side by side where they fit (W241). */
+  /** `tiles`: each option a tile with its line, side by side where they fit (W244). */
   variant?: 'list' | 'tiles';
 }
 

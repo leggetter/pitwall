@@ -22,9 +22,9 @@
 // Claude Code's resolved defaults in full, and from 900 px never over the repo list (W62,
 // Preferences.css). Each section is a <section> named by
 // its <h3> (in the dialog, its tab names it instead), and each setting a RadioGroup, its options as tiles, each with its line, side by side where they fit,
-// so every line shows and stays short (W241).
+// so every line shows and stays short (W244).
 //
-// W241 made it scannable: a tab per section, so nothing scrolls at desktop sizes; Models and effort
+// W244 made it scannable: a tab per section, so nothing scrolls at desktop sizes; Models and effort
 // a table, one Model and Effort header over the rows, each row's hint a few words under its name with
 // the cost after it, the rest behind an info icon by the name, each cell its value with where it comes
 // from under it, every kind in the table (Relay too), a changed cell marked and a Reset by its row's
@@ -92,7 +92,7 @@ interface Headed {
 
 /**
  * A section: a <section> named by its <h3>, then its settings. Without its heading, as a tab panel's
- * content (W241), a plain block: the tab names it, and a heading would say the tab's name again.
+ * content (W244), a plain block: the tab names it, and a heading would say the tab's name again.
  */
 function PreferencesSection({ title, headed = true, children }: { title: string; children: ReactNode } & Headed) {
   const id = useId();
@@ -199,7 +199,7 @@ interface WorkRowProps {
 const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
- * One kind's row (W241): its name, with the rest of its hint behind an info icon and, while it has a
+ * One kind's row (W244): its name, with the rest of its hint behind an info icon and, while it has a
  * choice of its own, a Reset; under the name, its hint and cost. Then a cell each for Model and
  * Effort: a native select, out of sight over the cell, so the keyboard, the open list and a screen
  * reader's words are the browser's and the option's own ("Default: Opus 5.5 (your Claude Code
@@ -426,7 +426,7 @@ const PREFERENCE_TABS = ['repoList', 'sessionView', 'work'] as const;
 type PreferenceTab = (typeof PREFERENCE_TABS)[number];
 
 /**
- * The dialog: a tab per section (W241; Martyn, 2026-12-09: "I don't like the scroll... tidy things up
+ * The dialog: a tab per section (W244; Martyn, 2026-12-09: "I don't like the scroll... tidy things up
  * into tabs inside the modal"), in the Usage dialog's look and the Tabs pattern's keys, opening on
  * Repo list. Every panel stays mounted, hidden but the open one's, so Models and effort loads as the
  * dialog opens and a choice in flight survives a switch.

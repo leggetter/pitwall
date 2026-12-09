@@ -1,10 +1,10 @@
 // The Preferences dialog (docs/design-system.md, 4: Preferences and Dialogs; W59, W62, W122): from the
 // header, 840 px wide where there's room and never over the repo list from 900 px, inside the window
-// with its body scrolling on a short one, a tab per section, none of which scrolls at 1,440 px (W241); Tab stays inside it; a choice applies at once; Escape and
+// with its body scrolling on a short one, a tab per section, none of which scrolls at 1,440 px (W244); Tab stays inside it; a choice applies at once; Escape and
 // Close close it, with focus back on its button. Then what its Session view settings do, and its
 // Models and effort (W119): a Model and an Effort select per kind of work, each from its default, the
 // costs, and a change sent to the server at once; with room, a kind, its model and its effort on one
-// line, and Claude Code's resolved defaults in full (W122). W241: each setting's options as tiles,
+// line, and Claude Code's resolved defaults in full (W122). W244: each setting's options as tiles,
 // the table's header row, a changed row's Reset and Reset all, a row whose work is off disabled, and
 // every kind in the table, Relay too, each cell its value with where it comes from under it.
 
@@ -24,9 +24,9 @@ const workSelect = (kind: string, label: 'Model' | 'Effort') =>
 const workRow = (kind: string) => `[...(${DIALOG}?.querySelectorAll('.work-row') ?? [])].find((r) => r.querySelector('.work-row-name')?.textContent === ${q(kind)})`;
 /** Whether a kind's work is on this run, so its selects take focus. */
 const workOn = (kind: string) => `!${workSelect(kind, 'Model')}?.disabled`;
-/** What has focus, as _dom's `focused` says, but an info icon by the row or section it explains (W241). */
+/** What has focus, as _dom's `focused` says, but an info icon by the row or section it explains (W244). */
 const focusedHere = `(() => { const el = document.activeElement; if (el?.classList.contains('info-tip')) return 'info/' + (el.closest('.work-row')?.querySelector('.work-row-name > span')?.textContent ?? (el.closest('.work-intro') ? 'Models and effort' : el.closest('section')?.querySelector('h3')?.textContent)); return ${focused}; })()`;
-/** A tab of the dialog's, by its name (W241). */
+/** A tab of the dialog's, by its name (W244). */
 const prefTab = (name: string) => `[...(${DIALOG}?.querySelectorAll('[role="tab"]') ?? [])].find((t) => t.textContent === ${q(name)})`;
 const openTab = `${DIALOG}?.querySelector('[role="tab"][aria-selected="true"]')?.textContent`;
 /** Whether the dialog's body scrolls, its content taller than its box. */
@@ -54,7 +54,7 @@ const part: Part = {
       await t.fresh({ search: '?view=all' });
       await openDialog(t, 'Preferences');
       await page.waitFor('Models and effort to load', `!!${workSelect('Relay', 'Effort')}`);
-      // A tab per section, and no heading repeating the tab's name (W241).
+      // A tab per section, and no heading repeating the tab's name (W244).
       t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('[role="tab"]')].map((t) => t.textContent)`), ['Repo list', 'Session view', 'Models and effort'], 'three tabs');
       t.expectEqual(await page.evaluate(`${DIALOG}.querySelectorAll('h3').length`), 0, 'no section headings');
       t.expectEqual(await page.evaluate(openTab), 'Repo list', 'Repo list open');
@@ -101,7 +101,7 @@ const part: Part = {
       t.expectEqual(await page.evaluate(openTab), 'Models and effort', 'Enter opens Models and effort');
       const supervisorOn = await page.evaluate<boolean>(workOn('Supervisor'));
       const recapsOn = await page.evaluate<boolean>(workOn('Recaps'));
-      // Each info icon, then each select a row's work takes, Relay's last: no Advanced (W241).
+      // Each info icon, then each select a row's work takes, Relay's last: no Advanced (W244).
       const expected = [
         'info/Models and effort',
         'info/Sessions',
@@ -161,13 +161,13 @@ const part: Part = {
       t.expectEqual(await first('Supervisor', 'Model'), "Default: Opus 5.5 (pitwall's default)", "the supervisor's own model");
       t.expect(!(await page.evaluate(`!!${workSelect('Sub-agents', 'Effort')}`)), 'sub-agents have no Effort');
       t.expectEqual(await page.evaluate(`${workRow('Sub-agents')}?.querySelector('.work-row-same')?.textContent`), 'Same as their session', 'their effort is the session\'s');
-      // A row whose work is off this run is disabled, and says so where its cost would be (W241).
+      // A row whose work is off this run is disabled, and says so where its cost would be (W244).
       for (const kind of ['Supervisor', 'Recaps']) {
         const off = await page.evaluate<boolean>(`/off for this run/.test(${workRow(kind)}?.querySelector('.work-row-cost')?.textContent ?? '')`);
         t.expectEqual(await page.evaluate<boolean>(`${workSelect(kind, 'Model')}.disabled && ${workSelect(kind, 'Effort')}.disabled`), off, `${kind}: disabled exactly when it's off this run`);
       }
       t.expect(/Today: \$[0-9.]+ for \d+ of \d+ calls, at API list prices\./.test(await page.evaluate<string>(`${DIALOG}.textContent`)), "recaps' cost today");
-      // Model and Effort side by side at every width (W241); where the body is 600 px wide, as at 1,200 and
+      // Model and Effort side by side at every width (W244); where the body is 600 px wide, as at 1,200 and
       // 1,440 px, the kind's name and hint in the first column, on the cells' line, under a header row.
       const body = await page.evaluate<number>(`(() => { const b = ${DIALOG}.querySelector('.dialog-body'); const s = getComputedStyle(b); return b.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); })()`);
       const [model, effort] = await page.evaluate<Box[]>(`[${workSelect('Recaps', 'Model')}, ${workSelect('Recaps', 'Effort')}].map((s) => { const r = s.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; })`);
@@ -183,7 +183,7 @@ const part: Part = {
         t.expect(name.bottom <= model!.top, "the kind's name above its cells", { name, model, body });
         t.expect(!(await page.evaluate<boolean>(isShown(`${DIALOG}.querySelector('.work-head')`))), 'no header row: each cell has its label');
       }
-      // Each cell shows its value whole, and where it comes from under it (W241); the select's own text is out of sight.
+      // Each cell shows its value whole, and where it comes from under it (W244); the select's own text is out of sight.
       const cells = await page.evaluate<Array<{ main: string; from: string; cut: boolean }>>(
         `[...${DIALOG}.querySelectorAll('.work-select-value')].filter((v) => v.getClientRects().length > 0).map((v) => { const m = v.querySelector('.work-select-main'); return { main: m.textContent, from: v.querySelector('.work-select-from').textContent, cut: m.scrollWidth > m.clientWidth + 1 }; })`,
       );
@@ -194,7 +194,7 @@ const part: Part = {
       await page.settle(300);
       t.expectEqual(server.records.workPosts, [{ overrides: { session: {}, subagents: {}, supervisor: {}, recaps: { effort: 'low' }, relay: {} }, status: 200 }], 'the whole set of overrides, sent once');
       t.expect(await page.evaluate(`!${DIALOG}.querySelector('.inline-alert.danger')`), 'no error');
-      // A choice of its own marks the select and brings the row's Reset, and Reset all (W241).
+      // A choice of its own marks the select and brings the row's Reset, and Reset all (W244).
       t.expect(await page.evaluate<boolean>(`${workSelect('Recaps', 'Effort')}.classList.contains('is-changed') && !${workSelect('Recaps', 'Model')}.classList.contains('is-changed')`), 'the changed select is marked, the other not');
       t.expectEqual(await page.evaluate(`${workSelect('Recaps', 'Effort')}.parentElement.querySelector('.work-select-from').textContent`), 'Changed for this run', 'the changed cell says so');
       const resetRecaps = `${workRow('Recaps')}?.querySelector('button[aria-label="Reset Recaps to the defaults"]')`;
@@ -209,7 +209,7 @@ const part: Part = {
       t.expect(await page.evaluate<boolean>(`document.activeElement === ${workSelect('Recaps', 'Model')}`), "focus moves to the row's Model as its Reset goes", await page.evaluate(focused));
       t.expectEqual(server.records.workPosts.length, 2, 'sent again');
       t.expect(!(await page.evaluate<boolean>(`[...${DIALOG}.querySelectorAll('button')].some((b) => b.textContent === 'Reset all')`)), 'no Reset all with nothing changed');
-      // Relay is in the table with the rest: no Advanced (W241).
+      // Relay is in the table with the rest: no Advanced (W244).
       t.expect(await page.evaluate<boolean>(isShown(workSelect('Relay', 'Model'))), 'Relay in the table');
       t.expect(!(await page.evaluate<boolean>(`[...${DIALOG}.querySelectorAll('button')].some((b) => b.textContent === 'Advanced')`)), 'no Advanced');
       await page.evaluate(`${workSelect('Relay', 'Model')}.scrollIntoView({ block: 'center' })`);
@@ -250,7 +250,7 @@ const part: Part = {
       await openDialog(t, 'Preferences');
       await page.click('Session view', prefTab('Session view'));
       await page.click('Terminal', `${radio('Open running background sessions on', 'Terminal')}?.labels[0]`);
-      // Tiles (W241): every option's line shows, and a click anywhere on a tile chooses, since its label covers it (the harness clicks the middle,
+      // Tiles (W244): every option's line shows, and a click anywhere on a tile chooses, since its label covers it (the harness clicks the middle,
       // over the line, and refuses to unless the label there is the tile's).
       t.expectEqual(
         await page.evaluate(`[...${group('The terminal takes the keyboard')}.querySelectorAll('.radio-option-description')].map((p) => p.textContent)`),

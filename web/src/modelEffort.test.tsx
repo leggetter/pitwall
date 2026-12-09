@@ -213,7 +213,7 @@ describe("Preferences' Models and effort", () => {
     }
     expect(within(rowOf('Sub-agents')).queryByLabelText('Effort')).toBeNull();
     expect(within(rowOf('Sub-agents')).getByText('Same as their session')).toBeTruthy();
-    // The rest of a hint is behind the info icon by the row's name (W241).
+    // The rest of a hint is behind the info icon by the row's name (W244).
     expect(within(rowOf('Sub-agents')).getByRole('button', { name: /Claude Code has no separate setting for it/ })).toBeTruthy();
     expect(within(rowOf('Recaps')).getByRole('button', { name: /its effort stops at high/ })).toBeTruthy();
     expect(optionTexts(selectIn(rowOf('Sessions'), 'Model'))[0]).toBe('Default: opus (the config file)');
@@ -274,7 +274,7 @@ describe("Preferences' Models and effort", () => {
     expect([selectIn(rowOf('Recaps'), 'Effort').value, selectIn(rowOf('Supervisor'), 'Model').value, selectIn(rowOf('Relay'), 'Effort').value]).toEqual(['low', 'sonnet', 'max']);
   });
 
-  it('marks a changed select and gives its row a Reset, and the section Reset all, each sending the defaults back (W241)', async () => {
+  it('marks a changed select and gives its row a Reset, and the section Reset all, each sending the defaults back (W244)', async () => {
     const fetch = fakeServer(settings());
     renderSection(fetch, ON);
     await settle();
@@ -298,7 +298,7 @@ describe("Preferences' Models and effort", () => {
     expect(screen.queryByRole('button', { name: 'Reset all' })).toBeNull();
   });
 
-  it("disables a row whose work is off this run, which says so in place of its cost, and gives it no Reset (W241)", async () => {
+  it("disables a row whose work is off this run, which says so in place of its cost, and gives it no Reset (W244)", async () => {
     renderSection(fakeServer(settings({ overrides: { ...empty(), supervisor: { model: 'sonnet' } } })));
     await settle();
     for (const name of ['Supervisor', 'Recaps']) expect([selectIn(rowOf(name), 'Model').disabled, selectIn(rowOf(name), 'Effort').disabled], name).toEqual([true, true]);
@@ -308,7 +308,7 @@ describe("Preferences' Models and effort", () => {
     expect(screen.queryByRole('button', { name: 'Reset all' })).toBeNull();
   });
 
-  it('lists every kind in one table, Relay included, with no Advanced (W241)', async () => {
+  it('lists every kind in one table, Relay included, with no Advanced (W244)', async () => {
     renderSection(fakeServer(settings()), ON);
     await settle();
     expect(screen.queryByRole('button', { name: 'Advanced' })).toBeNull();
@@ -321,7 +321,7 @@ describe("Preferences' Models and effort", () => {
     ]);
   });
 
-  it("shows each cell's value, and under it where it comes from or that it's this run's choice; the option keeps W122's words (W241)", async () => {
+  it("shows each cell's value, and under it where it comes from or that it's this run's choice; the option keeps W122's words (W244)", async () => {
     renderSection(fakeServer(settings()), ON);
     await settle();
     const cell = (row: string, label: 'Model' | 'Effort') => {
