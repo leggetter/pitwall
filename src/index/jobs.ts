@@ -71,8 +71,23 @@ export interface JobReader {
    * changed in the last CACHE_SETTLE_MS, when a same-size rewrite could share its mtime. Never rejects.
    */
   read(shortId: string, sessionId: string): Promise<JobNeeds>;
+  /**
+   * The job's file, read and cached as read() reads it (W245): the session ids it names, and what it
+   * needs for any one of them, so the index opens each job's file once a poll whichever session it
+   * shows the row under. Undefined when the file can't be used. Never rejects. Optional, so a
+   * stand-in can leave it out: the index then lists every job under the id `claude agents` gives.
+   */
+  state?(shortId: string): Promise<JobState | undefined>;
   /** Forgets every job not in `shortIds`. */
   retain(shortIds: ReadonlySet<string>): void;
+}
+
+/** A job's `state.json`, parsed once (W245). */
+export interface JobState {
+  /** `sessionId` and `resumeSessionId`, as parseJobSessionIds() takes them; undefined when `sessionId` isn't a UUID. */
+  ids?: JobSessionIds;
+  /** What the file says the job needs, for the session `sessionId`, as parseJobState() reads it. */
+  needs(sessionId: string): JobNeeds;
 }
 
 /** The longest `needs` line kept, as NeedsYou.text says. */
@@ -98,12 +113,11 @@ const NONE: JobNeeds = { kind: 'none' };
 
 interface Cached {
   file: string;
-  sessionId: string;
   dev: number;
   ino: number;
   size: number;
   mtimeMs: number;
-  needs: JobNeeds;
+  state: JobState;
 }
 
 /**
@@ -179,6 +193,11 @@ export function parseJobSessionIds(text: string): JobSessionIds | undefined {
   } catch {
     return undefined;
   }
+  return jobSessionIdsOf(parsed);
+}
+
+/** parseJobSessionIds() on a parsed file. */
+function jobSessionIdsOf(parsed: unknown): JobSessionIds | undefined {
   if (!isRecord(parsed) || typeof parsed.sessionId !== 'string' || !isSessionUuid(parsed.sessionId)) return undefined;
   const latest = parsed.resumeSessionId;
   if (typeof latest !== 'string' || !isSessionUuid(latest) || latest === parsed.sessionId) return { first: parsed.sessionId };
@@ -218,51 +237,74 @@ export function createJobReader(options: JobReaderOptions = {}): JobReader {
   const now = options.now ?? Date.now;
   const cache = new Map<string, Cached>();
 
+  async function load(shortId: string): Promise<JobState | undefined> {
+    if (!SAFE_SHORT_ID.test(shortId)) return undefined;
+    const folder = path.join(jobsDir, shortId);
+    const file = path.join(folder, 'state.json');
+    let handle: FileHandle;
+    try {
+      // The job's folder itself, not where a symlink there points; the jobs folder may be a symlink.
+      if (!(await lstat(folder)).isDirectory()) throw new Error('not a folder');
+      handle = await open(file, OPEN_FLAGS);
+    } catch {
+      cache.delete(shortId);
+      return undefined;
+    }
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > JOB_FILE_MAX_BYTES) {
+        cache.delete(shortId);
+        return undefined;
+      }
+      const cached = cache.get(shortId);
+      if (
+        cached !== undefined &&
+        cached.file === file &&
+        cached.dev === info.dev &&
+        cached.ino === info.ino &&
+        cached.size === info.size &&
+        cached.mtimeMs === info.mtimeMs &&
+        now() - info.mtimeMs >= CACHE_SETTLE_MS
+      ) {
+        return cached.state;
+      }
+      const state = jobStateOf(await handle.readFile('utf8'));
+      cache.set(shortId, { file, dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, state });
+      return state;
+    } catch {
+      cache.delete(shortId);
+      return undefined;
+    } finally {
+      await handle.close().catch(() => undefined);
+    }
+  }
+
   return {
     async read(shortId, sessionId) {
-      if (!SAFE_SHORT_ID.test(shortId)) return UNKNOWN;
-      const folder = path.join(jobsDir, shortId);
-      const file = path.join(folder, 'state.json');
-      let handle: FileHandle;
-      try {
-        // The job's folder itself, not where a symlink there points; the jobs folder may be a symlink.
-        if (!(await lstat(folder)).isDirectory()) throw new Error('not a folder');
-        handle = await open(file, OPEN_FLAGS);
-      } catch {
-        cache.delete(shortId);
-        return UNKNOWN;
-      }
-      try {
-        const info = await handle.stat();
-        if (!info.isFile() || info.size > JOB_FILE_MAX_BYTES) {
-          cache.delete(shortId);
-          return UNKNOWN;
-        }
-        const cached = cache.get(shortId);
-        if (
-          cached !== undefined &&
-          cached.file === file &&
-          cached.sessionId === sessionId &&
-          cached.dev === info.dev &&
-          cached.ino === info.ino &&
-          cached.size === info.size &&
-          cached.mtimeMs === info.mtimeMs &&
-          now() - info.mtimeMs >= CACHE_SETTLE_MS
-        ) {
-          return cached.needs;
-        }
-        const needs = parseJobState(await handle.readFile('utf8'), sessionId);
-        cache.set(shortId, { file, sessionId, dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, needs });
-        return needs;
-      } catch {
-        cache.delete(shortId);
-        return UNKNOWN;
-      } finally {
-        await handle.close().catch(() => undefined);
-      }
+      return (await load(shortId))?.needs(sessionId) ?? UNKNOWN;
     },
+    state: load,
     retain(shortIds) {
       for (const id of cache.keys()) if (!shortIds.has(id)) cache.delete(id);
+    },
+  };
+}
+
+/** A `state.json`'s text, parsed once: its ids, and its needs for one session at a time, kept for the next read. Never throws. */
+export function jobStateOf(text: string): JobState {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { needs: () => UNKNOWN };
+  }
+  const ids = jobSessionIdsOf(parsed);
+  let last: { sessionId: string; needs: JobNeeds } | undefined;
+  return {
+    ...(ids === undefined ? {} : { ids }),
+    needs(sessionId) {
+      if (last?.sessionId !== sessionId) last = { sessionId, needs: jobNeedsOf(parsed, sessionId) };
+      return last.needs;
     },
   };
 }
@@ -275,6 +317,11 @@ export function parseJobState(text: string, sessionId: string): JobNeeds {
   } catch {
     return UNKNOWN;
   }
+  return jobNeedsOf(parsed, sessionId);
+}
+
+/** parseJobState() on a parsed file. */
+function jobNeedsOf(parsed: unknown, sessionId: string): JobNeeds {
   if (!isRecord(parsed) || latestSessionIdOf(parsed) !== sessionId) return UNKNOWN;
   const needs = parsed.needs;
   if (needs !== undefined && needs !== null && typeof needs !== 'string') return UNKNOWN;

@@ -15,7 +15,7 @@ import { ConversationCursorError, readConversationPage, RelayAddressBook, type C
 import { createEndedScanner, type EndedScanner, type EndedSession } from './ended.js';
 import { oneLine } from './exec.js';
 import { createGroupResolver, groupLabel, type GroupResolver } from './grouping.js';
-import { createJobReader, type JobNeeds, type JobReader } from './jobs.js';
+import { createJobReader, type JobNeeds, type JobReader, type JobState } from './jobs.js';
 import { inspectCwd, matchRoot, resolveRoots, type Realpath } from './roots.js';
 import { createSubagentTracker, isSafeAgentId, type SubagentLabels, type SubagentTracker } from './subagents.js';
 import { buildGroups, isFinished, restartHolds, toSessionSummary, type PlacedSession } from './summaries.js';
@@ -442,23 +442,40 @@ async function poll(
   const listed = listedSessionIds(result);
   const rows = result.rows.filter((row) => !calls(() => options.exclude?.(row), false));
   // Session lineage (W167): the listing without pitwall's own rows, before anything is placed. A hook that throws is ignored.
+  // It gets the ids `claude agents` lists, as Claude Code's CLI does, not the latest ones shown below (W245).
   calls(() => options.listing?.({ ...result, rows }), undefined);
-  const placed = await mapLimit(rows, deps.concurrency, async (row): Promise<PlacedSession | undefined> => {
-    const { path: cwd, missing } = await inspectCwd(row.cwd, deps.realpath);
+  // The latest sessions tried for a stopped job, found or not, kept in the transcript reader so a
+  // missing one isn't searched for on every poll (W245).
+  const tried = new Set<string>();
+  const placed = await mapLimit(rows, deps.concurrency, async (listedRow): Promise<PlacedSession | undefined> => {
+    const { path: cwd, missing } = await inspectCwd(listedRow.cwd, deps.realpath);
     const root = matchRoot(cwd, resolvedRoots);
     if (root === undefined) return undefined;
     // A cwd that has gone fails `git -C`, so it groups as a plain directory.
-    const [group, transcript, job] = await Promise.all([
+    const [group, { row, transcript, state }] = await Promise.all([
       deps.groups.resolve(cwd),
-      deps.transcripts.read(row.sessionId, [row.cwd, cwd]),
-      readJob(deps, row),
+      (async () => {
+        const state = await readJobState(deps, listedRow);
+        const latest = latestSessionOf(listedRow, state);
+        // Never onto an id the listing already gives another row, such as a copy resumed under the
+        // latest id: two rows with one id would let Stop or Remove on one reach the other (W245's review, M1).
+        if (latest !== undefined && !listed.has(latest)) {
+          tried.add(latest);
+          // Only once its transcript is found, as locate() finds one: never from a path in state.json.
+          const read = await deps.transcripts.read(latest, [listedRow.cwd, cwd]);
+          if (read.transcript !== 'missing') return { row: { ...listedRow, sessionId: latest }, transcript: read, state };
+        }
+        return { row: listedRow, transcript: await deps.transcripts.read(listedRow.sessionId, [listedRow.cwd, cwd]), state };
+      })(),
     ]);
+    const job = await readJob(deps, row, state);
     const restartedAtMs = restarts.get(row.sessionId);
     const summary = toSessionSummary(row, transcript, nowMs, {
       cwdMissing: missing,
       ...(job === undefined ? {} : { job }),
       ...(restartedAtMs === undefined ? {} : { restartedAtMs }),
     });
+    if (row.sessionId !== listedRow.sessionId) summary.listedSessionId = listedRow.sessionId;
     // A prompt since the restart ends its wait for good, even if the transcript can't be read later.
     if (restartedAtMs !== undefined && !restartHolds(restartedAtMs, transcript)) restarts.delete(row.sessionId);
     const relay = calls(() => options.relayExchange?.(row.sessionId), undefined);
@@ -468,7 +485,9 @@ async function poll(
   });
 
   const live = placed.filter((p): p is PlacedSession => p !== undefined);
-  deps.transcripts.retain(new Set(live.map((p) => p.summary.sessionId)));
+  // A job shown under its latest session is listed, as far as ended sessions go: never an ended row too.
+  for (const p of live) listed.add(p.summary.sessionId);
+  deps.transcripts.retain(new Set([...live.map((p) => p.summary.sessionId), ...tried]));
   deps.jobs?.retain(new Set(rows.flatMap((row) => (row.shortId === undefined ? [] : [row.shortId]))));
   const kept = [...live, ...(await placeEnded(listed, resolvedRoots, options, deps, nowMs, facts))];
   deps.groups.prune();
@@ -615,14 +634,37 @@ function addSubagentsRunning(kept: PlacedSession[], deps: IndexerDeps): void {
  * never needs you, so its file isn't read. Undefined with no reader, for an interactive row, and for
  * a row with no short id.
  */
-async function readJob(deps: IndexerDeps, row: AgentRow): Promise<JobNeeds | undefined> {
+async function readJob(deps: IndexerDeps, row: AgentRow, state: JobState | undefined): Promise<JobNeeds | undefined> {
   if (deps.jobs === undefined || row.kind !== 'background' || row.shortId === undefined) return undefined;
   if (isFinished({ kind: row.kind, alive: row.pid !== undefined, pid: row.pid, state: row.state })) return undefined;
   try {
-    return await deps.jobs.read(row.shortId, row.sessionId);
+    // The file this poll already read, when the reader gives it; read() otherwise, as a stand-in's is.
+    return state !== undefined ? state.needs(row.sessionId) : await deps.jobs.read(row.shortId, row.sessionId);
   } catch {
     return { kind: 'unknown' };
   }
+}
+
+/** A background row's job file, read once a poll through the reader's cache (W245). Undefined when there's none to read. */
+async function readJobState(deps: IndexerDeps, row: AgentRow): Promise<JobState | undefined> {
+  if (deps.jobs?.state === undefined || row.kind !== 'background' || row.shortId === undefined) return undefined;
+  try {
+    return await deps.jobs.state(row.shortId);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The latest session of a job `claude agents` lists under its first (W245): a stopped job that was
+ * `/clear`ed is listed under state.json's `sessionId`, a running one under its `resumeSessionId`.
+ * Undefined unless the row's id is the file's first and the file names a different latest, both
+ * canonical UUIDs (parseJobSessionIds()). Its transcript must still be found before the row moves.
+ */
+export function latestSessionOf(row: AgentRow, state: JobState | undefined): string | undefined {
+  const ids = state?.ids;
+  if (ids?.latest === undefined || ids.first !== row.sessionId || ids.latest === row.sessionId) return undefined;
+  return ids.latest;
 }
 
 /** A hook's answer, or `fallback` when it throws or answers nothing, so one bad hook can't break a poll. */

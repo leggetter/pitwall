@@ -41,6 +41,7 @@ import {
   WS_CLOSE_TOO_MANY,
   type AttachClientMessage,
   type AttachServerMessage,
+  resumeIdOf,
   type BackgroundState,
   type SessionSummary,
 } from '../shared/protocol.js';
@@ -221,7 +222,9 @@ export function createAttachServer(options: AttachOptions): AttachServer {
   const currentFacts = async (session: SessionSummary): Promise<AttachFacts> => {
     if (session.pid !== undefined && session.alive && processAlive(session.pid)) return facts(session.pid, session.state, session.startedAt);
     const fresh = await reread();
-    const row = fresh.ok ? fresh.rows.find((candidate) => candidate.sessionId === session.sessionId) : undefined;
+    // A stopped job that was /clear'ed is listed under its first session, a running one under the latest
+    // that pitwall shows (W245): either is this session.
+    const row = fresh.ok ? fresh.rows.find((candidate) => candidate.sessionId === resumeIdOf(session)) ?? fresh.rows.find((candidate) => candidate.sessionId === session.sessionId) : undefined;
     if (row) return facts(row.pid, row.state, row.startedAt);
     return facts(undefined, session.state, session.startedAt);
   };

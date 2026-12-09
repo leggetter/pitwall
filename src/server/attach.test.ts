@@ -675,6 +675,18 @@ describe('the attach socket', () => {
       expect(spawner.last.args).toEqual(['attach', 'bgidle']);
     });
 
+    it("finds a /clear'ed job shown under its latest session by the first id claude agents lists it under (W245)", async () => {
+      const LATEST = '22222222-2222-4222-8222-000000000002';
+      const shown = summary({ sessionId: LATEST, listedSessionId: IDLE_ID, shortId: 'bgidle', pid: undefined, alive: false, status: undefined, state: 'blocked' });
+      // Listed under the first id with a process: only that row says it's running, so it attaches without asking.
+      const agents = fakeAgents({ ok: true, rows: [row({ sessionId: IDLE_ID, shortId: 'bgidle', pid: 5151, state: 'blocked' })] });
+      const { server, spawner } = await start({ agents, now, indexer: fakeIndexer(snapshot([shown])) });
+      const client = await ready(server.port);
+      send(client, { type: 'open', sessionId: LATEST, cols: 80, rows: 24 });
+      expect(await client.next()).toEqual({ type: 'attached' });
+      expect(spawner.last.args).toEqual(['attach', 'bgidle']);
+    });
+
     it('asks first when the process died since the last poll, rather than letting claude attach restart it unasked', async () => {
       const agents = fakeAgents({ ok: true, rows: [row({ sessionId: BG_ID, shortId: 'bg1234', state: 'working', startedAt: ago(3_600_000) })] });
       const { server, spawner } = await start({ agents, now, processAlive: (pid) => pid !== 4242 });

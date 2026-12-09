@@ -430,3 +430,49 @@ describe("a job's state is read for its latest session after /clear (W228)", () 
     expect(parseJobState(fields({ resumeSessionId: bad }), SID)).toEqual(NEEDS);
   });
 });
+
+describe('createJobReader().state() (W245)', () => {
+  let jobsDir: string;
+  const LATEST = '88888888-8888-4888-8888-888888888888';
+
+  beforeEach(async () => {
+    jobsDir = await mkdtemp(path.join(os.tmpdir(), 'pitwall-test-jobs-state-'));
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(jobsDir, { recursive: true, force: true });
+  });
+
+  const writeJob = async (text: string) => {
+    await mkdir(path.join(jobsDir, SHORT), { recursive: true });
+    await writeFile(path.join(jobsDir, SHORT, 'state.json'), text);
+  };
+
+  it("gives the file's first and latest session, and its needs for the latest only, from one parse", async () => {
+    const file = path.join(jobsDir, SHORT, 'state.json');
+    await writeJob(state({ resumeSessionId: LATEST, needs: 'Tea?' }));
+    await utimes(file, new Date(Date.parse('2026-10-27T12:00:00.000Z')), new Date(Date.parse('2026-10-27T12:00:00.000Z')));
+    const reader = createJobReader({ jobsDir });
+    const parse = vi.spyOn(JSON, 'parse');
+    const job = await reader.state!(SHORT);
+    expect(job?.ids).toEqual({ first: SID, latest: LATEST });
+    expect(job?.needs(LATEST)).toEqual({ kind: 'needs', text: 'Tea?' });
+    expect(job?.needs(SID)).toEqual({ kind: 'unknown' });
+    // read() shares the cache: the file isn't parsed again.
+    expect(await reader.read(SHORT, LATEST)).toEqual({ kind: 'needs', text: 'Tea?' });
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
+  it('is undefined for a file that is missing or a symlink, and names no ids for a malformed one', async () => {
+    const reader = createJobReader({ jobsDir });
+    expect(await reader.state!(SHORT)).toBeUndefined();
+    expect(await reader.state!('../x')).toBeUndefined();
+    await writeJob('{"sessionId":');
+    expect((await reader.state!(SHORT))?.ids).toBeUndefined();
+    await rm(path.join(jobsDir, SHORT, 'state.json'));
+    await writeFile(path.join(jobsDir, 'elsewhere.json'), state({ resumeSessionId: LATEST }));
+    await symlink(path.join(jobsDir, 'elsewhere.json'), path.join(jobsDir, SHORT, 'state.json'));
+    expect(await reader.state!(SHORT)).toBeUndefined();
+  });
+});
