@@ -13,6 +13,7 @@ import { memoryRecapStore, type RecapStore } from './store.js';
 import type { RecapChildEvents, RecapSpawner } from './call.js';
 import { createRecapEngine, keepsTitle, ownersNeedingYou, OWN_NAME_MS, PAUSE_AFTER_FAILURES, RETRY_AFTER_FAILURE_MS, secondsToMidnight, type RecapEngineOptions, type RecapIndex } from './engine.js';
 import { CALL_FAILED, RECAP_REFUSALS, recapArgs, RECAP_NAME } from './prompt.js';
+import { NO_LONGER_OPEN, PRS_CHANGED_TURNS } from './input.js';
 
 const MINUTE = 60_000;
 const DIR = '/made-up/pitwall-home/recap';
@@ -1660,5 +1661,120 @@ describe("a session's title stays on what the session is about (W190)", () => {
     await same.reply(same.calls[0], envelope(answer({ title: 'My-chosen-name' })));
     expect(same.engine.decorate(b).name).toBe('my-chosen-name');
     expect(same.engine.decorate(b)).not.toHaveProperty('title');
+  });
+});
+
+describe("a wait on someone else or CI ends when the session's PRs change (W243)", () => {
+  /** A list whose authored search worked: one that can say a PR of yours is no longer open. */
+  const SURE = { searches: { authored: { fetchedAt: '2026-10-29T12:00:00.000Z' } } };
+  const LINKED_42 = [{ kind: 'linked' as const, repo: 'example/demo-app', number: 42, lastAt: '2026-10-01T12:00:00.000Z' }];
+  const waiting = answer({
+    summary: 'It opened #42 with the fix and waits for a reviewer.',
+    todos: [
+      { text: 'A reviewer approves #42', owner: 'someone else' },
+      { text: 'Say whether to release once #42 merges?', owner: 'you', after: true },
+    ],
+    waitingOn: 'someone else',
+  });
+
+  /** A done job whose first recap waits on someone else for #42, review required with nobody asked. */
+  async function waitingSession(extra: Partial<SessionSummary> = {}) {
+    const h = harness();
+    h.start();
+    const a = h.add('a', { prLinks: LINKED_42, ...extra });
+    await h.setPrs([pullRequest({ draft: false, review: 'review-required', reviewersRequested: 0 })], SURE);
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    await h.reply(h.calls[0], envelope(waiting));
+    expect(h.engine.recap(a)?.waitingOn).toBe('someone else');
+    return { h, a };
+  }
+
+  it('makes an update with no new turns when an approval comes in, and none while nothing changes', async () => {
+    const { h, a } = await waitingSession();
+    // The same PRs, a new title included: no call.
+    await h.setPrs([pullRequest({ draft: false, review: 'review-required', reviewersRequested: 0, title: 'Fix the nightly export, take 2' })], SURE);
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    // Approved: one update, saying so, with the turns block empty of turns.
+    await h.setPrs([pullRequest({ draft: false, review: 'approved', reviewersRequested: 0 })], SURE);
+    expect(h.calls).toHaveLength(2);
+    const input = h.calls[1]!.input!;
+    expect(input).toContain('<previous-recap>');
+    expect(input).toContain(PRS_CHANGED_TURNS);
+    expect(input).toContain('example/demo-app#42: open, checks passing, approved. Title:');
+    expect(input).toContain('Revise the previous recap for what <pull-requests> shows now');
+    const throughAt = h.engine.recap(a)!.throughAt;
+    await h.reply(h.calls[1], envelope(answer({ ...waiting, todos: [{ text: 'Say whether to release now #42 is approved?', owner: 'you' }], waitingOn: 'you' })));
+    expect(h.engine.recap(a)).toMatchObject({ waitingOn: 'you', throughAt });
+    // It waits on you now: further changes to its PRs make no call.
+    await h.setPrs([pullRequest({ draft: false, review: 'approved', reviewersRequested: 0, checks: 'failing' })], SURE);
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it("says a PR of yours merged when it leaves the list, though the session only linked it", async () => {
+    const { h } = await waitingSession();
+    await h.setPrs([], SURE);
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1]!.input).toContain(`example/demo-app#42: ${NO_LONGER_OPEN}`);
+    // Still waiting, and nothing new: it stays no longer open, with no second call.
+    await h.reply(h.calls[1], envelope(waiting));
+    await h.setPrs([], SURE);
+    await h.poll([h.add('a', { prLinks: LINKED_42 })]);
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it("waits for a list that can say, when a search failed or was cut short", async () => {
+    const { h } = await waitingSession();
+    await h.setPrs([], { searches: { authored: { fetchedAt: '2026-10-29T12:00:00.000Z', failed: { reason: 'error', error: 'x' } } } });
+    await h.setPrs([], { ...SURE, truncated: true });
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("doesn't make the update again after it fails, until the PRs change again", async () => {
+    const { h, a } = await waitingSession();
+    await h.setPrs([pullRequest({ draft: false, review: 'approved', reviewersRequested: 0 })], SURE);
+    expect(h.calls).toHaveLength(2);
+    await h.reply(h.calls[1], envelope('Sure! Here is your recap.'));
+    h.clock.now += 2 * RETRY_AFTER_FAILURE_MS;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(2);
+    await h.setPrs([pullRequest({ draft: false, review: 'approved', reviewersRequested: 0, checks: 'pending' })], SURE);
+    expect(h.calls).toHaveLength(3);
+  });
+
+  it('takes a waiting recap kept from an earlier run as having seen the PRs as they are, without a call', async () => {
+    const ID = '00000000-0000-4000-8000-0000000000d1';
+    const clock = Date.parse('2026-10-29T12:00:00.000Z');
+    const kept: SessionRecap = { ...keptOf(waiting), at: new Date(clock).toISOString(), throughAt: new Date(clock - 6 * MINUTE).toISOString(), source: 'pitwall' } as SessionRecap;
+    const recapStore: RecapStore = { load: () => ({ recaps: new Map([[ID, kept]]), ignored: 0, otherVersion: 0, expired: 0 }), save: () => undefined, remove: () => undefined };
+    const h = harness({ recapStore });
+    h.start();
+    const a = h.add(ID, { prLinks: LINKED_42 });
+    await h.setPrs([pullRequest({ draft: false, review: 'approved' })], SURE);
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(0);
+    await h.setPrs([pullRequest({ draft: false, review: 'approved', checks: 'failing' })], SURE);
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]!.input).toContain(PRS_CHANGED_TURNS);
+  });
+
+  it('leaves a session whose turn is running, or that has new turns, to the usual recap', async () => {
+    const { h, a } = await waitingSession();
+    h.facts.set('a', { file: '/made-up/projects/a.jsonl', turnEnded: false });
+    await h.poll([{ ...a, status: 'busy', state: 'working' }]);
+    await h.setPrs([pullRequest({ draft: false, review: 'approved', reviewersRequested: 0 })], SURE);
+    expect(h.calls).toHaveLength(1);
+    // A new turn: the usual update, after its wait, not one for the PRs alone.
+    const later = new Date(h.clock.now).toISOString();
+    h.pages.get('a')!.push({ kind: 'user', text: 'Carry on.', at: later });
+    h.facts.set('a', { file: '/made-up/projects/a.jsonl', turnEnded: true });
+    await h.poll([{ ...a, lastActivityAt: later }]);
+    expect(h.calls).toHaveLength(1);
+    h.clock.now += RECAP_DEBOUNCE_MS;
+    await h.poll([{ ...a, lastActivityAt: later }]);
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1]!.input).not.toContain(PRS_CHANGED_TURNS);
   });
 });

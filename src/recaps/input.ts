@@ -327,7 +327,19 @@ const NOT_READ = '[… older turns since the previous recap not read …]';
  * has it, or one the session opened that the list no longer has.
  */
 export type SessionPr =
-  | { repo: string; number: number; open: true; title: string; draft: boolean; checks: PullRequestChecks; review?: PullRequestReview }
+  | {
+      repo: string;
+      number: number;
+      open: true;
+      title: string;
+      draft: boolean;
+      checks: PullRequestChecks;
+      review?: PullRequestReview;
+      /** You opened it (relation 'authored'), so its leaving the list means it merged or closed (W243). */
+      mine: boolean;
+      /** For yours: how many reviews are asked for and not yet given (W243), when that could be read. */
+      reviewersRequested?: number;
+    }
   | { repo: string; number: number; open: false };
 
 /** A session's PRs for the input, and when the list was fetched (W150). */
@@ -345,19 +357,30 @@ export interface SessionPrs {
  * `truncated` is the list's, not the search's, so any cut leaves them out). Any other link the list
  * doesn't have is left out, since the list has only PRs you opened, are asked to review or are
  * mentioned in. Undefined with --no-prs, before the first fetch, and with none to name.
+ *
+ * `earlier`, the PRs a previous recap was given (W243): one of yours it had open that the list no
+ * longer has, or one it called no longer open, is no longer open too, under the same `sure`, whatever its link's kind. A session that
+ * carries on another's work links its PRs ('linked') rather than opening them, so without this a merge
+ * would only drop the PR from the input, and the recap couldn't say the wait for it is over.
  */
-export function sessionPrs(links: readonly PrLink[] | undefined, list: PullRequestList | undefined): SessionPrs | undefined {
+/** Whether the list can say a PR of yours is no longer open: the authored search's latest try worked and no search was cut short. */
+export function prListSure(list: PullRequestList | undefined): boolean {
+  const authored = list?.searches?.authored;
+  return authored?.fetchedAt !== undefined && authored.failed === undefined && list?.truncated !== true;
+}
+
+export function sessionPrs(links: readonly PrLink[] | undefined, list: PullRequestList | undefined, earlier?: SessionPrs): SessionPrs | undefined {
   if (list === undefined || list.fetchedAt === undefined) return undefined;
   if (!list.source.ok && list.source.reason === 'off') return undefined;
   const strong = (links ?? []).filter(prLinkIsStrong);
-  if (strong.length === 0) return undefined;
+  if (strong.length === 0 && earlier === undefined) return undefined;
   const at = (link: PrLink) => {
     const ms = Date.parse(link.lastAt);
     return Number.isFinite(ms) ? ms : 0;
   };
   const newest = [...strong].sort((a, b) => at(b) - at(a));
+  const sure = prListSure(list);
   const authored = list.searches?.authored;
-  const sure = authored?.fetchedAt !== undefined && authored.failed === undefined && list.truncated !== true;
   // A PR opened since the authored search last ran, or just before it, before GitHub's search index
   // had it, isn't in the list yet: "no longer open" only once a search has run at least
   // PRS_POLL_INTERVAL_MS after the session opened it (W150's review).
@@ -380,6 +403,8 @@ export function sessionPrs(links: readonly PrLink[] | undefined, list: PullReque
         draft: pr.draft,
         checks: pr.checks,
         ...(pr.review === undefined ? {} : { review: pr.review }),
+        mine: pr.relation === 'authored',
+        ...(pr.relation === 'authored' && pr.reviewersRequested !== undefined ? { reviewersRequested: pr.reviewersRequested } : {}),
       });
       continue;
     }
@@ -388,6 +413,17 @@ export function sessionPrs(links: readonly PrLink[] | undefined, list: PullReque
     if (named.has(key)) continue;
     named.add(key);
     prs.push({ repo: link.repo, number: link.number, open: false });
+  }
+  if (sure) {
+    for (const was of earlier?.prs ?? []) {
+      if (prs.length >= RECAP_PRS_MAX) break;
+      // One of yours it had open, or one it already called no longer open, which stays so.
+      if (was.open && !was.mine) continue;
+      const key = `${was.repo.toLowerCase()}#${was.number}`;
+      if (named.has(key) || list.prs.some((pr) => pr.repo === was.repo.toLowerCase() && pr.number === was.number)) continue;
+      named.add(key);
+      prs.push({ repo: was.repo, number: was.number, open: false });
+    }
   }
   return prs.length === 0 ? undefined : { fetchedAt: list.fetchedAt, prs };
 }
@@ -408,14 +444,40 @@ const REVIEW_TEXT: Readonly<Record<PullRequestReview, string>> = {
 /** NO_LONGER_OPEN: what the input says of a PR the session opened that the list no longer has. */
 export const NO_LONGER_OPEN = 'no longer open: merged or closed';
 
-/** One PR's line: `owner/name#12: open, draft, checks failing, changes requested. Title: …`, the title last, as it's someone else's text. */
-function prLine(pr: SessionPr): string {
+/**
+ * Who is asked to review one of yours (W243): "no reviewer requested" while it needs a review and
+ * nobody is asked, so a recap can tell a PR a reviewer has from one nobody was asked to review, or how
+ * many are asked. Nothing when the count couldn't be read, or when it needs no review and none is asked.
+ */
+function reviewersText(pr: Extract<SessionPr, { open: true }>): string[] {
+  const asked = pr.reviewersRequested;
+  if (!pr.mine || asked === undefined) return [];
+  if (asked > 0) return [asked === 1 ? '1 review requested' : `${asked} reviews requested`];
+  return pr.review === 'review-required' ? ['no reviewer requested'] : [];
+}
+
+/** One PR's state, without its title: `owner/name#12: open, draft, checks failing, changes requested`. */
+function prStateLine(pr: SessionPr): string {
   const label = `${plainLine(pr.repo, 201)}#${pr.number}`;
   if (!pr.open) return `${label}: ${NO_LONGER_OPEN}`;
-  const state = ['open', ...(pr.draft ? ['draft'] : []), CHECKS_TEXT[pr.checks], ...(pr.review === undefined ? [] : [REVIEW_TEXT[pr.review]])];
+  return `${label}: ${['open', ...(pr.draft ? ['draft'] : []), CHECKS_TEXT[pr.checks], ...(pr.review === undefined ? [] : [REVIEW_TEXT[pr.review]]), ...reviewersText(pr)].join(', ')}`;
+}
+
+/**
+ * What a recap's PRs say, without their titles (W243): what the engine compares to tell that a
+ * waiting session's PRs changed on GitHub. Empty for none. A title isn't part of it, so an edited title
+ * doesn't make a call.
+ */
+export function prsStateKey(prs: SessionPrs | undefined): string {
+  return (prs?.prs ?? []).map(prStateLine).sort().join('\n');
+}
+
+/** One PR's line: `owner/name#12: open, draft, checks failing, changes requested. Title: …`, the title last, as it's someone else's text. */
+function prLine(pr: SessionPr): string {
+  if (!pr.open) return prStateLine(pr);
   // Quoted, with < and > escaped, so a title can't pass for a line of the block or its end (W150's review).
   // PR_TITLE_MAX caps the title before this, so a line can be longer than it: up to about 6 times, for a title of < and >.
-  return `${label}: ${state.join(', ')}. Title: ${JSON.stringify(pr.title).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')}`;
+  return `${prStateLine(pr)}. Title: ${JSON.stringify(pr.title).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')}`;
 }
 
 function prsBlock(prs: SessionPrs | undefined): string[] {
@@ -476,7 +538,15 @@ export interface UpdateInput extends SessionInfo {
   turns: string;
   /** The session's PRs (W150), when there are any to name. */
   prs?: SessionPrs;
+  /**
+   * No new turns: this update is because the session's PRs changed on GitHub since the previous recap
+   * (W243), while it waited on someone else or CI. `turns` is ignored.
+   */
+  prsChanged?: true;
 }
+
+/** What the turns block says in an update made only because the session's PRs changed (W243). */
+export const PRS_CHANGED_TURNS = 'None. Nothing new happened in the session: this update is because its pull requests changed on GitHub since the previous recap.';
 
 /** A new frame id: 16 random hex characters that don't occur in `material`. */
 export function newFrameId(material: string, random: () => string = () => randomBytes(8).toString('hex')): string {
@@ -607,9 +677,17 @@ export function updateRecapInput(input: UpdateInput, random?: () => string): str
       ? {}
       : { goal, ...(done === undefined ? {} : { done }), workingOn, plan, items: (planItems ?? []).map(({ text, state }) => ({ text, state })), changes: planChanges ?? '' };
   parts.push(block('previous-recap', JSON.stringify({ ...picture, summary, todos: todos.map(todoOf), waitingOn, title })));
-  parts.push(block('turns-since-previous-recap', input.turns));
+  parts.push(block('turns-since-previous-recap', input.prsChanged ? PRS_CHANGED_TURNS : input.turns));
   const prs = prsBlock(input.prs);
   parts.push(...prs);
+  if (input.prsChanged && prs.length > 0) {
+    return frame(
+      parts,
+      "Revise the previous recap for what <pull-requests> shows now: keep its title, goal, plan, plan items, done and summary unless the pull requests change them, and set waitingOn and the to-dos to what the session waits on now. When the review, CI or merge it was waiting on is over, it waits on what the transcript said comes next, usually you: say what in a to-do. Answer with the JSON object only.",
+      random,
+      true,
+    );
+  }
   return frame(
     parts,
     'Revise the previous recap with what the newer turns show: keep its goal, plan, plan items and summary steady, and the why of what it is working on, changing only what they change, move what they finished into done, and drop the to-dos they finished, a question you answered included. Rewrite any text that breaks the rules for a reader with no context, such as a bare ID. Answer with the JSON object only.',
