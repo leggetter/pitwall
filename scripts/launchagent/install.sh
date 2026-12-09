@@ -13,7 +13,8 @@
 #                      Default: node on PATH
 #   --token-file <f>   default ~/.pitwall/token-<port>. Made, mode 0600, if it isn't there
 #   --log <file>       default ~/.pitwall/pitwall-<port>.log
-#   --path <PATH>      the job's PATH, for node, claude and gh. Default: this shell's PATH
+#   --path <PATH>      the job's PATH, for node, claude and gh. Default: this shell's PATH, so
+#                      run it from a login terminal, or pass --path "$(zsh -lc 'echo $PATH')"
 #   --print            print the plist and do nothing else
 #   --load             also load it now (bootout of the old one, then bootstrap)
 
@@ -48,14 +49,15 @@ while [[ $# -gt 0 ]]; do
     --path) need "$@"; job_path="$2"; shift 2 ;;
     --print) print=1; shift ;;
     --load) load=1; shift ;;
-    -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --) shift; roots+=("$@"); break ;;
     -*) die "unknown option $1" ;;
     *) roots+=("$1"); shift ;;
   esac
 done
 
-if ! [[ $port =~ ^[0-9]+$ ]] || ((port < 1 || port > 65535)); then die "--port must be 1 to 65535"; fi
+# No leading 0: bash reads 08 as octal and fails, and pitwall would read it as 8.
+if ! [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then die "--port must be 1 to 65535"; fi
 label="${label:-dev.pitwall.$port}"
 [[ $label =~ ^[A-Za-z0-9._-]+$ ]] || die "--label may have only A-Z, a-z, 0-9, ., _ and -"
 token_file="${token_file:-$HOME/.pitwall/token-$port}"
@@ -71,12 +73,14 @@ checkout="$(absolute "$checkout" 'the checkout')"
 abs_roots=()
 for root in ${roots[@]+"${roots[@]}"}; do abs_roots+=("$(absolute "$root" 'a root')"); done
 
-# XML-escapes a value for a <string>.
+# XML-escapes a value for a <string>, and writes @ as &#64;, so no value can hold a placeholder
+# that a later substitution would fill.
 xml() {
   local s="$1"
   s="${s//&/&amp;}"
   s="${s//</&lt;}"
   s="${s//>/&gt;}"
+  s="${s//@/&#64;}"
   printf '%s' "$s"
 }
 
@@ -87,13 +91,14 @@ for root in ${abs_roots[@]+"${abs_roots[@]}"}; do root_args+=$'\t\t'"<string>$(x
 plist="$(< "$here/pitwall.plist.template")"
 plist="${plist//@LABEL@/$(xml "$label")}"
 plist="${plist//@RUN_SH@/$(xml "$checkout/scripts/launchagent/run.sh")}"
-plist="${plist//@ROOT_ARGS@/$root_args}"
 plist="${plist//@CHECKOUT@/$(xml "$checkout")}"
 plist="${plist//@PATH@/$(xml "$job_path")}"
 plist="${plist//@PORT@/$port}"
 plist="${plist//@TOKEN_FILE@/$(xml "$token_file")}"
 plist="${plist//@NODE_BIN@/$(xml "$node_bin")}"
 plist="${plist//@LOG@/$(xml "$log")}"
+# The roots last, as well as escaped: they're the only values that are several lines of XML.
+plist="${plist//@ROOT_ARGS@/$root_args}"
 
 if ((print)); then
   printf '%s\n' "$plist"
@@ -103,10 +108,18 @@ fi
 [[ $(uname -s) == Darwin ]] || die "LaunchAgents are macOS only"
 [[ -f $checkout/dist/cli.js ]] || echo "install.sh: there's no $checkout/dist/cli.js yet; run npm run build there before loading it" >&2
 
-# The log's folder must exist before launchd opens the log.
-mkdir -p "$(dirname "$log")"
+# The log's folder must exist before launchd opens the log. Folders and files made here are 0700 and
+# 0600: pitwall refuses a ~/.pitwall that others can read (src/server/launch.ts), and launchd would
+# make the log 0644. A folder that's already there keeps its mode.
+(umask 077 && mkdir -p "$(dirname "$log")" && : >> "$log")
+# The job runs without PITWALL_HOME, so its pitwall uses ~/.pitwall.
+home_dir="$HOME/.pitwall"
+if [[ -d $home_dir ]]; then
+  if [[ $(uname -s) == Darwin ]]; then mode="$(stat -f '%Lp' "$home_dir")"; else mode="$(stat -c '%a' "$home_dir")"; fi
+  (((8#$mode & 8#077) == 0)) || echo "install.sh: $home_dir can be read by others (mode $mode), and pitwall won't start with it; run chmod 700 $home_dir" >&2
+fi
 if [[ ! -e $token_file ]]; then
-  mkdir -p "$(dirname "$token_file")"
+  (umask 077 && mkdir -p "$(dirname "$token_file")")
   # 43 characters of base64url, which pitwall's PITWALL_TOKEN check accepts. Written 0600, never printed.
   (umask 077 && openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' > "$token_file")
   echo "Made the token file $token_file (mode 0600)."
@@ -123,7 +136,14 @@ echo "Wrote $file."
 
 domain="gui/$(id -u)"
 if ((load)); then
-  launchctl bootout "$domain/$label" 2> /dev/null || true
+  if launchctl bootout "$domain/$label" 2> /dev/null; then
+    # bootout returns before the job is gone, and bootstrap fails while it's still there. Up to 10 seconds.
+    for _ in {1..20}; do
+      launchctl print "$domain/$label" > /dev/null 2>&1 || break
+      sleep 0.5
+    done
+    ! launchctl print "$domain/$label" > /dev/null 2>&1 || die "$label was still loaded 10 seconds after launchctl bootout; run install.sh --load again"
+  fi
   launchctl bootstrap "$domain" "$file"
   echo "Loaded $label; it's starting. Its log: $log"
 else
