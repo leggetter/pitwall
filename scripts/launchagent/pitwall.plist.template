@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- pitwall's LaunchAgent (W248), written by scripts/launchagent/install.sh. No token here: run.sh reads it from PITWALL_LA_TOKEN_FILE. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>@LABEL@</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>@RUN_SH@</string>
+@ROOT_ARGS@	</array>
+	<key>WorkingDirectory</key>
+	<string>@CHECKOUT@</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>@PATH@</string>
+		<key>PITWALL_LA_CHECKOUT</key>
+		<string>@CHECKOUT@</string>
+		<key>PITWALL_LA_PORT</key>
+		<string>@PORT@</string>
+		<key>PITWALL_LA_TOKEN_FILE</key>
+		<string>@TOKEN_FILE@</string>
+		<key>PITWALL_LA_NODE_BIN</key>
+		<string>@NODE_BIN@</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>StandardOutPath</key>
+	<string>@LOG@</string>
+	<key>StandardErrorPath</key>
+	<string>@LOG@</string>
+</dict>
+</plist>

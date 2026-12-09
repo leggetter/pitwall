@@ -41,7 +41,7 @@ node dist/cli.js ~/code
 
 - **`~/code` is your workspace,** the directory your projects are in. pitwall lists every Claude Code session whose working directory is in it or below it. Give two or more workspaces, such as `~/work ~/oss`, to get a tab for each. The config file calls them roots.
 - **Your browser opens** at `http://127.0.0.1:4517/`. If it doesn't, open the link pitwall prints. The link has a token that's new each run, so a tab from an earlier run needs the new link.
-- **Stop pitwall** with Ctrl+C. Your sessions keep running.
+- **Stop pitwall** with Ctrl+C. Your sessions keep running. To keep pitwall running without a terminal, and start it at login, [run it as a LaunchAgent](docs/usage.md#run-pitwall-as-a-launchagent-on-macos).
 - **`npm ci` may warn** that it skipped install scripts for `esbuild`, `fsevents` and `node-pty`, as npm 11 does by default. On macOS you can ignore it. [Using pitwall](docs/usage.md) says what to do on Linux.
 
 Recaps and the supervisor send excerpts of your sessions to a model with your Claude login. To keep session content on your machine, start pitwall with `--no-recaps --no-supervisor`. [Choose what pitwall sends off your machine](#choose-what-pitwall-sends-off-your-machine) has the detail.
