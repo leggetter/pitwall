@@ -507,6 +507,17 @@ describe('prStateBadges', () => {
     expect(states(pr({ number: 3, review: 'review-required', mergeable: 'unknown', checks: 'none' }))).toEqual([]);
   });
 
+  it("shows CI awaiting a maintainer's approval quietly: it never needs you (W251)", () => {
+    const held = pr({ number: 4, checks: 'awaiting-approval' });
+    expect(states(held)).toEqual([['CI awaiting approval', 'subtle-neutral', false]]);
+    expect(prReason(held)).toBeUndefined();
+    expect(sessionPrBadge([held])).toMatchObject({ attention: false, look: 'subtle-neutral' });
+    expect(sessionPrBadge([held])).not.toHaveProperty('state');
+    // The page reads the new value from the server.
+    const list = prList([held]);
+    expect(parsePullRequestList(JSON.parse(JSON.stringify(list)))).toEqual(list);
+  });
+
   it('keys a PR by its repo and number', () => {
     expect(prKey(pr({ number: 42, repoLabel: 'Example/Demo-App' }))).toBe('example/demo-app/42');
   });

@@ -63,7 +63,7 @@ import {
   type PullRequestSource,
   type PullRequestSummary,
 } from '../shared/protocol.js';
-import { byUpdatedNewestFirst, parseSearchResponse, PRS_CONTEXTS_MAX, type SearchPage } from './parse.js';
+import { byUpdatedNewestFirst, parseSearchResponse, PRS_CHECK_SUITES_MAX, PRS_CONTEXTS_MAX, type SearchPage } from './parse.js';
 
 /**
  * The searches, one per relation: open PRs on github.com, in repos that aren't archived, sorted by
@@ -93,7 +93,7 @@ export const PRS_PAGE_SIZE = 25;
 export const PRS_MAX_PAGES = Math.ceil(PRS_MAX / PRS_PAGE_SIZE);
 
 /** The most checks read per PR, defined in parse.ts, which reads them (W250). */
-export { PRS_CONTEXTS_MAX };
+export { PRS_CHECK_SUITES_MAX, PRS_CONTEXTS_MAX };
 
 /**
  * The most review requests read per PR, for whether yours is of you or of a team. A nested
@@ -133,6 +133,9 @@ export const PRS_FRAGMENT = `fragment pr on PullRequest {
               ... on StatusContext { context state }
             }
           }
+        }
+        checkSuites(first: ${PRS_CHECK_SUITES_MAX}) {
+          nodes { conclusion app { slug } }
         }
       }
     }

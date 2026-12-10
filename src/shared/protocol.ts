@@ -1824,8 +1824,13 @@ export const GITHUB_REPO_NAME_PATTERN = '[A-Za-z0-9._-]{1,100}';
  * failingChecks' rules, such as a cancelled run beside a passing run of the
  * same check, is 'pending' if a check is still pending and 'passing'
  * otherwise, unless pitwall couldn't read every check (W250).
+ * 'awaiting-approval' when any of the commit's GitHub Actions check suites
+ * concluded ACTION_REQUIRED: a fork contributor's workflows wait for a
+ * maintainer to approve them (W251). It wins over the rollup, FAILURE included,
+ * since a repo's gate check can fail on the held workflows, and it doesn't make
+ * a PR need you (prNeedsAttention()): it waits on a maintainer.
  */
-export type PullRequestChecks = 'passing' | 'failing' | 'pending' | 'none';
+export type PullRequestChecks = 'passing' | 'failing' | 'pending' | 'awaiting-approval' | 'none';
 
 /** GitHub's reviewDecision. */
 export type PullRequestReview = 'approved' | 'changes-requested' | 'review-required';
