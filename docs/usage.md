@@ -32,6 +32,37 @@ node dist/cli.js --connector-tools <name> [--config <path>]
 - **`PITWALL_TOKEN`:** a fixed token instead of a new one every run, so a pinned tab keeps working across restarts on the same port. It must be at least 32 characters from `A-Z`, `a-z`, `0-9`, `-` and `_`, with at least 8 different ones and not one piece repeated, as in `abcabc…`. It isn't printed. Any page or script that ever saw it can drive every later run that uses it, so use it only on a single-user machine ([D7](decisions.md#d7---the-browser-is-opened-through-a-launch-file-not-a-url-with-the-token-in-it)). pitwall reads it from the environment only, never from a `.env` file.
 - **`PITWALL_HOME`:** where pitwall keeps its own files and reads its config file, instead of `~/.pitwall`.
 
+## Run pitwall as a LaunchAgent on macOS
+
+A LaunchAgent is a job that macOS's `launchd` runs for you when you log in. Running pitwall as one keeps it up independent of any terminal or session: closing the terminal, or a session whose shell started pitwall ending, doesn't stop it, and launchd starts it again if it crashes. The scripts are in `scripts/launchagent/`.
+
+Install it from the clone, after `npm run build`:
+
+```sh
+scripts/launchagent/install.sh --port 4518 --path "$(zsh -lc 'echo $PATH')" ~/work ~/oss
+```
+
+- **It writes** `~/Library/LaunchAgents/dev.pitwall.4518.plist` and prints the `launchctl` commands that load it. Pass `--load` to load it straight away, which starts pitwall now and at every login.
+- **The token** is fixed, so open tabs reconnect after a restart. It's read from `~/.pitwall/token-<port>`, which `install.sh` makes, mode 0600, if it isn't there. It's never in the plist. Before it starts pitwall, `run.sh` checks the token with pitwall's own rule.
+- **Files it makes** are private: `~/.pitwall` 0700, the log and the token file 0600. pitwall won't start with a `~/.pitwall` that others can read, and `install.sh` warns if yours is one. Open pitwall with `open "http://127.0.0.1:4518/#token=$(cat ~/.pitwall/token-4518)"`, which keeps the token out of your shell history.
+- **The roots** are the arguments. With none, pitwall uses the config file's roots.
+- **Options:** `--node-bin <dir>` picks a Node, such as one from asdf or nvm, instead of `node` on `PATH`. `--path` sets the job's `PATH`, which defaults to the shell's you install from: pitwall needs `node`, `claude` and, for pull requests, `gh` on it, and launchd's own is only `/usr/bin:/bin:/usr/sbin:/sbin`. The command above passes a login shell's `PATH`, since a shell that a tool or a Claude Code session started can have a `PATH` of its own; or run `install.sh` from a login terminal and leave `--path` out. `--label`, `--checkout`, `--token-file` and `--log` change the rest. `--print` prints the plist and does nothing else. `install.sh --help` lists them.
+
+Once it's loaded, with `gui/$(id -u)/dev.pitwall.4518` as the job:
+
+| To | Run |
+| --- | --- |
+| Restart after a build | `launchctl kickstart -k gui/$(id -u)/dev.pitwall.4518`, which sends pitwall SIGTERM, so it shuts down as on Ctrl+C, and starts it again |
+| Stop it until you start it again or log in again | `launchctl kill SIGTERM gui/$(id -u)/dev.pitwall.4518`. It starts again at the next login; to keep it stopped, remove it |
+| Start it again | `launchctl kickstart gui/$(id -u)/dev.pitwall.4518` |
+| See whether it's running | `launchctl print gui/$(id -u)/dev.pitwall.4518`, its `state` and `pid` |
+| Read its log | `tail -f ~/.pitwall/pitwall-4518.log` |
+| Remove it | `scripts/launchagent/uninstall.sh --port 4518`, which keeps the token file and the log |
+
+- **What launchd restarts:** pitwall exits 0 when it's stopped with SIGTERM, Ctrl+C or SIGHUP, and launchd leaves it stopped. But a shutdown that takes more than 3 seconds, or an error while closing the server, exits 1, so launchd starts it again. A crash, or any other exit that isn't 0, is restarted, at most once every 10 seconds. A port that's already in use is such an exit, so while another pitwall holds the port, the job tries every 10 seconds and starts once the port is free.
+- **A setting that can't work,** such as a missing token file, one others can read, a token pitwall refuses, or no `dist/cli.js`, is written to the log and the job stays stopped. Fix it, then `launchctl kickstart` it.
+- **Its resource class is Interactive,** the same as an app, so macOS doesn't throttle its CPU or disk the way it does a background job's when the machine is busy.
+
 ## In the page
 
 - **Three columns:** repos, then the selected repo's sessions, then the open session. Needs you, All sessions and Starred head the repo list. On a narrower window the session view lies over the list, and the repo list becomes a drawer.

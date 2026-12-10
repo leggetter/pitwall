@@ -1,7 +1,9 @@
 /*
- * The Preferences dialog (docs/design-system.md, 4: Preferences), W59: its sections in the body,
- * which scrolls, each after a 1 px line and 16 px, its title in m 14/20 600, 12 px above its first
- * setting, then its settings 16 px apart.
+ * The Preferences dialog (docs/design-system.md, 4: Preferences), W59: its sections, a tab each
+ * (W244), so the body scrolls only on a short or narrow window. W244 gave it three steps of type and space, so a squint shows section, setting, then
+ * choice: each section after a 1 px line and 24 px, its title in l 16/24 600, 12 px above its first
+ * setting, its settings 24 px apart; each setting's legend in m 14/20 600, 8 px above its options;
+ * options as tiles 12 px apart (RadioGroup.css), each label in m 14/20 500, 2 px above its line.
  *
  * The large card, 840 px (W122; W62 had the medium, 624 px): Models and effort puts a kind of work,
  * its Model and its Effort on one line, and each select shows Claude Code's resolved default in full,
@@ -12,6 +14,27 @@
 /* The rows follow the body's width, which the window and the rule below set: a container. */
 .preferences-dialog .dialog-body {
   container: preferences / inline-size;
+}
+
+/*
+ * Every panel in one cell, the closed ones laid out but out of sight, so the body is as tall as the
+ * tallest panel at this width and the card keeps one height as the tabs switch (W244). A closed panel
+ * keeps its `hidden` attribute; visibility, not display, hides it here, which takes it out of the
+ * accessibility tree and the Tab order as display would. The `!important` outweighs the page's own
+ * `[hidden]` rule (styles.css), which is `!important` too.
+ */
+.preferences-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.preferences-panels > .preferences-panel {
+  grid-area: 1 / 1;
+}
+
+.preferences-panels > .preferences-panel[hidden] {
+  display: block !important;
+  visibility: hidden;
 }
 
 /*
@@ -30,101 +53,295 @@
 .preferences-section {
   display: flex;
   flex-direction: column;
-  gap: var(--pw-space-4);
+  gap: var(--pw-space-6);
 }
 
 .preferences-section + .preferences-section {
-  padding-top: var(--pw-space-4);
+  padding-top: var(--pw-space-6);
   border-top: 1px solid var(--pw-border);
 }
 
+/* The title, and beside it what explains the section, such as Models and effort's info icon. */
+.preferences-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--pw-space-1);
+  /* 12 px above its first setting: the section's 24 px gap, less 12 px, so the title sits with what it names. */
+  margin-bottom: calc(-1 * var(--pw-space-3));
+}
+
 .preferences-section-title {
-  /* 12 px above its first setting: the section's 16 px gap, less 4 px, so the title sits with what it names. */
-  margin-bottom: calc(-1 * var(--pw-space-1));
+  font-size: var(--pw-text-l);
+  font-weight: var(--pw-weight-bold);
+  line-height: var(--pw-leading-l);
+}
+
+/* A setting's legend names the question, so it outweighs its answers (W244). */
+.preferences-dialog .radio-group-legend {
   font-size: var(--pw-text-m);
   font-weight: var(--pw-weight-bold);
   line-height: var(--pw-leading-m);
 }
 
 /*
- * Models and effort (W119, W122): a row per kind of work. Where the body is at least 800 px wide, as
- * in the 840 px card, from 1,320 px beside the repo list and from 872 px below 900 px, its name, then
- * its Model and Effort selects, on one line: the name's column 144 px, for the longest name, Sessions'
- * sub-agents, on one line, and Model 1.3 times Effort's width, so Model has about 318 px for its text
- * and Effort 234: "Default: Opus 5.5 (your Claude Code settings)" is about 304 px, "Default: medium
- * (the model's own)" about 222. Its hint and cost under them, across the row. Narrower, the name, the
- * hint, then the selects side by side, which at 1,200 px (a 688 px body) still fit both, and stacked
- * below a 416 px body (a 480 px window, and the 420 px card at 900 px). The selects fill their space,
- * and a default that still doesn't fit ends in an ellipsis, in full in the open list.
+ * Models and effort (W119, W122, W244): its line, with Reset all at the right while any kind has a
+ * choice of its own; then a table of every kind, Relay included, a row each, each after a 1 px line
+ * and 12 px. Each row: its name, with the rest of its hint behind an info icon and, while it has a
+ * choice of its own, Reset at the name's end; under the name, its hint and its cost, muted, the cost
+ * tabular after a middle dot; then a cell each for Model and Effort, side by side at every width.
+ * Each cell shows the value, "Opus 5.5", and under it where it comes from, "Default · your Claude
+ * Code settings", so the value leads and the source is there to check; the select's own option keeps
+ * W122's words in full, "Default: Opus 5.5 (your Claude Code settings)", for the open list and for
+ * screen readers.
  */
+/*
+ * Reset all sits at the line's right, over space the line always keeps for it, so the line doesn't
+ * rewrap, and the table below doesn't move, as the button comes and goes with a choice (W244).
+ */
+.work-intro {
+  position: relative;
+}
+
+.work-intro > .field-hint {
+  /* Reset all's width, a ghost sm button with its icon, about 90 px, and 12 px: the app check holds the table still. */
+  padding-right: calc(6rem + var(--pw-space-3));
+}
+
+/* Under its heading, as in the gallery, it sits with the title; in the dialog the tab names the section. */
+.preferences-section-head + .work-intro {
+  margin-top: calc(-1 * var(--pw-space-3));
+}
+
+/* Claude Code's defaults behind an info icon at the line's end, level with its text. */
+.work-intro .info-tip {
+  margin-left: var(--pw-space-1);
+  vertical-align: middle;
+}
+
+.work-intro > .button {
+  position: absolute;
+  top: calc((var(--pw-leading-s) - var(--pw-control-sm)) / 2);
+  right: 0;
+}
+
+.work-table {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pw-space-3);
+}
+
+.work-table > .work-row + .work-row {
+  padding-top: var(--pw-space-3);
+  border-top: 1px solid var(--pw-border);
+}
+
+.work-head {
+  display: none;
+  color: var(--pw-text-muted);
+  font-size: var(--pw-text-xs);
+  font-weight: var(--pw-weight-medium);
+  line-height: var(--pw-leading-xs);
+}
+
 .work-row {
   display: grid;
   grid-template-areas:
-    'name'
-    'hint'
+    'head'
     'fields';
-  gap: var(--pw-space-1);
+  gap: var(--pw-space-2);
+}
+
+/* The name, then its hint and cost, so what a kind is sits with its name, not under its cells. */
+.work-row-head {
+  grid-area: head;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pw-space-0-5);
+  min-width: 0;
 }
 
 .work-row-name {
-  grid-area: name;
-  font-size: var(--pw-text-s);
+  display: flex;
+  align-items: center;
+  gap: var(--pw-space-1);
+  min-width: 0;
+  font-size: var(--pw-text-m);
   font-weight: var(--pw-weight-bold);
-  line-height: var(--pw-leading-s);
+  line-height: var(--pw-leading-m);
+}
+
+.work-row-reset {
+  margin-left: auto;
 }
 
 .work-row-hint {
-  grid-area: hint;
+  margin: 0;
+}
+
+/* After the hint, a middle dot; alone, as Supervisor's and Recaps', none. */
+.work-row-hint > span + .work-row-cost::before {
+  content: ' · ';
 }
 
 .work-row-cost {
-  color: var(--pw-text);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Model wider than Effort: its defaults run longer, "Default: Opus 5.5 (your Claude Code settings)". */
+/* Model and Effort side by side at every width: each cell's value is a few words. */
+.work-row-fields,
+.work-head-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: var(--pw-space-3);
+}
+
 .work-row-fields {
   grid-area: fields;
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: var(--pw-space-3);
-  margin-top: var(--pw-space-1);
+  align-items: stretch;
 }
 
-.work-row-fields .select {
+/* A cell stretches to its row's taller one, so Model and Effort stay one height. */
+.work-row-fields > .field {
+  display: flex;
+  flex-direction: column;
+}
+
+.work-row-fields > .field > .select,
+.work-row-same {
+  flex: 1 0 auto;
+}
+
+/*
+ * A cell (W244): for the eye, the value in body type and, under it in meta type, where it comes from,
+ * wrapping rather than cut short, so the cell is as tall as its words, at least two lines. Behind
+ * them, filling the cell, the native select, its box the cell's edge and its own text out of sight:
+ * the select stays the thing you click, focus and read, so the open list, the keyboard and the focus
+ * ring are the browser's.
+ */
+.work-select {
   display: flex;
 }
 
-.work-row-fields .select-input {
+.work-select .select-input {
+  position: absolute;
+  inset: 0;
   width: 100%;
+  height: 100%;
   min-width: 0;
-  text-overflow: ellipsis;
+  color: transparent;
 }
 
-@container preferences (min-width: 800px) {
+/* The open list's options keep the text colour the select gave away. */
+.work-select .select-input option {
+  background: var(--pw-surface);
+  color: var(--pw-text);
+}
+
+.work-select-value {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: calc(var(--pw-leading-m) + var(--pw-leading-xs) + var(--pw-space-2));
+  padding: var(--pw-space-1) var(--pw-space-8) var(--pw-space-1) var(--pw-space-3);
+  pointer-events: none;
+}
+
+/* A long value, such as "Set by your Claude account's model", wraps rather than ending in an ellipsis: the cell grows, and its row with it. */
+.work-select-main {
+  color: var(--pw-text);
+  font-size: var(--pw-text-m);
+  line-height: var(--pw-leading-m);
+  overflow-wrap: anywhere;
+}
+
+.work-select-from {
+  color: var(--pw-text-muted);
+  font-size: var(--pw-text-xs);
+  line-height: var(--pw-leading-xs);
+}
+
+/* A choice of its own, over the defaults: the chosen tile's colours (RadioGroup.css), and its value 500. */
+.work-select.is-changed .select-input {
+  background: var(--pw-selected-subtle);
+  box-shadow: inset 0 0 0 1px var(--pw-selected-border);
+}
+
+.work-select.is-changed .select-input:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--pw-selected-border), var(--pw-ring-focus);
+}
+
+.work-select.is-changed .work-select-main {
+  font-weight: var(--pw-weight-medium);
+}
+
+/* The work is off for this run: nothing to choose. */
+.work-select .select-input:disabled {
+  background: var(--pw-surface-muted);
+  cursor: not-allowed;
+}
+
+.work-select:has(.select-input:disabled) .work-select-main {
+  color: var(--pw-text-subtle);
+}
+
+/*
+ * Sub-agents' Effort cell: their effort is their session's. A cell's size and inset, its edge dashed,
+ * so it lines up with the column above it and reads as nothing to choose.
+ */
+.work-row-same {
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--pw-leading-m) + var(--pw-leading-xs) + var(--pw-space-2));
+  margin: 0;
+  padding: 0 var(--pw-space-3);
+  border: 1px dashed var(--pw-border-control);
+  border-radius: var(--pw-radius-md);
+  color: var(--pw-text-muted);
+  font-size: var(--pw-text-m);
+  line-height: var(--pw-leading-m);
+}
+
+/*
+ * Where the body is at least 600 px wide, as from 1,200 px: a kind's name and hint in the first column,
+ * its cells in the other two, under one header row, Model and Effort, that stands in for each cell's
+ * label (still there, for screen readers). Narrower, the name and hint, then the cells, each under
+ * its label.
+ */
+@container preferences (min-width: 600px) {
+  .work-head,
   .work-row {
-    grid-template-columns: 9rem minmax(0, 1fr);
-    grid-template-areas:
-      'name fields'
-      'hint hint';
-    column-gap: var(--pw-space-3);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    column-gap: var(--pw-space-4);
   }
 
-  /* Level with the selects, under their labels. */
-  .work-row-name {
-    display: flex;
+  .work-head {
+    display: grid;
+    margin-bottom: calc(-1 * var(--pw-space-2));
+  }
+
+  .work-row {
+    grid-template-areas: 'head fields';
     align-items: center;
-    align-self: end;
-    min-height: var(--pw-control-lg);
+  }
+
+  /* Positioned, so each hidden label is laid out against its field, never down the page (styles.css). */
+  .work-row-fields > .field {
+    position: relative;
+  }
+
+  /* The header row names the columns for the eye; each label stays for screen readers. */
+  .work-field-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
     white-space: nowrap;
-  }
-
-  .work-row-fields {
-    margin-top: 0;
-  }
-}
-
-@container preferences (max-width: 415px) {
-  .work-row-fields {
-    grid-template-columns: minmax(0, 1fr);
+    border: 0;
   }
 }
