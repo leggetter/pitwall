@@ -132,7 +132,14 @@ export const STATUS_ROWS: SessionSummary[] = [
     status: undefined,
     lastActivityAt: ago(40),
   }),
-  background('done', { state: 'done', lastActivityAt: ago(12) }),
+  // W249: Done needs a recap of pitwall's that has read the newest reply and leaves nothing for you.
+  background('done', {
+    state: 'done',
+    lastActivityAt: ago(12),
+    recap: { waitingOn: 'nothing', title: 'Tidy the made-up export logs', forYou: 0, at: ago(11), source: 'pitwall' },
+  }),
+  // W249: done, but no recap has read its newest reply yet.
+  background('turn-ended', { state: 'done', lastActivityAt: ago(13) }),
   background('stopped', { state: 'stopped', lastActivityAt: ago(14) }),
   background('failed', { state: 'failed', lastActivityAt: ago(16) }),
   background('stale', {
