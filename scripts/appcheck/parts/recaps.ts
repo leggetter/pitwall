@@ -416,6 +416,28 @@ const part: Part = {
       await t.shot('budget');
     });
 
+    await t.step('a running job Claude Code calls done shows Turn ended until a recap has read its last reply, and with recaps off (W249)', async () => {
+      // The day's budget is spent, so this job's recap stays older than its newest activity.
+      await t.fresh({ search: '?view=all', recaps: 'spent' });
+      const turnEnded = (name: string) => `(() => { const b = (${row(name)})?.closest('li.session')?.querySelector('.session-badges [data-status]'); return b ? { text: b.textContent, status: b.getAttribute('data-status'), attention: b.closest('li.session').dataset.attention ?? null } : null; })()`;
+      // Its question is answered elsewhere, as far as the index can tell: only its stale recap is left.
+      server.world.need(server.world.byName(RECAPPED.stale).sessionId, { state: 'done', status: 'idle', needsYou: undefined, askedYou: undefined });
+      server.broadcast();
+      await page.waitFor('its badge', `(${badge(RECAPPED.stale)}) === 'Turn ended'`);
+      // Its row stays in Needs you through its PR's conflicts (#612 here), not through this badge.
+      t.expectEqual(await page.evaluate(turnEnded(RECAPPED.stale)), { text: 'Turn ended', status: 'turn-ended', attention: 'true' }, 'Turn ended, neutral; Needs you only through its PR');
+      const fits = await page.evaluate<boolean>(`(() => { const b = (${row(RECAPPED.stale)}).closest('li.session').querySelector('.session-badges [data-status]'); return b.scrollWidth <= b.clientWidth + 1; })()`);
+      t.expectEqual(fits, true, 'the badge shows whole');
+      await t.shot('turn-ended-stale-recap');
+      // Recaps off, as --no-recaps: no recap is ever made, so it stays Turn ended.
+      await t.fresh({ search: '?view=all' });
+      server.world.need(server.world.byName(RECAPPED.ci).sessionId, { state: 'done', status: 'idle' });
+      server.broadcast();
+      await page.waitFor('its badge with recaps off', `(${badge(RECAPPED.ci)}) === 'Turn ended'`);
+      t.expectEqual(await page.evaluate(turnEnded(RECAPPED.ci)), { text: 'Turn ended', status: 'turn-ended', attention: null }, 'with recaps off it stays Turn ended');
+      await t.shot('turn-ended-recaps-off');
+    });
+
     await t.step('the latest recap failed: the app strip says so, and a session with none says none came', async () => {
       await t.fresh({ search: '?view=all', recaps: 'failing' });
       t.expect((await page.evaluate<string | null>(APP_STRIP))?.includes(RECAPS_ERROR) ?? false, 'the app strip, in pitwall’s words', await page.evaluate(APP_STRIP));

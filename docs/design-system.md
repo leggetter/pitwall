@@ -1089,6 +1089,7 @@ A row of tabs that switches what's below them: the session view's Conversation, 
 | Blocked and stale | "Blocked: *reason*", plus a "Stale" badge | outline, plus subtle neutral |
 | Failed | "Failed" | subtle danger |
 | Done, and its current recap, pitwall's and not older than its latest turn, says it's waiting on someone else, CI or another session (W170; Phil, 2026-11-09: "it's still marked as DONE") | "Waiting on someone else", "Waiting on CI" or "Waiting on another session", in Done's place. Never needing you. The PR its job's own file links, when it links just one, is on line 2, "#6089", unless the row's PR badge shows it, and in the session view after the badge, `owner/name#n` as a link to GitHub | subtle neutral, as Idle: it isn't done, and isn't yours |
+| Done, its process running, and no recap of pitwall's has read its newest reply: none, as with `--no-recaps`, only Claude Code's away summary, or one older than its newest activity (W249; Phil, 2026-12-09: "it clearly wasn't done") | "Turn ended", in Done's place, until a recap has read the reply and decides as the rows above and below | subtle neutral, as Waiting on CI: Claude Code's done means the turn ended, and the reply may still ask you something |
 | Done | "Done" | subtle success |
 | Stopped | "Stopped" | subtle neutral |
 | Ended: an interactive session whose process has exited (W67) | "Ended" | subtle neutral, as Stopped: it has no status or state of its own |
@@ -1470,6 +1471,7 @@ Your open pull requests on github.com (M4, W95; Phil, 2026-10-16), and since W10
 | Draft | "Draft" | outline, as Not running: not yet in play |
 | Approved | "Approved" | subtle success |
 | Checks pending | "Checks pending" | subtle neutral |
+| CI awaiting a maintainer's approval (W251) | "CI awaiting approval" | subtle neutral: a fork contributor's workflows wait on a maintainer, not on you, so it never needs attention |
 
 - Passing checks, a clean merge, a review still required and a mergeability GitHub is still working out have no badge: healthy and unknown states stay quiet. The PR view says each.
 - **On a PR that isn't yours,** failing checks, conflicts and changes requested keep their looks, since they say what state it's in, but they're its author's to fix, so they don't make it need attention: it sorts, counts and badges a row by its review request alone.
@@ -1539,7 +1541,7 @@ See [Repo list](#repo-list):
   - Once a list fetched since doesn't have it, as for a merged or closed PR, a neutral alert: "It's no longer among your open pull requests, so it may have been merged or closed. This is what it showed last." Not while the first fetch after a restart runs, whose list has no PRs yet. With pull requests off since, "Pull requests are off: pitwall was started with --no-prs, so it doesn't run gh. This is what it showed last."; with the latest fetch failed and no list, "pitwall couldn't list your pull requests just now, so this is what it showed last." (`PrMissing`).
 - **Body:** Details, then Sessions, then Mentioned in, each an `<h3>` (m 14/20 600) over its part, 24 px apart.
   - **Details** (`PrDetails`, which the session view's Pull requests tab shows too), a `<dl>`, the term in a 6em column in meta `--pw-text-subtle`, the value in m `--pw-text`, wrapping:
-    - Checks: "Failing" in `--pw-danger-fg` 500, then each failing check's name in `<bdi>`, a list named "Failing checks", then "+3 more" from `failingCount`; or "Passing", "Pending", "No checks".
+    - Checks: "Failing" in `--pw-danger-fg` 500, then each failing check's name in `<bdi>`, a list named "Failing checks", then "+3 more" from `failingCount`; or "Passing", "Pending", "Awaiting a maintainer's approval to run" (W251), "No checks".
     - Review: "Approved", "Changes requested", "Review required", or "No review required" when GitHub reports no decision.
     - Merge: "No conflicts", "Conflicts with its base branch" in the danger text, or "Checking for conflicts: GitHub works it out after a push, so the next fetch usually knows." for `unknown`.
     - Draft: "Draft" or "Ready for review".

@@ -584,6 +584,14 @@ describe("the session's PRs (W150)", () => {
     expect(mine({ checks: 'pending' })).not.toBe(mine({ checks: 'passing' }));
   });
 
+  it("says a PR's CI waits for a maintainer's approval, and keys a change to or from it (W251)", () => {
+    const links = [link('linked', 1, 1)];
+    const prs = sessionPrs(links, list([pr(1, { checks: 'awaiting-approval' })]))!;
+    expect(firstRecapInput({ turns: 'User: hi', prs }, () => 'feedfacefeedface')).toContain("Acme/widgets#1: open, checks awaiting a maintainer's approval to run");
+    const mine = (extra: Partial<PullRequestSummary>) => prsStateKey(sessionPrs(links, list([pr(1, extra)])));
+    for (const other of ['failing', 'pending', 'passing', 'none'] as const) expect(mine({ checks: 'awaiting-approval' }), other).not.toBe(mine({ checks: other }));
+  });
+
   it("says an update made only because the PRs changed has no new turns, and asks only for what they change (W243)", () => {
     const prs = sessionPrs([link('linked', 1, 1)], list([pr(1, { review: 'approved' })]))!;
     const previous = { summary: 'S.', todos: [{ text: 'Approve #1', owner: 'someone else' as const, after: false, optional: false }], waitingOn: 'someone else' as const, title: 'T' };

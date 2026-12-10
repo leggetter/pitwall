@@ -27,6 +27,7 @@ const REVIEW: Readonly<Record<NonNullable<PullRequestSummary['review']>, string>
 const CHECKS: Readonly<Record<Exclude<PullRequestSummary['checks'], 'failing'>, string>> = {
   passing: 'Passing',
   pending: 'Pending',
+  'awaiting-approval': "Awaiting a maintainer's approval to run",
   none: 'No checks',
 };
 

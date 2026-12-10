@@ -6,11 +6,14 @@ import type { FetchResult, SearchResult } from '../prs/fetch.js';
 import type { PrTimers } from '../prs/poller.js';
 import type { PullRequestRelation, PullRequestSummary } from '../shared/protocol.js';
 
-/** One PullRequest node as GitHub returns it. Override any field; `null` stands for GitHub's null. */
+/**
+ * One PullRequest node as GitHub returns it. Override any field; `null` stands for GitHub's null.
+ * `checks` is the head commit's statusCheckRollup and `checkSuites` its check suites (W251).
+ */
 export function prNode(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const repo = (overrides.repo as string | undefined) ?? 'example/demo-app';
   const number = (overrides.number as number | undefined) ?? 1;
-  const { repo: _repo, checks, ...rest } = overrides;
+  const { repo: _repo, checks, checkSuites, ...rest } = overrides;
   return {
     url: `https://github.com/${repo}/pull/${number}`,
     number,
@@ -23,9 +26,14 @@ export function prNode(overrides: Record<string, unknown> = {}): Record<string, 
     repository: { nameWithOwner: repo },
     reviewDecision: null,
     mergeable: 'MERGEABLE',
-    commits: { nodes: [{ commit: { statusCheckRollup: checks === undefined ? null : checks } }] },
+    commits: { nodes: [{ commit: { statusCheckRollup: checks === undefined ? null : checks, ...(checkSuites === undefined ? {} : { checkSuites }) } }] },
     ...rest,
   };
+}
+
+/** A commit's checkSuites connection (W251): each suite's conclusion and its app's slug. */
+export function checkSuites(...suites: [slug: string | null, conclusion: string | null][]): Record<string, unknown> {
+  return { nodes: suites.map(([slug, conclusion]) => ({ conclusion, app: slug === null ? null : { slug } })) };
 }
 
 /** A statusCheckRollup with the given state and contexts. */

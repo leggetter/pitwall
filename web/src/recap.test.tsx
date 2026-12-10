@@ -308,11 +308,15 @@ describe('a done job waiting on someone else, CI or another session isn’t Done
     }
   });
 
-  it('stays Done when the recap waits on nothing, is stale or is Claude Code’s, or there is none', () => {
+  it('stays Done when the recap waits on nothing; Turn ended, while running, when it is stale or Claude Code’s, or there is none (W249)', () => {
     expect(statusBadge(done('nothing')).label).toBe('Done');
-    expect(statusBadge(done(undefined)).label).toBe('Done');
-    expect(statusBadge(done('someone else', { recap: summary({ waitingOn: 'someone else', stale: true }) })).label).toBe('Done');
-    expect(statusBadge(done('someone else', { recap: summary({ waitingOn: 'CI', source: 'claude-code' }) })).label).toBe('Done');
+    expect(statusBadge(done(undefined)).label).toBe('Turn ended');
+    expect(statusBadge(done('someone else', { recap: summary({ waitingOn: 'someone else', stale: true }) })).label).toBe('Turn ended');
+    expect(statusBadge(done('someone else', { recap: summary({ waitingOn: 'CI', source: 'claude-code' }) })).label).toBe('Turn ended');
+    // Finished, its process gone: Done, as before W249.
+    const gone = { alive: false, pid: undefined, finished: true } as const;
+    expect(statusBadge(done(undefined, gone)).label).toBe('Done');
+    expect(statusBadge(done('someone else', { ...gone, recap: summary({ waitingOn: 'someone else', stale: true }) })).label).toBe('Done');
     // Waiting on you, with no reason from the index, isn't this: the index's 'recap' reason is.
     expect(statusBadge(done('you')).label).toBe('Done');
   });

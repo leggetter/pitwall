@@ -72,7 +72,7 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u206
 /** A team's `org/slug`, as PullRequestReviewRequest.team holds it. */
 const TEAM = new RegExp(`^(${GITHUB_OWNER_PATTERN})/(${GITHUB_REPO_NAME_PATTERN})$`);
 
-const CHECKS: readonly PullRequestChecks[] = ['passing', 'failing', 'pending', 'none'];
+const CHECKS: readonly PullRequestChecks[] = ['passing', 'failing', 'pending', 'awaiting-approval', 'none'];
 const REVIEWS: readonly PullRequestReview[] = ['approved', 'changes-requested', 'review-required'];
 const MERGEABLE: readonly PullRequestMergeable[] = ['clean', 'conflicts', 'unknown'];
 const REASONS = ['off', 'gh-missing', 'gh-auth', 'error'] as const;
@@ -412,7 +412,7 @@ export function strongPrsOf(session: SessionSummary, prs: readonly PullRequestSu
 /** One of a PR's state badges (docs/design-system.md, 4: Pull requests). */
 export interface PrStateBadge {
   /** Stable, for React and the tests. */
-  state: 'review-requested' | 'mentioned' | 'failing' | 'conflicts' | 'changes-requested' | 'draft' | 'approved' | 'pending';
+  state: 'review-requested' | 'mentioned' | 'failing' | 'conflicts' | 'changes-requested' | 'draft' | 'approved' | 'pending' | 'awaiting-approval';
   label: string;
   look: BadgeLook;
   /** One of those that make a PR need attention: highlighted. */
@@ -427,7 +427,8 @@ export interface PrStateBadge {
  * neutral, which doesn't. Then the highlighted ones, which make your own PR need attention, failing
  * checks and conflicts in danger and changes requested in warning; on another author's PR they keep
  * their looks, but they're theirs to fix, so they don't make it need attention. Then the quieter
- * ones, draft outlined, approved in success and checks pending in neutral. Passing checks, a clean
+ * ones, draft outlined, approved in success, and checks pending and CI awaiting a maintainer's approval
+ * (W251) in neutral, since a held workflow waits on a maintainer, not on you. Passing checks, a clean
  * merge, a review that's still required and a mergeability GitHub is still working out get none in a
  * row: healthy and unknown states stay quiet. The PR view says each of them.
  */
@@ -447,6 +448,7 @@ export function prStateBadges(pr: PullRequestSummary): PrStateBadge[] {
   if (pr.draft) badges.push({ state: 'draft', label: 'Draft', look: 'outline', attention: false });
   if (pr.review === 'approved') badges.push({ state: 'approved', label: 'Approved', look: 'subtle-success', attention: false });
   if (pr.checks === 'pending') badges.push({ state: 'pending', label: 'Checks pending', look: 'subtle-neutral', attention: false });
+  if (pr.checks === 'awaiting-approval') badges.push({ state: 'awaiting-approval', label: 'CI awaiting approval', look: 'subtle-neutral', attention: false });
   return badges;
 }
 

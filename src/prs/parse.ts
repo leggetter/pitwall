@@ -99,6 +99,20 @@ const MERGEABLE: Readonly<Record<string, PullRequestMergeable>> = {
  * (W250): the failing run may be past the cut.
  */
 export const PRS_CONTEXTS_MAX = 100;
+/**
+ * The most check suites read per PR's head commit (W251), for a GitHub Actions suite held for a
+ * maintainer's approval. GitHub Actions makes one suite per workflow run, and the case that started
+ * W251 had six. A nested connection costs one request per PR whatever its size.
+ */
+export const PRS_CHECK_SUITES_MAX = 20;
+
+/**
+ * GitHub Actions' app id on github.com, so the query's checkSuites counts only its suites toward the cut
+ * (the W251 review: busy repos have 10 or more suites of other apps on one commit). The slug is still checked.
+ */
+export const GITHUB_ACTIONS_APP_ID = 15368;
+/** The GitHub App whose suites are workflow runs, as a check suite's `app { slug }` names it. */
+const ACTIONS_APP_SLUG = 'github-actions';
 
 /**
  * A check run's conclusions that count as failing (PullRequestSummary.failingChecks), from
@@ -465,6 +479,8 @@ function checksOf(commits: unknown): Pick<PullRequestSummary, 'checks' | 'failin
   const nodes = isRecord(commits) && Array.isArray(commits.nodes) ? commits.nodes : [];
   const last: unknown = nodes[nodes.length - 1];
   const commit = isRecord(last) ? last.commit : undefined;
+  // A fork contributor's workflows held for a maintainer's approval win over the rollup (W251).
+  if (isRecord(commit) && awaitsApproval(commit.checkSuites)) return { checks: 'awaiting-approval' };
   const rollup = isRecord(commit) ? commit.statusCheckRollup : undefined;
   if (!isRecord(rollup)) return { checks: 'none' };
   const checks = enumValue(CHECKS, rollup.state) ?? 'none';
@@ -479,6 +495,18 @@ function checksOf(commits: unknown): Pick<PullRequestSummary, 'checks' | 'failin
   };
   if (names.length > PR_FAILING_CHECKS_MAX) result.failingCount = names.length;
   return result;
+}
+
+/**
+ * Whether any of a commit's check suites is a GitHub Actions one that concluded ACTION_REQUIRED
+ * (W251): GitHub holds a fork contributor's workflow runs until a maintainer approves them. Such a
+ * suite has no check runs, so it never shows in the rollup's contexts, while a repo's gate check
+ * that needs those workflows can conclude FAILURE. Another app's suite at ACTION_REQUIRED doesn't
+ * count: it asks for something else. Anything unreadable reads as no, today's behaviour.
+ */
+function awaitsApproval(checkSuites: unknown): boolean {
+  const nodes: unknown[] = isRecord(checkSuites) && Array.isArray(checkSuites.nodes) ? checkSuites.nodes : [];
+  return nodes.some((suite) => isRecord(suite) && suite.conclusion === 'ACTION_REQUIRED' && isRecord(suite.app) && suite.app.slug === ACTIONS_APP_SLUG);
 }
 
 /**

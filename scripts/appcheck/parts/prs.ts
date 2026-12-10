@@ -479,6 +479,27 @@ const part: Part = {
       await page.waitFor('the session before', `${sessionViewName} === ${q(NAMES.asked)}`);
       t.expectEqual(await page.evaluate('location.search'), `?view=prs&session=${server.world.byName(NAMES.asked).sessionId}`, 'a session in the PR’s place');
     });
+
+    await t.step("CI held for a maintainer's approval is a quiet badge, and takes a session's PR out of needing you (W251)", async () => {
+      await freshList();
+      server.world.checksAs(PRS.failing, 'awaiting-approval');
+      server.world.checksAs(PRS.notCloned, 'awaiting-approval');
+      server.broadcastPrs();
+      await page.waitFor("#9's badge", `${prRow(PRS.notCloned)}?.querySelector('.pr-state-awaiting-approval') != null`, 5000);
+      t.expectEqual(await page.evaluate(badgesOf(PRS.notCloned)), ['CI awaiting approval'], "#9's badges");
+      const look = await page.evaluate<{ neutral: boolean; attention: boolean }>(`(() => {
+        const li = ${prRow(PRS.notCloned)};
+        return { neutral: li.querySelector('.pr-state-awaiting-approval').classList.contains('badge-subtle-neutral'), attention: li.classList.contains('attention') };
+      })()`);
+      t.expectEqual(look, { neutral: true, attention: false }, 'subtle neutral, and the row needs nothing');
+      t.expectEqual(await page.evaluate(prBadgeOf(NAMES.waiting)), 'Pull request #51', `${NAMES.waiting}'s PR badge: no longer CI failing, and no attention`);
+      await t.shot('awaiting-approval');
+      await page.click('#9', prTitle(PRS.notCloned));
+      await page.waitFor('its view', `${prViewTitle} === 'Add a made-up example to the SDK docs'`);
+      const checks = await page.evaluate<string | null>(`[...${PR_VIEW}.querySelectorAll('.pr-view-detail')].find((d) => d.querySelector('dt')?.textContent === 'Checks')?.querySelector('dd')?.textContent ?? null`);
+      t.expectEqual(checks, "Awaiting a maintainer's approval to run", "the PR view's Checks");
+      await t.shot('awaiting-approval-view');
+    });
   },
 };
 

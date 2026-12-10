@@ -1,7 +1,7 @@
 // Reading the search's answer (parse.ts), with made-up PRs only (src/test/prs.ts).
 import { describe, expect, it } from 'vitest';
 import { PR_FAILING_CHECKS_MAX, PR_RELATIONS, PR_TITLE_MAX, prNeedsAttention, type PullRequestSummary } from '../shared/protocol.js';
-import { checkRun, prNode, reviewRequests, rollup, searchPage, statusContext, VIEWER } from '../test/prs.js';
+import { checkRun, checkSuites, prNode, reviewRequests, rollup, searchPage, statusContext, VIEWER } from '../test/prs.js';
 import { byUpdatedNewestFirst, cleanText, isPullRequestUrl, parsePullRequest, parseSearchResponse, PRS_CONTEXTS_MAX, reviewRequestOf } from './parse.js';
 
 const parse = (overrides: Record<string, unknown> = {}) => parsePullRequest(prNode(overrides));
@@ -194,6 +194,43 @@ describe('parsePullRequest', () => {
       expect(parse({ checks: rollup('ERROR', [checkRun('review-gate', 'CANCELLED')]) })).toMatchObject({ checks: 'failing', failingChecks: ['review-gate'] });
       expect(parse({ checks: rollup('PENDING', [checkRun('review-gate', 'CANCELLED')]) })?.checks).toBe('pending');
       expect(parse({ checks: rollup('SUCCESS', [checkRun('review-gate', 'CANCELLED')]) })?.checks).toBe('passing');
+    });
+  });
+
+  describe("CI held for a maintainer's approval (W251)", () => {
+    // The case that started W251: six workflows held, and the repo's gate check failed on them.
+    const held = checkSuites(['github-actions', 'ACTION_REQUIRED'], ['github-actions', 'ACTION_REQUIRED'], ['dependabot', 'SUCCESS']);
+    const gateFailed = rollup('FAILURE', [checkRun('CI must complete successfully', 'FAILURE')]);
+
+    it('a FAILURE rollup beside a github-actions suite at ACTION_REQUIRED is awaiting-approval, and needs nobody but a maintainer', () => {
+      const pr = parse({ checks: gateFailed, checkSuites: held });
+      expect(pr?.checks).toBe('awaiting-approval');
+      expect(pr).not.toHaveProperty('failingChecks');
+      expect(prNeedsAttention(pr!)).toBe(false);
+    });
+
+    it('wins over any rollup, and over none: the real results come once a maintainer approves', () => {
+      for (const checks of [rollup('SUCCESS'), rollup('PENDING'), rollup('ERROR'), undefined]) {
+        expect(parse({ checks, checkSuites: held })?.checks, JSON.stringify(checks)).toBe('awaiting-approval');
+      }
+    });
+
+    it('a FAILURE rollup with no held suite stays failing', () => {
+      expect(parse({ checks: gateFailed, checkSuites: checkSuites(['github-actions', 'FAILURE'], ['github-actions', 'SUCCESS'], ['github-actions', null]) })).toMatchObject({
+        checks: 'failing',
+        failingChecks: ['CI must complete successfully'],
+      });
+      expect(parse({ checks: gateFailed, checkSuites: checkSuites() })?.checks).toBe('failing');
+    });
+
+    it("another app's suite at ACTION_REQUIRED doesn't count", () => {
+      expect(parse({ checks: gateFailed, checkSuites: checkSuites(['some-ci-app', 'ACTION_REQUIRED'], [null, 'ACTION_REQUIRED']) })?.checks).toBe('failing');
+    });
+
+    it("reads unreadable suites as none held: today's reading", () => {
+      for (const suites of [null, 'x', 42, {}, { nodes: null }, { nodes: [null, 'x', { conclusion: 'ACTION_REQUIRED' }, { conclusion: 'ACTION_REQUIRED', app: 'github-actions' }, { conclusion: 'action_required', app: { slug: 'github-actions' } }] }]) {
+        expect(parse({ checks: gateFailed, checkSuites: suites })?.checks, JSON.stringify(suites)).toBe('failing');
+      }
     });
   });
 

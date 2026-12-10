@@ -1360,11 +1360,13 @@ h2.empty-state-title:focus {
   color: var(--pw-state-busy-fg);
 }
 
-/* A done job waiting on someone else, CI or another session (W170) is neutral, as idle is: it's not done, and not yours. */
+/* A done job waiting on someone else, CI or another session (W170) is neutral, as idle is: it's not done, and not yours.
+   So is a running done job no recap has read since its last reply (W249, Turn ended): it may be done, or ask you something. */
 .badge.state-idle,
 .badge.state-stopped,
 .badge.state-ended,
 .badge.state-waiting-on,
+.badge.state-turn-ended,
 .badge.state-unknown {
   background: var(--pw-state-idle-bg);
   box-shadow: inset 0 0 0 1px var(--pw-state-idle-border);

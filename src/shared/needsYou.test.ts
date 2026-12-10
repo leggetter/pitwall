@@ -1,7 +1,7 @@
 // The Needs you rules the page and the server share (W165). The page's own cases are in web/src/sessions.test.tsx and work.test.tsx.
 import { describe, expect, it } from 'vitest';
 import { parsePullRequest } from '../prs/parse.js';
-import { checkRun, prNode, reviewRequests, rollup, VIEWER } from '../test/prs.js';
+import { checkRun, checkSuites, prNode, reviewRequests, rollup, VIEWER } from '../test/prs.js';
 import { indexNeedsYou, needsAttention, needsYouReason, ownedPrsBySession, prHeldBy, prNeedKind, prNeedOf, prWakeOf } from './needsYou.js';
 import type { PullRequestSummary, SessionSummary } from './protocol.js';
 
@@ -14,6 +14,15 @@ describe('prNeedKind', () => {
     expect(prNeedKind(mine({ mergeable: 'CONFLICTING' }))).toBe('conflicts');
     expect(prNeedKind(mine({ reviewDecision: 'CHANGES_REQUESTED' }))).toBe('changes-requested');
     expect(prNeedKind(mine({}))).toBeUndefined();
+    expect(prNeedKind(mine({ checks: rollup('FAILURE', [checkRun('build', 'FAILURE')]) }))).toBe('checks-failing');
+  });
+
+  it("gives no reason for your PR whose CI waits for a maintainer's approval, even with a failing gate check (W251)", () => {
+    const mine = (overrides: Record<string, unknown>) => parsePullRequest(prNode({ number: 3, ...overrides }))!;
+    const pr = mine({ checks: rollup('FAILURE', [checkRun('CI must complete successfully', 'FAILURE')]), checkSuites: checkSuites(['github-actions', 'ACTION_REQUIRED']) });
+    expect(pr.checks).toBe('awaiting-approval');
+    expect(prNeedKind(pr)).toBeUndefined();
+    expect(needsYouReason(owner, [pr])).toEqual(needsYouReason(owner, []));
     expect(prNeedKind(parsePullRequest(prNode({ number: 3, reviewRequests: reviewRequests({ team: 'example/reviewers' }) }), 'review-requested', VIEWER)!)).toBe('review-requested');
   });
 });
