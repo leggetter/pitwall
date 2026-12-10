@@ -10,6 +10,7 @@ import type { OwnPids } from './trust.js';
 import type { RelayManager } from './relay.js';
 import { startServerWithInternals } from './server.js';
 import type { WorkStore } from './work.js';
+import type { ContextLimitStore } from './contextLimits.js';
 
 export { DEFAULT_PORT, PortInUseError } from './server.js';
 export { createRelayManager, type RelayManager } from './relay.js';
@@ -94,6 +95,11 @@ export interface ServerOptions {
    * one. Default: a new one with no config, which is pitwall's own defaults.
    */
   work?: WorkStore;
+  /**
+   * The context limits (W246): the config file's and the app's overrides, for this run. The CLI makes
+   * it, so the server file the plugin's hooks read follows it. Default: a new one with pitwall's own.
+   */
+  contextLimits?: ContextLimitStore;
   /**
    * The Usage view's source (W158): the one the CLI makes with createUsageSource(), so the indexer can
    * hide its `/usage` call. The server serves USAGE_PATH from it, End session refuses its call, and

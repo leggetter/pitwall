@@ -23,6 +23,11 @@
 // plan's week used by `day` at `time`, local time, each optional, 80% by
 // Friday 18:00 by default (usage/runRate.ts).
 //
+// `contextLimits` (W246) sets the tokens of context at which a session is told
+// to hand off (`handoff`) and a sub-agent to finish and report (`subagents`),
+// each a whole number from 50,000 to 1,000,000, 200,000 by default
+// (server/contextLimits.ts). The app's overrides are kept for the run.
+//
 // `supervisor.connectors` (W184, D28) are the supervisor's read-only connectors: each a name, its MCP
 // server (a command with the variables it gets by name, or an HTTP URL with headers that name
 // variables) and the tools you chose as read-only (supervisor/connectors.ts). Variable names only,
@@ -51,8 +56,9 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { type DirCheckContext, pitwallHome } from './server/launch.js';
 import { parseProfiles } from './server/profiles.js';
 import { parseWorkChoices } from './server/work.js';
+import { parseContextLimits } from './server/contextLimits.js';
 import { parseSupervisorConfig, type SupervisorConfig } from './supervisor/connectors.js';
-import { GITHUB_OWNER_PATTERN, type RootOwners, type RunRateTarget, type WorkChoices, type WorkProfile } from './shared/protocol.js';
+import { GITHUB_OWNER_PATTERN, type ContextLimits, type RootOwners, type RunRateTarget, type WorkChoices, type WorkProfile } from './shared/protocol.js';
 import { parseRunRateTarget } from './usage/runRate.js';
 
 /** The config file's name in pitwall's folder (PITWALL_HOME, default ~/.pitwall). */
@@ -107,6 +113,8 @@ export interface LoadedConfig {
   supervisor?: SupervisorConfig;
   /** The `editor` (W211): which editor a file link opens in by default. Absent when the file has none. */
   editor?: 'vscode' | 'cursor';
+  /** The `contextLimits` block (W246), checked: the hand-off and sub-agent limits. Absent when the file has none. */
+  contextLimits?: Partial<ContextLimits>;
   /** One line for each unknown key, to print on stderr. */
   warnings: string[];
 }
@@ -216,7 +224,7 @@ export function parseConfig(
   text: string,
   file: string,
   options: Pick<LoadConfigOptions, 'home' | 'realpath'> = {},
-): { roots?: ConfiguredRoot[]; work?: WorkChoices; profiles?: WorkProfile[]; runRate?: RunRateTarget; supervisor?: SupervisorConfig; editor?: 'vscode' | 'cursor'; warnings: string[] } {
+): { roots?: ConfiguredRoot[]; work?: WorkChoices; profiles?: WorkProfile[]; runRate?: RunRateTarget; supervisor?: SupervisorConfig; editor?: 'vscode' | 'cursor'; contextLimits?: Partial<ContextLimits>; warnings: string[] } {
   const invalid = (at: number) =>
     new ConfigError(`${file} isn't valid JSON${at === -1 ? '' : ` at ${lineAndColumn(text, at)}`}. Comments and trailing commas are allowed.`);
   let stripped: string;
@@ -252,7 +260,7 @@ export function parseConfig(
     throw new ConfigError(`${file}: ${quote(key)} ${message}`);
   };
 
-  for (const key of Object.keys(value)) if (!['roots', 'work', 'profiles', 'runRate', 'supervisor', 'editor'].includes(key)) unknown(key);
+  for (const key of Object.keys(value)) if (!['roots', 'work', 'profiles', 'runRate', 'supervisor', 'editor', 'contextLimits'].includes(key)) unknown(key);
   if (Object.hasOwn(value, 'editor') && value.editor !== 'vscode' && value.editor !== 'cursor') fail('editor', 'must be "vscode" or "cursor"');
   const work = {
     ...(Object.hasOwn(value, 'editor') ? { editor: value.editor as 'vscode' | 'cursor' } : {}),
@@ -260,6 +268,7 @@ export function parseConfig(
     ...(Object.hasOwn(value, 'profiles') ? { profiles: parseProfiles(value.profiles, 'profiles', fail, unknown) } : {}),
     ...(Object.hasOwn(value, 'runRate') ? { runRate: parseRunRateTarget(value.runRate, 'runRate', fail, unknown) } : {}),
     ...(Object.hasOwn(value, 'supervisor') ? { supervisor: parseSupervisorConfig(value.supervisor, 'supervisor', fail, unknown, options.home ?? os.homedir()) } : {}),
+    ...(Object.hasOwn(value, 'contextLimits') ? { contextLimits: parseContextLimits(value.contextLimits, 'contextLimits', fail, unknown) } : {}),
   };
   if (!Object.hasOwn(value, 'roots')) return { ...work, warnings };
   const list = value.roots;

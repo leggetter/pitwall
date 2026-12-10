@@ -93,10 +93,34 @@ const MERGEABLE: Readonly<Record<string, PullRequestMergeable>> = {
   CONFLICTING: 'conflicts',
   UNKNOWN: 'unknown',
 };
-/** A check run's conclusions that count as failing (PullRequestSummary.failingChecks). */
-const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
-/** A commit status's states that count as failing. */
+/**
+ * The most checks read per PR (the search's `contexts(first:)`, fetch.ts). The most on one of
+ * Phil's PRs on 2026-10-28 was 14. A rollup with this many is taken as cut, so its FAILURE stands
+ * (W250): the failing run may be past the cut.
+ */
+export const PRS_CONTEXTS_MAX = 100;
+
+/**
+ * A check run's conclusions that count as failing (PullRequestSummary.failingChecks), from
+ * GitHub's CheckConclusionState.
+ */
+const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+/**
+ * Conclusions that fail a check only when nothing else ran for it (W250): CANCELLED, a run a person
+ * or a newer run of the same workflow stopped, and STALE, a run that didn't finish within 14 days.
+ * Beside a run of the same name that didn't fail or is still going, such a run isn't failing; alone
+ * it is, since a required check whose only run was cancelled blocks the merge, and GitHub Actions is
+ * reported to give a job that hits `timeout-minutes` the conclusion CANCELLED.
+ */
+const SUPERSEDED_CONCLUSIONS: ReadonlySet<string> = new Set(['CANCELLED', 'STALE']);
+/** The rest of CheckConclusionState: a run that ended this way doesn't fail the PR. */
+const NOT_FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+/** CheckStatusState's values for a run that hasn't finished. */
+const PENDING_STATUSES: ReadonlySet<string> = new Set(['QUEUED', 'IN_PROGRESS', 'PENDING', 'REQUESTED', 'WAITING']);
+/** A commit status's states that count as failing (GitHub's StatusState). */
 const FAILED_STATES: ReadonlySet<string> = new Set(['FAILURE', 'ERROR']);
+/** StatusState's values for a status that hasn't reported yet. */
+const PENDING_STATES: ReadonlySet<string> = new Set(['PENDING', 'EXPECTED']);
 
 /**
  * What `map` gives GitHub's enum `value`, or undefined for any other value. Only the map's own
@@ -428,7 +452,15 @@ function headOf(node: Record<string, unknown>): PullRequestSummary['head'] {
   return { repo: repo.toLowerCase(), branch };
 }
 
-/** The latest commit's rollup, and when it's failing, the failing checks' names. */
+/**
+ * The latest commit's rollup, and when it's failing, the failing checks' names.
+ *
+ * GitHub's rollup is FAILURE when a run was cancelled (W250), so a failing rollup in which no
+ * context fails by pitwall's rules (FAILED_CONCLUSIONS, FAILED_STATES, and a cancelled or stale run
+ * with no other run of its name that didn't fail, SUPERSEDED_CONCLUSIONS) is read again from its
+ * contexts: pending if any is still pending, otherwise passing. The rollup stands when the
+ * contexts can't settle it: cut at PRS_CONTEXTS_MAX, none read, or any that pitwall can't read.
+ */
 function checksOf(commits: unknown): Pick<PullRequestSummary, 'checks' | 'failingChecks' | 'failingCount'> {
   const nodes = isRecord(commits) && Array.isArray(commits.nodes) ? commits.nodes : [];
   const last: unknown = nodes[nodes.length - 1];
@@ -437,7 +469,9 @@ function checksOf(commits: unknown): Pick<PullRequestSummary, 'checks' | 'failin
   if (!isRecord(rollup)) return { checks: 'none' };
   const checks = enumValue(CHECKS, rollup.state) ?? 'none';
   if (checks !== 'failing') return { checks };
-  const names = failingNames(rollup.contexts);
+  const read = readContexts(rollup.contexts);
+  if (read.verdict !== undefined) return { checks: read.verdict };
+  const names = read.failingNames;
   if (names.length === 0) return { checks };
   const result: Pick<PullRequestSummary, 'checks' | 'failingChecks' | 'failingCount'> = {
     checks,
@@ -447,23 +481,68 @@ function checksOf(commits: unknown): Pick<PullRequestSummary, 'checks' | 'failin
   return result;
 }
 
-/** The distinct names of the failing check runs and commit statuses, in GitHub's order. */
-function failingNames(contexts: unknown): string[] {
-  const nodes = isRecord(contexts) && Array.isArray(contexts.nodes) ? contexts.nodes : [];
-  const names = new Set<string>();
-  for (const context of nodes) {
-    if (!isRecord(context)) continue;
-    let raw: unknown;
-    if (context.__typename === 'CheckRun' && typeof context.conclusion === 'string' && FAILED_CONCLUSIONS.has(context.conclusion)) {
-      raw = context.name;
-    } else if (context.__typename === 'StatusContext' && typeof context.state === 'string' && FAILED_STATES.has(context.state)) {
-      raw = context.context;
+/**
+ * How one rollup context reads: failing, still pending, done without failing, cancelled or stale
+ * (SUPERSEDED_CONCLUSIONS, settled by the other runs of its name), or unreadable.
+ */
+type ContextReading = 'failing' | 'pending' | 'done' | 'superseded' | 'unreadable';
+
+function readContext(context: unknown): ContextReading {
+  if (!isRecord(context)) return 'unreadable';
+  if (context.__typename === 'CheckRun') {
+    const { status, conclusion } = context;
+    if (typeof conclusion === 'string') {
+      if (FAILED_CONCLUSIONS.has(conclusion)) return 'failing';
+      if (SUPERSEDED_CONCLUSIONS.has(conclusion)) return 'superseded';
+      return NOT_FAILED_CONCLUSIONS.has(conclusion) ? 'done' : 'unreadable';
     }
-    if (typeof raw !== 'string') continue;
-    const name = cleanText(raw);
+    return conclusion == null && typeof status === 'string' && PENDING_STATUSES.has(status) ? 'pending' : 'unreadable';
+  }
+  if (context.__typename === 'StatusContext') {
+    const { state } = context;
+    if (typeof state !== 'string') return 'unreadable';
+    if (FAILED_STATES.has(state)) return 'failing';
+    if (PENDING_STATES.has(state)) return 'pending';
+    return state === 'SUCCESS' ? 'done' : 'unreadable';
+  }
+  return 'unreadable';
+}
+
+/** A context's name, cleaned as titles are: a CheckRun's `name`, a StatusContext's `context`; '' when it has none. */
+function contextName(context: unknown): string {
+  if (!isRecord(context)) return '';
+  const raw = context.__typename === 'CheckRun' ? context.name : context.context;
+  return typeof raw === 'string' ? cleanText(raw) : '';
+}
+
+/**
+ * A failing rollup's contexts: the distinct names of the failing check runs and commit statuses,
+ * in GitHub's order, and, when no context fails and every one could be read, the verdict that
+ * replaces the rollup's (W250). Every run counts, including an older run of a check that ran again.
+ * A cancelled or stale run fails unless another run of the same name ended without failing or is
+ * still pending; one with no readable name fails.
+ */
+function readContexts(contexts: unknown): { failingNames: string[]; verdict?: 'pending' | 'passing' } {
+  const nodes: unknown[] = isRecord(contexts) && Array.isArray(contexts.nodes) ? contexts.nodes : [];
+  const read = nodes.map((context) => ({ reading: readContext(context), name: contextName(context) }));
+  // The names with a run that ended without failing or is still pending: they settle a cancelled run.
+  const settledNames = new Set(read.filter(({ reading, name }) => name !== '' && (reading === 'done' || reading === 'pending')).map(({ name }) => name));
+  const names = new Set<string>();
+  let failing = false;
+  let pending = false;
+  let unreadable = false;
+  for (const { reading, name } of read) {
+    if (reading === 'unreadable') unreadable = true;
+    else if (reading === 'pending') pending = true;
+    const fails = reading === 'failing' || (reading === 'superseded' && !settledNames.has(name));
+    if (!fails) continue;
+    failing = true;
     if (name !== '') names.add(name);
   }
-  return [...names];
+  const failingNames = [...names];
+  const settled = !failing && !unreadable && nodes.length > 0 && nodes.length < PRS_CONTEXTS_MAX;
+  if (!settled) return { failingNames };
+  return { failingNames, verdict: pending ? 'pending' : 'passing' };
 }
 
 /** Newest updatedAt first; the same time by URL, so one list always sorts the same way. */

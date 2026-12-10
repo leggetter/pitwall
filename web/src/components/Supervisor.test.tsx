@@ -29,7 +29,7 @@ import type { ConnectionView } from '../connection.js';
 import { draftKey } from '../drafts.js';
 import type { StorageSource } from '../groupState.js';
 import type { NavigationEnv } from '../selection.js';
-import { asSupervisorState, NEW_CONVERSATION_CONFIRM, NEW_CONVERSATION_DONE, SUPERVISOR_CONTEXT_INFO, SUPERVISOR_DRAFT_ID, needsReason } from '../supervisor.js';
+import { asSupervisorState, NEW_CONVERSATION_CONFIRM, NEW_CONVERSATION_DONE, SUPERVISOR_DRAFT_ID, supervisorContextInfo, needsReason } from '../supervisor.js';
 import { group, minutesAgo, session, snapshot } from '../test/fixtures.js';
 import { fakeHistory } from '../test/history.js';
 import { descriptionOf, hover, tooltipText } from '../test/tooltips.js';
@@ -440,7 +440,7 @@ describe('its context and New conversation (W136)', () => {
     const gauge = meta.querySelector<HTMLElement>('[data-supervisor-context]')!;
     expect(gauge.querySelector('.session-view-context-value')?.textContent).toBe('Context 84K');
     expect(gauge.querySelector('.badge')).toBeNull();
-    expect(await tooltipText(gauge.querySelector('button')!)).toBe(SUPERVISOR_CONTEXT_INFO);
+    expect(await tooltipText(gauge.querySelector('button')!)).toBe(supervisorContextInfo());
     update(snap({ status: 'idle', approvals: [], contextTokens: 412_000 }));
     await settle();
     expect(meta.querySelector('[data-supervisor-context] .badge')?.textContent).toBe('Context 412K, over 400K');

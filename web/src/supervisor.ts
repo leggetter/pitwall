@@ -15,8 +15,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CONTEXT_HIGH_TOKENS,
-  CONTEXT_WARN_TOKENS,
+  CONTEXT_LIMIT_DEFAULT,
+  contextHighOf,
   isEffortLevel,
   isSkillName,
   isWorkModel,
@@ -492,8 +492,10 @@ export function newConversationBlocked(state: SupervisorState): string | undefin
   return undefined;
 }
 
-/** The context gauge's info button (W136): what the number is, and what to do about it. */
-export const SUPERVISOR_CONTEXT_INFO = `The tokens of context its last call carried in this run, from what Claude Code reported: everything the model read again, cached or not. Every message sends all of it again. Flagged over ${formatTokens(CONTEXT_WARN_TOKENS)}, and in red over ${formatTokens(CONTEXT_HIGH_TOKENS)}: start a new conversation when you're done with this one.`;
+/** The context gauge's info button (W136): what the number is, and what to do about it, for the hand-off limit `limit` (W246). */
+export function supervisorContextInfo(limit: number = CONTEXT_LIMIT_DEFAULT): string {
+  return `The tokens of context its last call carried in this run, from what Claude Code reported: everything the model read again, cached or not. Every message sends all of it again. Flagged over ${formatTokens(limit)}, and in red over ${formatTokens(contextHighOf(limit))}: start a new conversation when you're done with this one.`;
+}
 
 /** The header's button's status, visually hidden after its name: nothing for idle and off, which show nothing. */
 export function itemStatusText(status: SupervisorStatus): string | undefined {

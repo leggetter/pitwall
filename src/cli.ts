@@ -41,6 +41,7 @@ import { childEnvironment } from './server/command.js';
 import { createRelayManager, DEFAULT_PORT, PortInUseError, startServer } from './server/index.js';
 import { createClaudeDefaultsReader } from './server/claudeDefaults.js';
 import { createWorkStore } from './server/work.js';
+import { createContextLimitStore } from './server/contextLimits.js';
 import { isPitwallOwn } from './server/own.js';
 import { OwnPids } from './server/trust.js';
 import { createUsageSource } from './usage/service.js';
@@ -747,6 +748,12 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
     ...(config.found ? { configFile: config.file } : {}),
     claude: createClaudeDefaultsReader({ roots: () => roots }),
   });
+  // The context limits (W246): the config file's `contextLimits`, then the app's overrides for this run.
+  // The snapshot and the server file carry what applies, for the badge and the plugin's hooks.
+  const contextLimits = createContextLimitStore({
+    ...(config.contextLimits === undefined ? {} : { config: config.contextLimits }),
+    ...(config.found ? { configFile: config.file } : {}),
+  });
   const relay = createRelayManager({ work: () => work.choice('relay') });
   // Session lineage (W167): what each session continues, from the listing's changes and what a job's files say. Ids and paths only; no off switch.
   const lineage = new LineageStore({ home: pitwallHome() });
@@ -808,6 +815,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
       token,
       relay,
       work,
+      contextLimits,
       ...(config.editor === undefined ? {} : { defaultEditor: config.editor }),
       onAuthenticated: () => launchFileUsed?.(),
       webRoot: resolveWebRoot(),
@@ -870,9 +878,11 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   process.on('SIGHUP', shutdown);
-  // The URL and pid only, never the token (W176). A run under npm run dev, which sets the marker,
+  // The URL, pid and context limits only, never the token (W176). A run under npm run dev, which sets the marker,
   // doesn't replace a live CLI run's file. Deleted on close, and on exit, only while it's still this run's.
-  serverFile = claimServerFile({ home: pitwallHome(), url: server.url, dev: marker !== undefined });
+  // With the context limits (W246), written again whenever Preferences changes them.
+  serverFile = claimServerFile({ home: pitwallHome(), url: server.url, dev: marker !== undefined, contextLimits: contextLimits.limits() });
+  contextLimits.subscribe((limits) => serverFile?.setContextLimits(limits));
   process.once('exit', () => serverFile?.close());
 
   // The launch file always has the token: it's the one place a fixed token is written (D7).

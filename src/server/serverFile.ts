@@ -2,9 +2,12 @@
 // SessionStart hook (plugin/hooks/sessionNote.mjs), which tells every session that pitwall watches it
 // and how to link a session in pitwall.
 //
-//   $PITWALL_HOME/server.json   0600, in the 0700 home   { "v": 1, "url": "http://127.0.0.1:<port>", "pid": <n> }
+//   $PITWALL_HOME/server.json   0600, in the 0700 home   { "v": 1, "url": "http://127.0.0.1:<port>", "pid": <n>,
+//                                                         "contextLimits": { "handoff": <n>, "subagents": <n> } }
 //
-// The URL and the pid only: never the token, the apiKey or any session content. `"dev": true` marks
+// The URL, the pid and the context limits (W246), which the plugin's hand-off and sub-agent hooks
+// use: never the token, the apiKey or any session content. Written again at once when the limits
+// change in Preferences. `"dev": true` marks
 // a run under `npm run dev`. Written whole by rename, so a reader never sees half of it.
 //
 // Which pitwall's file it is, when more than one runs on one home:
@@ -29,11 +32,12 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isContextLimit, type ContextLimits } from '../shared/protocol.js';
 import { ensureLaunchDir } from './launch.js';
 
 export const SERVER_FILE_NAME = 'server.json';
 
-/** The most the file may hold. pitwall's own is under 100 bytes. */
+/** The most the file may hold. pitwall's own is under 200 bytes, with the context limits (W246). */
 export const SERVER_FILE_MAX_BYTES = 1024;
 
 /**
@@ -55,6 +59,8 @@ export interface ServerFileBody {
   pid: number;
   /** A run under `npm run dev`, which never replaces a live CLI run's file. */
   dev?: true;
+  /** The context limits that apply (W246), for the plugin's hooks. Absent from a pitwall before W246. */
+  contextLimits?: ContextLimits;
 }
 
 /** A pid kill(pid, 0) can be asked about: a positive integer, never 0 or -1, which mean process groups. */
@@ -106,9 +112,17 @@ export function readServerFile(file: string): ServerFileBody | undefined {
     if (fd !== undefined) closeSync(fd);
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const { url, pid, dev } = value as Record<string, unknown>;
+  const { url, pid, dev, contextLimits } = value as Record<string, unknown>;
   if (!isServerUrl(url) || !isPid(pid)) return undefined;
-  return { v: 1, url, pid, ...(dev === true ? { dev: true as const } : {}) };
+  const limits = contextLimitsOf(contextLimits);
+  return { v: 1, url, pid, ...(dev === true ? { dev: true as const } : {}), ...(limits === undefined ? {} : { contextLimits: limits }) };
+}
+
+/** Both limits when each is isContextLimit(), else undefined. */
+function contextLimitsOf(value: unknown): ContextLimits | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { handoff, subagents } = value as Record<string, unknown>;
+  return isContextLimit(handoff) && isContextLimit(subagents) ? { handoff, subagents } : undefined;
 }
 
 export interface ServerFileOptions {
@@ -118,6 +132,8 @@ export interface ServerFileOptions {
   url: string;
   /** A run under `npm run dev`. */
   dev: boolean;
+  /** The context limits that apply at start (W246); setContextLimits() changes them. */
+  contextLimits?: ContextLimits;
   /** Default process.pid. */
   pid?: number;
   /** Default isAlive(). */
@@ -129,6 +145,8 @@ export interface ServerFileOptions {
 export interface ServerFileHandle {
   /** The file's path. */
   readonly file: string;
+  /** The limits to write from now on (W246): written at once while the file is this run's. */
+  setContextLimits(limits: ContextLimits): void;
   /** Stops looking again, and deletes the file if it still names this run. Synchronous, so it can run on exit. Idempotent. */
   close(): void;
 }
@@ -141,7 +159,13 @@ export function claimServerFile(options: ServerFileOptions): ServerFileHandle {
   const file = join(options.home, SERVER_FILE_NAME);
   const pid = options.pid ?? process.pid;
   const alive = options.alive ?? isAlive;
-  const mine: ServerFileBody = { v: 1, url: options.url, pid, ...(options.dev ? { dev: true as const } : {}) };
+  let mine: ServerFileBody = {
+    v: 1,
+    url: options.url,
+    pid,
+    ...(options.dev ? { dev: true as const } : {}),
+    ...(options.contextLimits === undefined ? {} : { contextLimits: { ...options.contextLimits } }),
+  };
   const ours = (body: ServerFileBody | undefined) => body !== undefined && body.pid === pid && body.url === options.url;
 
   const write = (): void => {
@@ -180,6 +204,13 @@ export function claimServerFile(options: ServerFileOptions): ServerFileHandle {
   let closed = false;
   return {
     file,
+    setContextLimits(limits) {
+      if (closed) return;
+      mine = { ...mine, contextLimits: { handoff: limits.handoff, subagents: limits.subagents } };
+      // Only our own file: another live pitwall's stays as it wrote it.
+      const now = readServerFile(file);
+      if (now === undefined || ours(now) || !alive(now.pid)) write();
+    },
     close() {
       if (closed) return;
       closed = true;

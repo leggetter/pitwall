@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // The fresh sub-agents guard (W197, spike 018): a PreToolUse hook on SendMessage. One sub-agent per
-// piece of work: a message to a sub-agent that has finished and whose context is past 200K tokens is
+// piece of work: a message to a sub-agent that has finished and whose context is past the sub-agent limit is
 // refused, with a reason that tells the session to start a new Agent call with a brief built from the
 // repo and the agent's last report. Resuming it would re-read all of that context for every turn.
 //
@@ -20,16 +20,18 @@
 // missing file or key means "can't tell", which allows. A message to a running agent that finishes
 // before it's delivered still resumes it: left allowed.
 //
-// It acts only while pitwall runs. The threshold is 200K, or PITWALL_SUBAGENT_THRESHOLD when it is set
-// in the session's environment. What it reads is listed in common.mjs.
+// It acts only while pitwall runs. The threshold is PITWALL_SUBAGENT_THRESHOLD when it is set in the
+// session's environment, else the running pitwall's sub-agent limit (W246, 200K by default). What it reads is listed in common.mjs.
 import path from 'node:path';
-import { AGENT_ID, contextOf, isMain, isRecord, kilo, pitwallRunning, readInput, readMeta, subagentsDirOf, thresholdOf as thresholdFrom } from './common.mjs';
+import { CONTEXT_LIMIT_MIN } from './sessionNote.mjs';
+import { AGENT_ID, contextOf, isMain, isRecord, kilo, pitwallRunning, readInput, runningServer, readMeta, subagentsDirOf, thresholdOf as thresholdFrom } from './common.mjs';
 
 /**
- * The threshold, from PITWALL_SUBAGENT_THRESHOLD when it's a positive whole number.
+ * The threshold, from PITWALL_SUBAGENT_THRESHOLD when it's a positive whole number, else `setting`.
  * @param {NodeJS.ProcessEnv} env
+ * @param {number} [setting] the running pitwall's sub-agent limit
  */
-export const thresholdOf = (env) => thresholdFrom(env, 'PITWALL_SUBAGENT_THRESHOLD');
+export const thresholdOf = (env, setting) => thresholdFrom(env, 'PITWALL_SUBAGENT_THRESHOLD', setting);
 
 /**
  * Why a message to a finished, big sub-agent is refused. The id is letters and digits; there is no path.
@@ -82,10 +84,13 @@ export async function runHook(inputText, env, deps) {
     const meta = readMeta(path.join(folder, `agent-${agentId}.meta.json`));
     const finished = meta?.finished === true;
     if (meta === undefined) return undefined;
-    const threshold = thresholdOf(env);
     const context = contextOf(path.join(folder, `agent-${agentId}.jsonl`), { sidechain: true });
-    if (context === undefined || context < threshold) return undefined;
-    if (!(await pitwallRunning(env, deps))) return undefined;
+    // Under the smallest limit there can be, nothing to decide: no server file read, no connection.
+    if (context === undefined || context < thresholdOf(env, CONTEXT_LIMIT_MIN)) return undefined;
+    // Under the running pitwall's own limit, as its server file says, no connection either.
+    const server = await runningServer(env, deps, (file) => context >= thresholdOf(env, file.contextLimits.subagents));
+    if (server === undefined) return undefined;
+    const threshold = thresholdOf(env, server.contextLimits.subagents);
     if (finished) {
       return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: denyReason(agentId, context, threshold) } });
     }

@@ -1153,7 +1153,7 @@ describe('pitwall (the process)', () => {
       const { child, result, url } = await start(['--no-open'], { PITWALL_NO_OPEN: '0', PITWALL_HOME: home });
       expect(await readdir(home)).toEqual(['server.json']);
       const body = JSON.parse(await readFile(join(home, 'server.json'), 'utf8')) as unknown;
-      expect(body).toEqual({ v: 1, url, pid: child.pid });
+      expect(body).toEqual({ v: 1, url, pid: child.pid, contextLimits: { handoff: 200_000, subagents: 200_000 } });
       if (process.platform !== 'win32') expect(statSync(join(home, 'server.json')).mode & 0o777).toBe(0o600);
       child.kill('SIGTERM');
       expect((await result).code).toBe(0);
@@ -1164,11 +1164,11 @@ describe('pitwall (the process)', () => {
       const home = fresh('home');
       const cli = await start(['--no-open'], { PITWALL_HOME: home });
       const dev = await start(['--no-open'], { PITWALL_HOME: home, PITWALL_OPEN_MARKER: fresh('marker') });
-      expect(JSON.parse(await readFile(join(home, 'server.json'), 'utf8'))).toEqual({ v: 1, url: cli.url, pid: cli.child.pid });
+      expect(JSON.parse(await readFile(join(home, 'server.json'), 'utf8'))).toEqual({ v: 1, url: cli.url, pid: cli.child.pid, contextLimits: { handoff: 200_000, subagents: 200_000 } });
       dev.child.kill('SIGTERM');
       expect((await dev.result).code).toBe(0);
       // Not the dev run's to delete.
-      expect(JSON.parse(await readFile(join(home, 'server.json'), 'utf8'))).toEqual({ v: 1, url: cli.url, pid: cli.child.pid });
+      expect(JSON.parse(await readFile(join(home, 'server.json'), 'utf8'))).toEqual({ v: 1, url: cli.url, pid: cli.child.pid, contextLimits: { handoff: 200_000, subagents: 200_000 } });
       cli.child.kill('SIGTERM');
       expect((await cli.result).code).toBe(0);
       expect(existsSync(join(home, 'server.json'))).toBe(false);

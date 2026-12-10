@@ -2,7 +2,7 @@
 // page draws the badges (web/src/sessions.ts and the components re-export these); the server's why_state
 // tool (src/server/whyState.ts) explains them from this same code, so the two can't disagree. Pure, and
 // no text from a session beyond what the badge's label carries.
-import { CONTEXT_HIGH_TOKENS, CONTEXT_WARN_TOKENS, type RecapWaitingOn, type SessionSummary } from './protocol.js';
+import { CONTEXT_LIMIT_DEFAULT, contextHighOf, type RecapWaitingOn, type SessionSummary } from './protocol.js';
 import { isOwnHandoff } from './handoff.js';
 import { indexNeedsYou, isBusy, needsAttention } from './needsYou.js';
 
@@ -190,10 +190,10 @@ function needsBadge(session: SessionSummary): StatusBadge {
 
 export type ContextLevel = 'ok' | 'warn' | 'high';
 
-/** How loud the context badge is (W133): over CONTEXT_WARN_TOKENS warn, over CONTEXT_HIGH_TOKENS high. */
-export function contextLevel(tokens: number): ContextLevel {
-  if (tokens > CONTEXT_HIGH_TOKENS) return 'high';
-  if (tokens > CONTEXT_WARN_TOKENS) return 'warn';
+/** How loud the context badge is (W133): over the hand-off limit warn, over twice it high (W246). */
+export function contextLevel(tokens: number, limit: number = CONTEXT_LIMIT_DEFAULT): ContextLevel {
+  if (tokens > contextHighOf(limit)) return 'high';
+  if (tokens > limit) return 'warn';
   return 'ok';
 }
 

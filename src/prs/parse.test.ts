@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { PR_FAILING_CHECKS_MAX, PR_RELATIONS, PR_TITLE_MAX, prNeedsAttention, type PullRequestSummary } from '../shared/protocol.js';
 import { checkRun, prNode, reviewRequests, rollup, searchPage, statusContext, VIEWER } from '../test/prs.js';
-import { byUpdatedNewestFirst, cleanText, isPullRequestUrl, parsePullRequest, parseSearchResponse, reviewRequestOf } from './parse.js';
+import { byUpdatedNewestFirst, cleanText, isPullRequestUrl, parsePullRequest, parseSearchResponse, PRS_CONTEXTS_MAX, reviewRequestOf } from './parse.js';
 
 const parse = (overrides: Record<string, unknown> = {}) => parsePullRequest(prNode(overrides));
 
@@ -63,6 +63,7 @@ describe('parsePullRequest', () => {
         statusContext('ci/waiting', 'PENDING'),
       ]),
     });
+    // deploy's only run was CANCELLED, so it fails (W250).
     expect(pr).toMatchObject({ checks: 'failing', failingChecks: ['lint', 'e2e', 'deploy', 'ci/legacy'] });
     expect(pr?.failingCount).toBeUndefined();
   });
@@ -92,6 +93,125 @@ describe('parsePullRequest', () => {
     expect(unnamed).not.toHaveProperty('failingChecks');
     expect(unnamed).not.toHaveProperty('failingCount');
     expect(parse({ checks: { state: 'FAILURE', contexts: null } })).toMatchObject({ checks: 'failing' });
+  });
+
+  describe('a cancelled check run (W250)', () => {
+    it("alone, it fails the check: the PR's checks stay failing and name it", () => {
+      const pr = parse({ checks: rollup('FAILURE', [checkRun('review-gate', 'CANCELLED'), checkRun('build', 'SUCCESS')]) });
+      expect(pr).toMatchObject({ checks: 'failing', failingChecks: ['review-gate'] });
+      expect(prNeedsAttention(pr!)).toBe(true);
+      // Two cancelled runs of the same check are still no run that didn't fail.
+      expect(parse({ checks: rollup('FAILURE', [checkRun('review-gate', 'CANCELLED'), checkRun('review-gate', 'CANCELLED')]) })).toMatchObject({
+        checks: 'failing',
+        failingChecks: ['review-gate'],
+      });
+    });
+
+    it('beside a passing run of the same check, the checks are passing', () => {
+      const pr = parse({
+        checks: rollup('FAILURE', [
+          checkRun('review-gate', 'CANCELLED'),
+          checkRun('review-gate', 'SUCCESS'),
+          checkRun('build', 'SUCCESS'),
+          checkRun('docs', 'SKIPPED'),
+          checkRun('lint', 'NEUTRAL'),
+          statusContext('ci/legacy', 'SUCCESS'),
+        ]),
+      });
+      expect(pr?.checks).toBe('passing');
+      expect(pr).not.toHaveProperty('failingChecks');
+      expect(prNeedsAttention(pr!)).toBe(false);
+      // A commit status of the same name counts as a run of it.
+      expect(parse({ checks: rollup('FAILURE', [checkRun('review-gate', 'CANCELLED'), statusContext('review-gate', 'SUCCESS')]) })?.checks).toBe('passing');
+    });
+
+    it('beside passing runs of other checks only, it fails', () => {
+      const pr = parse({ checks: rollup('FAILURE', [checkRun('review-gate', 'CANCELLED'), checkRun('build', 'SUCCESS'), statusContext('ci/legacy', 'SUCCESS')]) });
+      expect(pr).toMatchObject({ checks: 'failing', failingChecks: ['review-gate'] });
+    });
+
+    it('fails when it has no readable name', () => {
+      for (const name of [42, '\u0007‮']) {
+        const pr = parse({ checks: rollup('FAILURE', [checkRun(name, 'CANCELLED'), checkRun('build', 'SUCCESS')]) });
+        expect(pr?.checks, JSON.stringify(name)).toBe('failing');
+        expect(pr).not.toHaveProperty('failingChecks');
+      }
+    });
+
+    it('beside a real failure, the PR is failing and names only the real one', () => {
+      const pr = parse({
+        checks: rollup('FAILURE', [checkRun('review-gate', 'CANCELLED'), checkRun('review-gate', 'SUCCESS'), checkRun('test', 'FAILURE'), checkRun('build', 'SUCCESS')]),
+      });
+      expect(pr).toMatchObject({ checks: 'failing', failingChecks: ['test'] });
+      const status = parse({ checks: rollup('FAILURE', [checkRun('review-gate', 'CANCELLED'), checkRun('review-gate', 'SUCCESS'), statusContext('ci/legacy', 'ERROR')]) });
+      expect(status).toMatchObject({ checks: 'failing', failingChecks: ['ci/legacy'] });
+    });
+
+    it('beside a run of the same check still going, or a status of its name not reported yet, the checks are pending', () => {
+      for (const status of ['QUEUED', 'IN_PROGRESS', 'PENDING', 'REQUESTED', 'WAITING']) {
+        expect(parse({ checks: rollup('FAILURE', [checkRun('review-gate', 'CANCELLED'), checkRun('review-gate', null, status)]) })?.checks, status).toBe('pending');
+      }
+      for (const state of ['PENDING', 'EXPECTED']) {
+        expect(parse({ checks: rollup('FAILURE', [checkRun('review-gate', 'CANCELLED'), statusContext('review-gate', state)]) })?.checks, state).toBe('pending');
+      }
+    });
+
+    it('stays failing when a failed run is older than a passing run of the same check: every run counts', () => {
+      expect(parse({ checks: rollup('FAILURE', [checkRun('test', 'FAILURE'), checkRun('test', 'SUCCESS')]) })).toMatchObject({ checks: 'failing', failingChecks: ['test'] });
+    });
+
+    it(`keeps the rollup's FAILURE when the contexts were cut at ${PRS_CONTEXTS_MAX}: the failing run may be past the cut`, () => {
+      const cut = [
+        checkRun('review-gate', 'CANCELLED'),
+        checkRun('review-gate', 'SUCCESS'),
+        ...Array.from({ length: PRS_CONTEXTS_MAX - 2 }, (_, i) => checkRun(`job ${i + 1}`, 'SUCCESS')),
+      ];
+      expect(parse({ checks: rollup('FAILURE', cut) })?.checks).toBe('failing');
+      expect(parse({ checks: rollup('FAILURE', cut.slice(0, PRS_CONTEXTS_MAX - 1)) })?.checks).toBe('passing');
+    });
+
+    it("keeps the rollup's FAILURE when a context can't be read, or there are none", () => {
+      const unreadable: unknown[] = [
+        'junk',
+        null,
+        { __typename: 'Unknown', name: 'x', conclusion: 'SUCCESS' },
+        checkRun('next', 'SOMETHING_NEW'),
+        checkRun('done without a conclusion', null),
+        checkRun('odd status', null, 'SOMETHING_NEW'),
+        statusContext('ci/odd', 'SOMETHING_NEW'),
+        { __typename: 'StatusContext', context: 'ci/none', state: 42 },
+      ];
+      for (const context of unreadable) {
+        const contexts = [checkRun('review-gate', 'CANCELLED'), checkRun('review-gate', 'SUCCESS'), context];
+        expect(parse({ checks: rollup('FAILURE', contexts) })?.checks, JSON.stringify(context)).toBe('failing');
+      }
+      expect(parse({ checks: rollup('FAILURE', []) })?.checks).toBe('failing');
+      expect(parse({ checks: { state: 'FAILURE', contexts: { nodes: 'many' } } })?.checks).toBe('failing');
+    });
+
+    it('reads a rollup of ERROR the same way, and leaves SUCCESS and PENDING rollups alone', () => {
+      expect(parse({ checks: rollup('ERROR', [checkRun('review-gate', 'CANCELLED'), checkRun('review-gate', 'SUCCESS')]) })?.checks).toBe('passing');
+      expect(parse({ checks: rollup('ERROR', [checkRun('review-gate', 'CANCELLED')]) })).toMatchObject({ checks: 'failing', failingChecks: ['review-gate'] });
+      expect(parse({ checks: rollup('PENDING', [checkRun('review-gate', 'CANCELLED')]) })?.checks).toBe('pending');
+      expect(parse({ checks: rollup('SUCCESS', [checkRun('review-gate', 'CANCELLED')]) })?.checks).toBe('passing');
+    });
+  });
+
+  describe('a stale check run, one that never finished within 14 days (W250)', () => {
+    it('beside a passing run of the same check, the checks are passing', () => {
+      const pr = parse({ checks: rollup('FAILURE', [checkRun('old', 'STALE'), checkRun('old', 'SUCCESS'), checkRun('build', 'SUCCESS')]) });
+      expect(pr?.checks).toBe('passing');
+      expect(pr).not.toHaveProperty('failingChecks');
+    });
+
+    it('beside passing runs of other checks only, it fails and is named', () => {
+      expect(parse({ checks: rollup('FAILURE', [checkRun('old', 'STALE'), checkRun('build', 'SUCCESS')]) })).toMatchObject({ checks: 'failing', failingChecks: ['old'] });
+      expect(parse({ checks: rollup('FAILURE', [checkRun('old', 'STALE')]) })).toMatchObject({ checks: 'failing', failingChecks: ['old'] });
+    });
+
+    it('beside a run of the same check still going, the checks are pending', () => {
+      expect(parse({ checks: rollup('FAILURE', [checkRun('old', 'STALE'), checkRun('old', null, 'IN_PROGRESS')]) })?.checks).toBe('pending');
+    });
   });
 
   it('cleans failing checks’ names as titles are cleaned, and dedupes what they clean to', () => {

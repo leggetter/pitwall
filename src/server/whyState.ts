@@ -4,7 +4,7 @@
 // can't disagree; mcpTools.test.ts' "why_state (W178)" tests check that for each status. Pure. Everything in the
 // answer is pitwall's own fixed words, ids, enums, numbers and times, except what is under `untrusted`
 // (a prompt's reason, a job's line, a PR's repo): text from sessions or GitHub, plain and capped by the caller.
-import { CONTEXT_HIGH_TOKENS, CONTEXT_WARN_TOKENS, type PullRequestSummary, type SessionSummary } from '../shared/protocol.js';
+import { CONTEXT_LIMIT_DEFAULT, contextHighOf, type PullRequestSummary, type SessionSummary } from '../shared/protocol.js';
 import { indexNeedsYou, isBusy, needsYouReason, ownedPrsBySession, prNeedKind } from '../shared/needsYou.js';
 import { contextLevel, isFlagged, isHandedOff, isSnoozed, NEEDS_YOU_RULES, PR_NEED_RULES, snoozeBack, statusBadge, STATUS_RULES } from '../shared/sessionState.js';
 
@@ -50,7 +50,7 @@ export interface StateExplanation {
  * Explains `session` by the page's rules. `everyone` is every listed session and `prs` the PR list,
  * since which PR a session owns depends on the others (ownedPrsBySession()).
  */
-export function explainState(session: SessionSummary, everyone: readonly SessionSummary[], prs: readonly PullRequestSummary[]): StateExplanation {
+export function explainState(session: SessionSummary, everyone: readonly SessionSummary[], prs: readonly PullRequestSummary[], handoffLimit: number = CONTEXT_LIMIT_DEFAULT): StateExplanation {
   const owned = ownedPrsBySession(everyone, prs).get(session.sessionId);
   const reason = needsYouReason(session, owned);
   const badge = statusBadge(session);
@@ -88,10 +88,10 @@ export function explainState(session: SessionSummary, everyone: readonly Session
   const back = snoozeBack(session);
   if (back !== undefined) snooze.backInNeedsYou = back;
 
-  const context: StateExplanation['context'] = { warnAbove: CONTEXT_WARN_TOKENS, highAbove: CONTEXT_HIGH_TOKENS };
+  const context: StateExplanation['context'] = { warnAbove: handoffLimit, highAbove: contextHighOf(handoffLimit) };
   if (session.contextTokens !== undefined) {
     context.tokens = session.contextTokens;
-    context.level = contextLevel(session.contextTokens);
+    context.level = contextLevel(session.contextTokens, handoffLimit);
   }
 
   const inputs: Record<string, unknown> = {

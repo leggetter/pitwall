@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ConversationCursorError, readConversationPage } from '../index/conversation.js';
-import { CONTEXT_HIGH_TOKENS, CONTEXT_WARN_TOKENS, type ConversationEntry, type ConversationPage, type IndexSnapshot, type PullRequestList, type PullRequestSummary, type RunRate, type SessionRecap, type SessionSummary, type UsageSessionRow } from '../shared/protocol.js';
+import { CONTEXT_LIMIT_DEFAULT, type ContextLimits, type ConversationEntry, type ConversationPage, type IndexSnapshot, type PullRequestList, type PullRequestSummary, type RunRate, type SessionRecap, type SessionSummary, type UsageSessionRow } from '../shared/protocol.js';
 import type { UsageReport } from '../usage/service.js';
 import {
   ANSWER_MAX_CHARS,
@@ -83,9 +83,14 @@ const RECAP: SessionRecap = {
   source: 'pitwall',
 };
 
+/** pitwall's own hand-off limit and its second level (W246). */
+const CONTEXT_WARN_TOKENS = CONTEXT_LIMIT_DEFAULT;
+const CONTEXT_HIGH_TOKENS = 2 * CONTEXT_LIMIT_DEFAULT;
+
 function tools(
   options: {
     sessions?: SessionSummary[];
+    contextLimits?: ContextLimits;
     prs?: Partial<PullRequestList>;
     recaps?: Map<string, SessionRecap> | 'off';
     pages?: Map<string | undefined, ConversationPage>;
@@ -96,7 +101,7 @@ function tools(
     reference?: SupervisorToolSources['reference'];
   } = {},
 ): Record<string, McpTool> {
-  const snapshot = snapshotOf(options.sessions ?? []);
+  const snapshot = { ...snapshotOf(options.sessions ?? []), ...(options.contextLimits === undefined ? {} : { contextLimits: options.contextLimits }) };
   const list: PullRequestList = { source: { ok: true }, refreshing: false, prs: [], ...options.prs };
   const recaps = options.recaps === 'off' ? undefined : (options.recaps ?? new Map<string, SessionRecap>());
   const made = createSupervisorTools({
@@ -752,6 +757,15 @@ describe('why_state (W178)', () => {
     expect(out).toMatchObject({ needsYou: { inNeedsYou: false, indexSaysNeeds: true, setAside: 'flagged' }, flag: { flagged: true }, status: { setAside: true } });
     const snoozed = session('c', { needsYou: { reason: 'asked' }, snoozed: { at: new Date(NOW).toISOString(), until: new Date(NOW + 3_600_000).toISOString() } });
     expect((await call(tools({ sessions: [snoozed] }).why_state!, { id: 'c' })).json).toMatchObject({ needsYou: { setAside: 'snoozed' }, snooze: { snoozed: true } });
+  });
+
+  it('uses the hand-off limit the snapshot carries (W246), for the large-context list and why_state', async () => {
+    const limits = { handoff: 400_000, subagents: 300_000 };
+    const sessions = [session('a', { contextTokens: 300_000 }), session('b', { contextTokens: 900_000 })];
+    const { json } = await call(tools({ sessions, contextLimits: limits, usage: { report: async () => undefined as never } }).get_usage!);
+    expect(json.largeContext).toMatchObject({ overTokens: 400_000, sessions: [{ id: 'b', level: 'high' }] });
+    const why = await call(tools({ sessions, contextLimits: limits }).why_state!, { id: 'a' });
+    expect(why.json.context).toMatchObject({ level: 'ok', warnAbove: 400_000, highAbove: 800_000 });
   });
 
   it('reports the context level, and puts a prompt reason and a job line under untrusted', async () => {

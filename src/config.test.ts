@@ -144,6 +144,18 @@ describe('parseConfig', () => {
     for (const time of ['"18"', '"24:00"', '"6:00"', '"18:00:00"']) expect(fails(`{ "runRate": { "time": ${time} } }`)).toThrow(/"runRate.time" must be a time of day as HH:MM/);
   });
 
+  it('reads "contextLimits" (W246), each a whole number from 50,000 to 1,000,000, and refuses a bad one without quoting it', () => {
+    expect(parse('{}').contextLimits).toBeUndefined();
+    expect(parse('{ "contextLimits": {} }').contextLimits).toEqual({});
+    const { contextLimits, warnings } = parse('{ "contextLimits": { "handoff": 400000, "subagents": 1000000, "supervisor": 5 } }');
+    expect(contextLimits).toEqual({ handoff: 400_000, subagents: 1_000_000 });
+    expect(warnings).toEqual([`${FILE}: unknown key "contextLimits.supervisor", ignored. A newer pitwall may use it.`]);
+    expect(fails('{ "contextLimits": 400000 }')).toThrow(`${FILE}: "contextLimits" must be an object, such as { "handoff": 400000, "subagents": 400000 }`);
+    for (const limit of ['49999', '1000001', '400000.5', '"400000"', 'null', '-400000']) {
+      expect(fails(`{ "contextLimits": { "handoff": ${limit} } }`)).toThrow(`${FILE}: "contextLimits.handoff" must be a whole number of tokens from 50,000 to 1,000,000, such as 400000`);
+    }
+  });
+
   it('reads "editor" (W211), vscode or cursor, and refuses anything else', () => {
     expect(parse('{}').editor).toBeUndefined();
     expect(parse('{ "editor": "cursor" }').editor).toBe('cursor');

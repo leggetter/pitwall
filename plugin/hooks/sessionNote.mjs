@@ -9,7 +9,8 @@
 //
 // Where pitwall is: `~/.pitwall/server.json`, or `$PITWALL_HOME/server.json` when this session's own
 // environment has an absolute PITWALL_HOME. pitwall writes it (src/server/serverFile.ts) as
-// `{ "v": 1, "url": "http://127.0.0.1:<port>", "pid": <n> }`, never the token. A background session's
+// `{ "v": 1, "url": "http://127.0.0.1:<port>", "pid": <n>, "contextLimits": { "handoff": <n>, "subagents": <n> } }`,
+// never the token. A background session's
 // hooks get the background service's environment, not the shell's (spike 015, finding 3), so those
 // find only ~/.pitwall's. The file is read as untrusted:
 //
@@ -20,6 +21,8 @@
 //   30 s, so a pitwall killed without its exit hook stops being named within about 90 s, even when its
 //   pid is reused and another listener takes its port (W176's review, F1);
 // - its URL exactly `http://127.0.0.1:<port>`, its pid a positive integer above 1;
+// - each context limit (W246) a whole number from CONTEXT_LIMIT_MIN to CONTEXT_LIMIT_MAX, else
+//   CONTEXT_LIMIT_DEFAULT, so a bad value can't turn the hooks off or make them nudge at every turn;
 // - then trusted only while kill(pid, 0) finds that process and the port accepts a connection within
 //   CONNECT_TIMEOUT_MS, so a crashed pitwall's file, whose port something else may have taken, adds nothing.
 //
@@ -42,6 +45,36 @@ export const CONNECT_TIMEOUT_MS = 300;
 const INPUT_MAX_BYTES = 64 * 1024;
 const INPUT_TIMEOUT_MS = 1000;
 
+/**
+ * The context limits' default and range (W246), the same as src/shared/protocol.ts' CONTEXT_LIMIT_*,
+ * which src/plugin/contextLimits.test.ts checks: the plugin is plain JavaScript, not built, so it
+ * can't import them.
+ */
+export const CONTEXT_LIMIT_DEFAULT = 200_000;
+export const CONTEXT_LIMIT_MIN = 50_000;
+export const CONTEXT_LIMIT_MAX = 1_000_000;
+
+/**
+ * `value` when it's a whole number from CONTEXT_LIMIT_MIN to CONTEXT_LIMIT_MAX, else the default.
+ * @param {unknown} value
+ * @returns {number}
+ */
+export function limitOf(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= CONTEXT_LIMIT_MIN && value <= CONTEXT_LIMIT_MAX ? value : CONTEXT_LIMIT_DEFAULT;
+}
+
+/**
+ * A limit from the session's environment, `env[name]`, when it's a positive whole number: it beats
+ * pitwall's setting (for tests, and for a person who wants another). Undefined otherwise.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} name
+ * @returns {number | undefined}
+ */
+export function envLimit(env, name) {
+  const raw = env[name];
+  return raw !== undefined && /^[1-9][0-9]{0,9}$/.test(raw) ? Number(raw) : undefined;
+}
+
 const SERVER_URL = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -57,10 +90,11 @@ export function homeOf(env, home) {
 }
 
 /**
- * The server file's URL, port and pid, or undefined when it's missing, stale or can't be trusted.
+ * The server file's URL, port, pid and context limits, or undefined when it's missing, stale or can't
+ * be trusted. A limit that's missing or out of range is the default; the rest of the file still counts.
  * @param {string} file
  * @param {number} [now] the time, in ms since the epoch
- * @returns {{ url: string, port: number, pid: number } | undefined}
+ * @returns {{ url: string, port: number, pid: number, contextLimits: { handoff: number, subagents: number } } | undefined}
  */
 export function readServer(file, now = Date.now()) {
   /** @type {number | undefined} */
@@ -93,13 +127,14 @@ export function readServer(file, now = Date.now()) {
     }
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const { url, pid } = /** @type {Record<string, unknown>} */ (value);
+  const { url, pid, contextLimits } = /** @type {Record<string, unknown>} */ (value);
   const match = typeof url === 'string' ? SERVER_URL.exec(url) : null;
   if (match === null || typeof url !== 'string') return undefined;
   const port = Number(match[1]);
   if (port > 65_535) return undefined;
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 || pid >= 2 ** 31) return undefined;
-  return { url, port, pid };
+  const limits = contextLimits !== null && typeof contextLimits === 'object' && !Array.isArray(contextLimits) ? /** @type {Record<string, unknown>} */ (contextLimits) : {};
+  return { url, port, pid, contextLimits: { handoff: limitOf(limits.handoff), subagents: limitOf(limits.subagents) } };
 }
 
 /**
@@ -138,18 +173,26 @@ export function listening(port, timeoutMs = CONNECT_TIMEOUT_MS) {
 }
 
 /**
- * The note, for pitwall at `url` and this session's id when it's a UUID.
+ * Tokens, short, as the web UI's formatTokens(): "200K", "1M".
+ * @param {number} n
+ */
+const short = (n) => (n >= 1_000_000 && n % 100_000 === 0 ? `${n / 1_000_000}M` : `${Math.floor(n / 1000)}K`);
+
+/**
+ * The note, for pitwall at `url` and this session's id when it's a UUID. `subagentLimit` is the sub-agent
+ * limit the guard refuses past: PITWALL_SUBAGENT_THRESHOLD, else pitwall's setting (W246).
  * @param {string} url
  * @param {string | undefined} sessionId
+ * @param {number} [subagentLimit]
  * @returns {string}
  */
-export function noteFor(url, sessionId) {
+export function noteFor(url, sessionId, subagentLimit = CONTEXT_LIMIT_DEFAULT) {
   const self = sessionId === undefined ? '' : `: ${url}/?session=${sessionId}`;
   return [
     `pitwall (${url}) watches this machine's Claude Code sessions, this one included${self}.`,
     `When you mention a session, say in a few words what it is, then link its short ID (the first 8 characters): [<short id>](${url}/?session=<full session ID>).`,
     'To propose a new, separate session, use the pitwall skill; the user starts it from pitwall.',
-    "Give each piece of work to a fresh sub-agent (a new Agent call with a brief from the repo and the last agent's report), not another message to a finished one: pitwall refuses that past 200K tokens of its context.",
+    `Give each piece of work to a fresh sub-agent (a new Agent call with a brief from the repo and the last agent's report), not another message to a finished one: pitwall refuses that past ${short(subagentLimit)} tokens of its context.`,
     'If a hook tells you your context is large, finish the piece to a safe point, then hand off (this conversation continues with fresh context) or report.',
     'This replaces any earlier pitwall note in this conversation.',
   ].join('\n');
@@ -177,7 +220,8 @@ export async function runHook(inputText, env, deps = {}) {
     if (server === undefined) return '';
     if (!(deps.alive ?? isAlive)(server.pid)) return '';
     if (!(await (deps.listening ?? listening)(server.port))) return '';
-    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: noteFor(server.url, sessionId) } });
+    const subagentLimit = envLimit(env, 'PITWALL_SUBAGENT_THRESHOLD') ?? server.contextLimits.subagents;
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: noteFor(server.url, sessionId, subagentLimit) } });
   } catch {
     return '';
   }
