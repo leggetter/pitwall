@@ -112,8 +112,10 @@
   margin-top: calc(-1 * var(--pw-space-3));
 }
 
-/* Claude Code's defaults behind an info icon at the line's end, level with its text. */
-.work-intro .info-tip {
+/* Claude Code's defaults behind an info icon at the line's end, level with its text; and the
+   Context limits tab's note on the environment variables (W246). */
+.work-intro .info-tip,
+.context-limits-intro .info-tip {
   margin-left: var(--pw-space-1);
   vertical-align: middle;
 }

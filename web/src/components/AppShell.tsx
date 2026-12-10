@@ -120,7 +120,8 @@ import { ApiContext } from '../api.js';
 import { flaggedText, flagSession, UNDO_FLAG, unflaggedText, unflagSession } from '../flags.js';
 import { dismissedToast, dismissPr, UNDO_DISMISS, undismissedToast, undismissPr } from '../prDismiss.js';
 import { dropOldMarks, snoozedToast, snoozeSession, UNDO_SNOOZE, unsnoozeSession, wokenText } from '../snooze.js';
-import type { PullRequestRelation, PullRequestSummary, SessionSummary, SpawnRequest } from '../../../src/shared/protocol.js';
+import { handoffLimitOf, type PullRequestRelation, type PullRequestSummary, type SessionSummary, type SpawnRequest } from '../../../src/shared/protocol.js';
+import { ContextLimitContext } from '../context.js';
 import {
   composeWork,
   countNeeds,
@@ -2311,6 +2312,8 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
     <ToastContext.Provider value={toasts.show}>
     {/* The run rate for the supervisor's cards too (W160), so they show the header's figures and ask for none. */}
     <RunRateContext.Provider value={runRate}>
+    {/* The hand-off limit (W246), for every context badge, from the snapshot, so a change in Preferences reaches each tab. */}
+    <ContextLimitContext.Provider value={handoffLimitOf(snapshot)}>
     <div className="app" ref={app} data-layout={layout} data-repos={reposFolded ? 'folded' : undefined} data-repos-collapsed={reposRail ? '' : undefined} data-list-collapsed={listRail ? '' : undefined}>
       <AppStrips relayOff={relayOff} onRelayDetails={relayAlert ? showRelayAlert : undefined} recaps={snapshot?.recaps} supervisor={supervisor} onSupervisor={openSupervisor} />
       <Header
@@ -2568,6 +2571,7 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
       {/* Last, so it's above everything; focus that a dismissed toast had goes to the list's heading, or the view's while it covers the list. */}
       <ToastRegion {...toasts.region} onFocusLost={focusList} />
     </div>
+    </ContextLimitContext.Provider>
     </RunRateContext.Provider>
     </ToastContext.Provider>
   );

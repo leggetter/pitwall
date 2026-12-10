@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // The hand-off nudge (M5.1, W133 B; spike 012; moved into the pitwall plugin by W197): a Stop hook
-// that, once a session's context passes 200K tokens, tells it to finish safely and hand off. It was in
+// that, once a session's context passes the hand-off limit (pitwall's setting, W246; 200K by default), tells it to finish safely and hand off. It was in
 // pitwall's own .claude/settings.json; in the plugin, every session pitwall watches gets it. Claude
 // Code runs it in exec form, `node` with this file, after each turn of the main session. Sub-agents
 // finish with SubagentStop, and Stop never fires inside one, so a sub-agent's own growth is
@@ -22,16 +22,18 @@
 //
 // Plain JavaScript with no dependencies, checked through its JSDoc (tsconfig.json).
 import path from 'node:path';
-import { SESSION_ID, isMain, THRESHOLD, contextOf, isRecord, kilo, levelOf, pitwallRunning, readInput, readLevel, stateDirOf, thresholdOf as thresholdFrom, writeLevel } from './common.mjs';
+import { SESSION_ID, isMain, THRESHOLD, contextOf, isRecord, kilo, levelOf, pitwallRunning, readInput, runningServer, readLevel, stateDirOf, thresholdOf as thresholdFrom, writeLevel } from './common.mjs';
 
 export { THRESHOLD, levelOf };
 export { lastContext } from './common.mjs';
 
 /**
- * The threshold, from PITWALL_HANDOFF_THRESHOLD when it's a positive whole number (for tests).
+ * The threshold, from PITWALL_HANDOFF_THRESHOLD when it's a positive whole number, else `setting`, the
+ * running pitwall's hand-off limit (W246).
  * @param {NodeJS.ProcessEnv} env
+ * @param {number} [setting]
  */
-export const thresholdOf = (env) => thresholdFrom(env, 'PITWALL_HANDOFF_THRESHOLD');
+export const thresholdOf = (env, setting) => thresholdFrom(env, 'PITWALL_HANDOFF_THRESHOLD', setting);
 
 /**
  * What the session is told.
@@ -69,11 +71,12 @@ export async function runHook(inputText, env, deps) {
     const transcript = input.transcript_path;
     if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return undefined;
     if (typeof transcript !== 'string' || !path.isAbsolute(transcript)) return undefined;
-    if (!(await pitwallRunning(env, deps))) return undefined;
+    const server = await runningServer(env, deps);
+    if (server === undefined) return undefined;
 
     const context = contextOf(transcript);
     if (context === undefined) return undefined;
-    const threshold = thresholdOf(env);
+    const threshold = thresholdOf(env, server.contextLimits.handoff);
     const dir = stateDirOf(env);
     const level = levelOf(context, threshold);
     const nudged = readLevel(dir, sessionId);

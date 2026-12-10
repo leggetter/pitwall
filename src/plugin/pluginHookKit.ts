@@ -15,6 +15,11 @@ export interface Kit {
   /** PITWALL_HOME that holds no server file: pitwall isn't running. */
   emptyHome: string;
   stateDir: string;
+  /**
+   * Writes `home`'s server.json again, with `contextLimits` as given (W246), or without it for
+   * undefined: any value, so a test can give one that's out of range or the wrong type.
+   */
+  setContextLimits(contextLimits: unknown): void;
   close(): Promise<void>;
 }
 
@@ -31,13 +36,17 @@ export async function makeKit(prefix: string): Promise<Kit> {
     chmodSync(dir, 0o700);
   }
   const file = path.join(home, 'server.json');
-  writeFileSync(file, JSON.stringify({ v: 1, url: `http://127.0.0.1:${port}`, pid: process.pid }), { mode: 0o600 });
-  chmodSync(file, 0o600);
+  const write = (contextLimits: unknown) => {
+    writeFileSync(file, JSON.stringify({ v: 1, url: `http://127.0.0.1:${port}`, pid: process.pid, ...(contextLimits === undefined ? {} : { contextLimits }) }), { mode: 0o600 });
+    chmodSync(file, 0o600);
+  };
+  write(undefined);
   return {
     tmp,
     home,
     emptyHome,
     stateDir: path.join(tmp, 'state'),
+    setContextLimits: write,
     close: async () => {
       await new Promise((resolve) => server.close(resolve));
       rmSync(tmp, { recursive: true, force: true });

@@ -174,7 +174,7 @@ describe('the Preferences dialog', () => {
     renderApp();
     const dialog = openPreferences();
     expect(dialog.getAttribute('aria-modal')).toBe('true');
-    expect(document.getElementById(dialog.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Each change applies at once. This browser remembers the view settings; pitwall keeps the models for this run.');
+    expect(document.getElementById(dialog.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Each change applies at once. This browser remembers the view settings; pitwall keeps the models and context limits for this run.');
     expect(dialog.classList.contains('lg')).toBe(true);
     expect(dialog.querySelector('.dialog-foot')).toBeNull();
     expect(within(dialog).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Close']);
@@ -190,6 +190,7 @@ describe('the Preferences dialog', () => {
       ['Repo list', 'true', 0],
       ['Session view', 'false', -1],
       ['Models and effort', 'false', -1],
+      ['Context limits', 'false', -1],
     ]);
     // Every panel is in the page, hidden but the open one's, each named by its tab and controlled by it.
     const panels = [...dialog.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
@@ -197,6 +198,7 @@ describe('the Preferences dialog', () => {
       ['Repo list', false],
       ['Session view', true],
       ['Models and effort', true],
+      ['Context limits', true],
     ]);
     expect(tabs.map((tab) => tab.getAttribute('aria-controls'))).toEqual(panels.map((panel) => panel.id));
     // No heading says the tab's name again.
@@ -205,7 +207,7 @@ describe('the Preferences dialog', () => {
     // Models and effort (W119) has none without the API: its selects load from the server.
     expect(groupsIn(within(dialog).getByRole('tabpanel'))).toEqual([GROUP_BY]);
     expect(groupsIn(openPreferencesTab('Session view'))).toEqual([BACKGROUND_TAB, TERMINAL_FOCUS]);
-    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false', 'false']);
     for (const each of [...dialog.querySelectorAll('fieldset')]) {
       expect(each.tagName).toBe('FIELDSET');
       expect(each.firstElementChild?.tagName).toBe('LEGEND');
@@ -239,7 +241,7 @@ describe('the Preferences dialog', () => {
     renderApp();
     const dialog = openPreferences();
     expect(within(dialog).getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Preferences']);
-    expect(within(dialog).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Repo list', 'Session view', 'Models and effort']);
+    expect(within(dialog).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Repo list', 'Session view', 'Models and effort', 'Context limits']);
     expect(within(dialog).queryByRole('group', { name: 'Single-key shortcuts' })).toBeNull();
     expect(within(dialog).queryByRole('group', { name: 'Theme' })).toBeNull();
     // Nothing else to tick or press, and no radio for the shortcuts' On and Off or the theme's three.
@@ -320,16 +322,18 @@ describe('the Preferences dialog', () => {
   it('moves along its tabs with ← and →, wrapping, and Home and End, opening one only on Enter, Space or a click (W244)', () => {
     renderApp();
     const dialog = openPreferences();
-    const [repoList, sessionView, work] = within(dialog).getAllByRole('tab');
+    const [repoList, sessionView, work, limits] = within(dialog).getAllByRole('tab');
     const open = () => within(dialog).getAllByRole('tab').find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent;
     repoList!.focus();
     fireEvent.keyDown(repoList!, { key: 'ArrowRight' });
     expect([document.activeElement, open()]).toEqual([sessionView, 'Repo list']);
     fireEvent.keyDown(sessionView!, { key: 'End' });
-    expect(document.activeElement).toBe(work);
-    fireEvent.keyDown(work!, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(limits);
+    fireEvent.keyDown(limits!, { key: 'ArrowRight' });
     expect(document.activeElement).toBe(repoList);
     fireEvent.keyDown(repoList!, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(limits);
+    fireEvent.keyDown(limits!, { key: 'ArrowLeft' });
     expect(document.activeElement).toBe(work);
     fireEvent.click(work!);
     expect([open(), work!.tabIndex, repoList!.tabIndex]).toEqual(['Models and effort', 0, -1]);

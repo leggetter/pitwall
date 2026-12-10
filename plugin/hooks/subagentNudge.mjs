@@ -3,7 +3,7 @@
 // The sub-agent context nudge (W197, spike 018, finding 6): a PostToolUse hook. Stop never fires inside
 // a sub-agent, so one that grows within a single piece of work isn't told by the hand-off nudge
 // (handoffNudge.mjs). A PostToolUse call from inside one carries `agent_id`; once that agent's context
-// passes 200K tokens, and again past 400K, this adds a note to what it sees: finish this piece to a safe
+// passes the sub-agent limit (pitwall's setting, W246; 200K by default), and again past twice it, this adds a note to what it sees: finish this piece to a safe
 // point and report; don't start new work.
 //
 // It runs after every tool call of every session and sub-agent, so it returns at once, before any file is
@@ -14,16 +14,18 @@
 // beside the session's transcript (common.mjs, subagentsDirOf()). It acts only while pitwall runs. The
 // size is a step behind: the latest finished call's. Fails soft like the others: any error prints nothing.
 //
-// The threshold is 200K, or PITWALL_SUBAGENT_THRESHOLD in the session's environment (the guard's, too).
+// The threshold is PITWALL_SUBAGENT_THRESHOLD in the session's environment (the guard's, too), else the
+// running pitwall's sub-agent limit (W246, 200K by default).
 // The levels already told are kept per session and agent under os.tmpdir() (common.mjs, writeLevel()).
 import path from 'node:path';
-import { AGENT_ID, SESSION_ID, contextOf, isMain, isRecord, kilo, levelOf, pitwallRunning, readInput, readLevel, stateDirOf, subagentsDirOf, thresholdOf as thresholdFrom, writeLevel } from './common.mjs';
+import { AGENT_ID, SESSION_ID, contextOf, isMain, isRecord, kilo, levelOf, pitwallRunning, readInput, readLevel, runningServer, stateDirOf, subagentsDirOf, thresholdOf as thresholdFrom, writeLevel } from './common.mjs';
 
 /**
- * The threshold, from PITWALL_SUBAGENT_THRESHOLD when it's a positive whole number.
+ * The threshold, from PITWALL_SUBAGENT_THRESHOLD when it's a positive whole number, else `setting`.
  * @param {NodeJS.ProcessEnv} env
+ * @param {number} [setting] the running pitwall's sub-agent limit
  */
-export const thresholdOf = (env) => thresholdFrom(env, 'PITWALL_SUBAGENT_THRESHOLD');
+export const thresholdOf = (env, setting) => thresholdFrom(env, 'PITWALL_SUBAGENT_THRESHOLD', setting);
 
 /**
  * What the sub-agent is told, by level.
@@ -66,11 +68,12 @@ export async function runHook(inputText, env, deps) {
     if (told >= 2) return undefined;
     const folder = subagentsDirOf(input.transcript_path);
     if (folder === undefined) return undefined;
-    if (!(await pitwallRunning(env, deps))) return undefined;
+    const server = await runningServer(env, deps);
+    if (server === undefined) return undefined;
 
     const context = contextOf(path.join(folder, `agent-${agentId}.jsonl`), { sidechain: true });
     if (context === undefined) return undefined;
-    const threshold = thresholdOf(env);
+    const threshold = thresholdOf(env, server.contextLimits.subagents);
     const level = levelOf(context, threshold);
     if (level <= told) return undefined;
     writeLevel(dir, key, level);

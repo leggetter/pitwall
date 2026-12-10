@@ -63,6 +63,7 @@ type Security = typeof import('../../src/server/security.js');
 type Static = typeof import('../../src/server/static.js');
 type Protocol = typeof import('../../src/shared/protocol.js');
 type Work = typeof import('../../src/server/work.js');
+type ContextLimitsModule = typeof import('../../src/server/contextLimits.js');
 type ClaudeDefaultsModule = typeof import('../../src/server/claudeDefaults.js');
 type LinkCodesModule = typeof import('../../src/server/linkCodes.js');
 type TrustModule = typeof import('../../src/server/trust.js');
@@ -74,6 +75,8 @@ export interface Built {
   protocol: Protocol;
   /** The model and effort store and its checks (W119), so the fake server answers WORK_PATH as the real one. */
   work: Work;
+  /** The context limits' store and checks (W246), so the fake server answers CONTEXT_LIMITS_PATH as the real one. */
+  contextLimits: ContextLimitsModule;
   /** Claude Code's defaults (W122), worked out from made-up settings files, never this machine's. */
   claudeDefaults: ClaudeDefaultsModule;
   /** The one-time codes for a pitwall link opened in a new tab (W175), so the fake issues and redeems them as the real server does. */
@@ -85,7 +88,7 @@ export interface Built {
 /** Imports the modules the fake server uses from a server build, such as dist. */
 export async function importBuilt(dist: string): Promise<Built> {
   const load = (path: string) => import(pathToFileURL(join(dist, path)).href);
-  const [security, staticFiles, protocol, work, claudeDefaults, linkCodes, trust] = await Promise.all([
+  const [security, staticFiles, protocol, work, claudeDefaults, linkCodes, trust, contextLimits] = await Promise.all([
     load('server/security.js'),
     load('server/static.js'),
     load('shared/protocol.js'),
@@ -93,8 +96,9 @@ export async function importBuilt(dist: string): Promise<Built> {
     load('server/claudeDefaults.js'),
     load('server/linkCodes.js'),
     load('server/trust.js'),
+    load('server/contextLimits.js'),
   ]);
-  return { security: security as Security, static: staticFiles as Static, protocol: protocol as Protocol, work: work as Work, claudeDefaults: claudeDefaults as ClaudeDefaultsModule, linkCodes: linkCodes as LinkCodesModule, trust: trust as TrustModule };
+  return { security: security as Security, static: staticFiles as Static, protocol: protocol as Protocol, work: work as Work, contextLimits: contextLimits as ContextLimitsModule, claudeDefaults: claudeDefaults as ClaudeDefaultsModule, linkCodes: linkCodes as LinkCodesModule, trust: trust as TrustModule };
 }
 
 export interface Records {
@@ -121,6 +125,8 @@ export interface Records {
   }>;
   /** Each POST of WORK_PATH (W119): the overrides sent, and the status they got. */
   workPosts: Array<{ overrides: unknown; status: number }>;
+  /** Each POST of CONTEXT_LIMITS_PATH (W246): the overrides sent, and the status they got. */
+  contextLimitPosts: Array<{ overrides: unknown; status: number }>;
   /**
    * Each upload to ATTACHMENTS_PATH (W82), in the order they were answered: its name, type and size,
    * the status it got, and its id when kept. `aborted` is one the page gave up on before its answer.
@@ -186,6 +192,7 @@ const emptyRecords = (): Records => ({
   sizes: [],
   spawns: [],
   workPosts: [],
+  contextLimitPosts: [],
   relays: [],
   flags: [],
   prDismissals: [],
@@ -359,6 +366,11 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       },
     });
   let work = madeUpWork();
+  // The context limits (W246): a made-up config file's sub-agent limit, 300K; the hand-off limit pitwall's own.
+  const madeUpLimits = () => built.contextLimits.createContextLimitStore({ config: { subagents: 300_000 }, configFile: '/Users/example/.pitwall/config.json' });
+  let limits = madeUpLimits();
+  /** The world's snapshot with the limits that apply, as the real server's decorated view gives it. */
+  const snapshotNow = (): IndexSnapshot => ({ ...world.snapshot(), contextLimits: limits.limits() });
   // The uploads kept (W82), by id, and the names that have had their one failure.
   const uploaded = new Map<string, { used: boolean }>();
   const failedOnce = new Set<string>();
@@ -380,7 +392,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
   };
 
   const broadcast = () => {
-    const message = JSON.stringify({ type: 'snapshot', snapshot: world.snapshot() });
+    const message = JSON.stringify({ type: 'snapshot', snapshot: snapshotNow() });
     for (const ws of indexSockets) ws.send(message);
   };
   const broadcastPrs = () => {
@@ -434,7 +446,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     res.setHeader('Cache-Control', 'no-store');
 
     const url = new URL(req.url ?? '/', origin);
-    if (method === 'GET' && url.pathname === protocol.SNAPSHOT_PATH) return json(res, 200, world.snapshot() satisfies IndexSnapshot);
+    if (method === 'GET' && url.pathname === protocol.SNAPSHOT_PATH) return json(res, 200, snapshotNow() satisfies IndexSnapshot);
     if (method === 'GET' && url.pathname === protocol.DIRECTORIES_PATH) return json(res, 200, world.directories() satisfies DirectoryList);
     if (method === 'GET' && url.pathname === protocol.EDITORS_PATH) return json(res, 200, EDITORS);
     if (method === 'GET' && url.pathname === protocol.PRS_PATH) return json(res, 200, world.prList() satisfies PullRequestList);
@@ -469,6 +481,14 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     }
     // The header's run rate (W159): the made-up state the world is set to.
     if (method === 'GET' && url.pathname === protocol.RUN_RATE_PATH) return json(res, 200, world.runRate());
+    if (method === 'GET' && url.pathname === protocol.CONTEXT_LIMITS_PATH) return json(res, 200, limits.settings());
+    if (method === 'POST' && url.pathname === protocol.CONTEXT_LIMITS_PATH) {
+      const body = await readJson(req);
+      const result = limits.update(body);
+      records.contextLimitPosts.push({ overrides: isRecord(body) ? body.overrides : undefined, status: result.ok ? 200 : 400 });
+      if (result.ok) broadcast();
+      return result.ok ? json(res, 200, result.settings) : json(res, 400, { error: result.error });
+    }
     if (method === 'POST' && url.pathname === protocol.WORK_PATH) {
       const body = await readJson(req);
       const result = work.update(body);
@@ -1177,7 +1197,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       ws,
       () => {
         ws.send(JSON.stringify({ type: 'authenticated', apiKey }));
-        ws.send(JSON.stringify({ type: 'snapshot', snapshot: world.snapshot() }));
+        ws.send(JSON.stringify({ type: 'snapshot', snapshot: snapshotNow() }));
         // Right after the first snapshot, as the server sends it (W95).
         ws.send(JSON.stringify({ type: 'prs', prs: world.prList() }));
         indexSockets.add(ws);
@@ -1330,6 +1350,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       world.reset(resetOptions);
       records = emptyRecords();
       work = madeUpWork();
+      limits = madeUpLimits();
       uploaded.clear();
       failedOnce.clear();
       resumeOrder.listedFirst = false;

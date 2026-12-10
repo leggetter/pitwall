@@ -3,18 +3,22 @@
 
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { CONTEXT_HIGH_TOKENS, CONTEXT_WARN_TOKENS, type SessionSummary } from '../../../src/shared/protocol.js';
-import { contextLevel, formatTokens } from '../context.js';
+import { CONTEXT_LIMIT_DEFAULT, type SessionSummary } from '../../../src/shared/protocol.js';
+import { ContextLimitContext, contextLevel, formatTokens } from '../context.js';
 import { group, session } from '../test/fixtures.js';
 import { ContextMeta, ContextNote } from './ContextGauge.js';
 import { SessionRow } from './SessionRow.js';
 
-function renderRow(s: SessionSummary) {
-  render(
+const CONTEXT_WARN_TOKENS = CONTEXT_LIMIT_DEFAULT;
+const CONTEXT_HIGH_TOKENS = 2 * CONTEXT_LIMIT_DEFAULT;
+
+function renderRow(s: SessionSummary, limit?: number) {
+  const row = (
     <ul>
       <SessionRow session={s} group={group({ sessions: [s] })} />
-    </ul>,
+    </ul>
   );
+  render(limit === undefined ? row : <ContextLimitContext.Provider value={limit}>{row}</ContextLimitContext.Provider>);
   return document.querySelector<HTMLElement>('li.session')!;
 }
 
@@ -26,6 +30,12 @@ describe('context levels and numbers', () => {
     expect(contextLevel(CONTEXT_HIGH_TOKENS + 1)).toBe('high');
   });
 
+  it('follows the hand-off limit (W246): over it in warning, over twice it in danger', () => {
+    expect(contextLevel(400_000, 400_000)).toBe('ok');
+    expect(contextLevel(400_001, 400_000)).toBe('warn');
+    expect(contextLevel(800_001, 400_000)).toBe('high');
+  });
+
   it('shortens, rounding down', () => {
     expect(formatTokens(850)).toBe('850');
     expect(formatTokens(85_400)).toBe('85K');
@@ -35,6 +45,15 @@ describe('context levels and numbers', () => {
 });
 
 describe("the row's context badge", () => {
+  it('shows nothing under the limit the AppShell provides (W246)', () => {
+    expect(renderRow(session({ contextTokens: 300_000 }), 400_000).querySelector('.context-badge')).toBeNull();
+  });
+
+  it('flags over twice the limit the AppShell provides in danger (W246)', () => {
+    const row = renderRow(session({ contextTokens: 850_000 }), 400_000);
+    expect(row.querySelector('.context-badge')?.textContent).toBe('Context 850K, over 800K');
+  });
+
   it('shows nothing at or below 200K, or when the size is unknown', () => {
     const row = renderRow(session({ contextTokens: 150_000 }));
     expect(row.querySelector('.context-badge')).toBeNull();

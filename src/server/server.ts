@@ -68,6 +68,10 @@
 //                                      page; 'off' with --no-usage, 404 without a usage source
 //   GET /api/work, POST /api/work       then work.ts: WorkSettings; POST replaces the overrides, JSON,
 //                                      at most 4 KiB, each value checked, else 400 and nothing changes
+//   GET /api/context-limits,            then contextLimits.ts: the hand-off and sub-agent context limits
+//     POST /api/context-limits          (W246), pitwall's, the config file's and the app's for this run;
+//                                      POST replaces the app's, JSON (else 415), at most 1 KiB (else 413),
+//                                      each value checked, else 400 and nothing changes
 //   /mcp                                outside /api/*, so neither the token nor the apiKey is taken
 //                                      there: Host only, then mcp.ts: no Origin, POST, the running
 //                                      supervisor's own bearer token, JSON, at most 64 KiB. 404 with
@@ -157,6 +161,7 @@ import { createTrustServer, OwnPids, type TrustOptions } from './trust.js';
 import { DEFAULT_AUTH_TIMEOUT_MS, handleClient, MAX_PAYLOAD_BYTES } from './websocket.js';
 import { registerUsage } from './usageRoutes.js';
 import { createWorkStore, registerWork } from './work.js';
+import { createContextLimitStore, registerContextLimits } from './contextLimits.js';
 
 export const DEFAULT_PORT = 4517;
 
@@ -304,6 +309,8 @@ export async function startServerWithInternals(
   const attachments = new AttachmentStore({ ...internals.attachments, home: options.pitwallHome });
   // The model and effort for each kind of work (W119): the CLI's store, or pitwall's own defaults.
   const work = options.work ?? createWorkStore();
+  // The context limits (W246): the CLI's store, or pitwall's own. The snapshot carries what applies.
+  const contextLimits = options.contextLimits ?? createContextLimitStore();
   // Your open PRs (M4): the CLI's poller, or off. Started once listening, stopped on close(). With
   // Not for me (W188): each PR you dismissed carries `dismissed` until something new happens, in every
   // list the page, the supervisor and recaps read.
@@ -313,8 +320,9 @@ export async function startServerWithInternals(
   const recaps = options.recaps;
   // With recaps, each session's recap, its title and Needs you's 'recap' reason, under W105's view.
   // What each session started with a work profile used, kept in pitwall's home, for its resume (W155),
-  // each linked to its session id as a snapshot read through the views lists its short id. A view
-  // that changes nothing, so it adds no subscription of its own.
+  // each linked to its session id as a snapshot read through the views lists its short id. The same
+  // view adds the context limits (W246) and subscribes to them, so a change in Preferences sends the
+  // snapshot again; linking launches changes nothing and adds no subscription.
   const launches = new SessionLaunches(options.pitwallHome === undefined ? {} : { home: options.pitwallHome });
   const linked = createDecoratedView(indexer, {
     decorate: (snapshot) => {
@@ -324,10 +332,12 @@ export async function startServerWithInternals(
         // Fails soft: a record not linked yet is still found by its short id.
       }
       // The header's run rate (W159): the page asks for it only when the snapshot says it's on.
-      return options.usage?.planReads === true ? { ...snapshot, planUsage: 'on' } : snapshot;
+      // The context limits (W246), for the badge, why_state and the supervisor's large-context list.
+      return { ...snapshot, ...(options.usage?.planReads === true ? { planUsage: 'on' as const } : {}), contextLimits: contextLimits.limits() };
     },
-    version: () => 0,
-    subscribe: () => () => {},
+    // A change in Preferences sends the snapshot again, so every tab's badge follows it.
+    version: () => contextLimits.version(),
+    subscribe: (listener) => contextLimits.subscribe(() => listener()),
   });
   const recapped = recaps === undefined ? undefined : createRecapView(linked, recaps);
   // Flags, "It doesn't need me" (W153): each flagged session's `flagged`, over recaps, since a 'recap' flag is for its recap.
@@ -484,6 +494,7 @@ export async function startServerWithInternals(
     registerSupervisor(app, supervisor, supervisorActions);
     registerMcp(app, mcp);
     registerUsage(app, options.usage);
+    registerContextLimits(app, contextLimits);
     registerWork(app, work, async (dir) => {
       const checked = await checkDirectory(dir, indexer.latest()?.roots ?? []);
       return checked.ok ? checked.path : undefined;

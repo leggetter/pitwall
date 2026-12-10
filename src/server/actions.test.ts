@@ -1,6 +1,7 @@
 // Spawn, stop and remove, through the real HTTP server and its /api/* checks,
 // with a fake command runner, so no test ever runs `claude`. Made-up sessions
 // only.
+import { createContextLimitStore, type ContextLimitStore } from './contextLimits.js';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
@@ -17,6 +18,7 @@ import {
   SPAWN_PATH,
   stopPath,
   WORK_PATH,
+  CONTEXT_LIMITS_PATH,
   WS_PATH,
   type IndexSnapshot,
   type ServerMessage,
@@ -1901,6 +1903,64 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
     expect((await get(port, WORK_PATH, { authorization: `Bearer ${TOKEN}` })).status).toBe(200);
     expect((await get(port, WORK_PATH, { authorization: `Bearer ${TOKEN}`, origin: 'http://evil.example' })).status).toBe(403);
     expect((await get(port, WORK_PATH, { authorization: `Bearer ${TOKEN}`, host: `localhost:${port}` })).status).toBe(403);
+  });
+
+  describe('context limits (W246)', () => {
+    async function startLimits(limits: ContextLimitStore) {
+      const server = await startServerWithInternals({ indexer: fakeIndexer(), token: TOKEN, webRoot, port: 0, work: configured(), contextLimits: limits }, { actions: { pluginDir: false, run: fakeRunner(backgrounded()), env: {}, agents: fakeAgents() } });
+      running.push(server);
+      return { server, apiKey: await apiKeyOf(server.port), run: fakeRunner(backgrounded()) };
+    }
+
+    it('GET answers each layer; POST replaces the overrides, tells subscribers, and refuses a bad limit', async () => {
+      const limits = createContextLimitStore({ config: { subagents: 300_000 }, configFile: '/home/example/.pitwall/config.json' });
+      const heard: unknown[] = [];
+      limits.subscribe((now) => heard.push(now));
+      const started = await startLimits(limits);
+      const port = started.server.port;
+      const read = await get(port, CONTEXT_LIMITS_PATH, { authorization: `Bearer ${started.apiKey}`, origin: origin(port) });
+      expect(read.status).toBe(200);
+      expect(read.headers['cache-control']).toBe('no-store');
+      expect(read.json).toEqual({ builtIn: { handoff: 200_000, subagents: 200_000 }, config: { subagents: 300_000 }, overrides: {}, effective: { handoff: 200_000, subagents: 300_000 }, configFile: '/home/example/.pitwall/config.json' });
+      const write = await postAsPage(started, CONTEXT_LIMITS_PATH, { overrides: { handoff: 400_000 } });
+      expect(write.status).toBe(200);
+      expect(write.json).toMatchObject({ overrides: { handoff: 400_000 }, effective: { handoff: 400_000, subagents: 300_000 } });
+      expect(heard).toEqual([{ handoff: 400_000, subagents: 300_000 }]);
+      for (const overrides of [{ handoff: 10 }, { handoff: 2_000_000 }, { handoff: '400000' }, { handoff: 400_000.5 }, { other: 1 }, []]) {
+        const refused = await postAsPage(started, CONTEXT_LIMITS_PATH, { overrides });
+        expect(refused.status, JSON.stringify(overrides)).toBe(400);
+        expect((refused.json as { error: string }).error).not.toContain('2000000');
+      }
+      expect((await postAsPage(started, CONTEXT_LIMITS_PATH, { limits: {} })).status).toBe(400);
+      expect(limits.limits()).toEqual({ handoff: 400_000, subagents: 300_000 });
+      // The same answer again tells no one.
+      await postAsPage(started, CONTEXT_LIMITS_PATH, { overrides: { handoff: 400_000 } });
+      expect(heard).toHaveLength(1);
+    });
+
+    it("POST needs the apiKey, this server's Origin and Host; GET the token or the apiKey", async () => {
+      const limits = createContextLimitStore();
+      const started = await startLimits(limits);
+      const port = started.server.port;
+      const body = JSON.stringify({ overrides: { handoff: 400_000 } });
+      const json = { 'content-type': 'application/json' };
+      expect((await post(port, CONTEXT_LIMITS_PATH, body, { ...json, authorization: `Bearer ${TOKEN}`, origin: origin(port) })).status).toBe(403);
+      for (const value of [undefined, 'http://evil.example', `http://localhost:${port}`]) {
+        const headers: Record<string, string> = { ...json, authorization: `Bearer ${started.apiKey}` };
+        if (value !== undefined) headers.origin = value;
+        expect((await post(port, CONTEXT_LIMITS_PATH, body, headers)).status, String(value)).toBe(403);
+      }
+      expect((await post(port, CONTEXT_LIMITS_PATH, body, { ...json, origin: origin(port) })).status).toBe(401);
+      expect((await post(port, CONTEXT_LIMITS_PATH, body, { ...json, authorization: `Bearer ${started.apiKey}`, origin: origin(port), host: `localhost:${port}` })).status).toBe(403);
+      expect((await post(port, CONTEXT_LIMITS_PATH, body, { authorization: `Bearer ${started.apiKey}`, origin: origin(port), 'content-type': 'text/plain' })).status).toBe(415);
+      // Over 1 KiB: 413, and nothing changes.
+      const huge = JSON.stringify({ overrides: { handoff: 400_000 }, pad: 'x'.repeat(1100) });
+      expect((await post(port, CONTEXT_LIMITS_PATH, huge, { ...json, authorization: `Bearer ${started.apiKey}`, origin: origin(port) })).status).toBe(413);
+      expect(limits.limits().handoff).toBe(200_000);
+      expect((await get(port, CONTEXT_LIMITS_PATH, {})).status).toBe(401);
+      expect((await get(port, CONTEXT_LIMITS_PATH, { authorization: `Bearer ${TOKEN}` })).status).toBe(200);
+      expect((await get(port, CONTEXT_LIMITS_PATH, { authorization: `Bearer ${TOKEN}`, origin: 'http://evil.example' })).status).toBe(403);
+    });
   });
 });
 

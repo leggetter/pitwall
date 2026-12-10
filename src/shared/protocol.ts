@@ -385,8 +385,8 @@ export interface SessionSummary {
    * How many tokens of context the session's newest call carried (W133): what the model read, from
    * the cache or not, on its last main-chain call, from the transcript's usage records. Every call
    * sends all of it again, so a big one costs on every turn. Absent when the transcript or its usage
-   * can't be read, as before a session's first reply. The web UI flags it over CONTEXT_WARN_TOKENS
-   * and CONTEXT_HIGH_TOKENS.
+   * can't be read, as before a session's first reply. The web UI flags it over the hand-off limit
+   * and twice it (ContextLimits, W246).
    */
   contextTokens?: number;
   /**
@@ -663,6 +663,11 @@ export interface IndexSnapshot {
    * asks RUN_RATE_PATH while it's visible. Absent with `--no-usage`, and the header shows none.
    */
   planUsage?: 'on';
+  /**
+   * The context limits that apply now (W246): the app's override, else the config file's, else
+   * CONTEXT_LIMIT_DEFAULT. Absent from a server before W246; handoffLimitOf() reads it.
+   */
+  contextLimits?: ContextLimits;
 }
 
 /** Why pitwall stopped using its relay for this run (D8). */
@@ -713,13 +718,47 @@ export interface RelayAlert {
 export const RELAY_NAME = 'pitwall-relay';
 
 /**
- * A session's context (SessionSummary.contextTokens, W133) is flagged over this many tokens, in
- * warning: time to hand off or compact. On 2026-11-02, 87% of cache reads were at more than 200K.
+ * The context limits (W246): how many tokens of context a session, or a sub-agent, carries before
+ * pitwall says it's time to wrap up. A session over its hand-off limit is flagged in warning, and the
+ * plugin's Stop hook tells it to hand off; over twice it, in danger, and the hook says so again. A
+ * sub-agent over its limit is told to finish and report, and a SendMessage to a finished one is refused.
+ * One number each, set in the config file's `contextLimits` or Preferences, used by the badge, the
+ * supervisor, the session note and the hooks (plugin/hooks/common.mjs, which keeps its own copy of the
+ * default and range, checked equal by a test). On 2026-11-02, 87% of cache reads were at more than 200K.
  */
-export const CONTEXT_WARN_TOKENS = 200_000;
+export interface ContextLimits {
+  /** A session's own context, at which it's told to hand off; twice it is the second level. */
+  handoff: number;
+  /** A sub-agent's context, at which it's told to finish and a message to a finished one is refused; twice it is the second level. */
+  subagents: number;
+}
 
-/** And over this many, in danger (W133). pitwall's own coordinator ran at 760K to 916K that day. */
-export const CONTEXT_HIGH_TOKENS = 400_000;
+/** pitwall's own limit for both, W133's 200K. */
+export const CONTEXT_LIMIT_DEFAULT = 200_000;
+/** The smallest limit pitwall takes: a fresh session starts at about 29K, so one under 50K would nudge at once. */
+export const CONTEXT_LIMIT_MIN = 50_000;
+/** The largest: Claude Code's largest context window is 1M tokens, so a limit over it would never be reached. */
+export const CONTEXT_LIMIT_MAX = 1_000_000;
+
+export const CONTEXT_LIMITS_DEFAULT: Readonly<ContextLimits> = Object.freeze({ handoff: CONTEXT_LIMIT_DEFAULT, subagents: CONTEXT_LIMIT_DEFAULT });
+
+/** The keys, in the order Preferences shows them. */
+export const CONTEXT_LIMIT_KINDS = ['handoff', 'subagents'] as const satisfies readonly (keyof ContextLimits)[];
+export type ContextLimitKind = (typeof CONTEXT_LIMIT_KINDS)[number];
+
+/** True for a whole number from CONTEXT_LIMIT_MIN to CONTEXT_LIMIT_MAX. */
+export function isContextLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= CONTEXT_LIMIT_MIN && value <= CONTEXT_LIMIT_MAX;
+}
+
+/** The second level of a limit: twice it (W246; the hooks' levelOf()). */
+export const contextHighOf = (limit: number): number => 2 * limit;
+
+/** A snapshot's hand-off limit, or pitwall's own for a server before W246. */
+export function handoffLimitOf(snapshot: Pick<IndexSnapshot, 'contextLimits'> | undefined): number {
+  const limit = snapshot?.contextLimits?.handoff;
+  return isContextLimit(limit) ? limit : CONTEXT_LIMIT_DEFAULT;
+}
 
 /**
  * WebSocket protocol version. Version 2 (M2) replaced M1's raw-token auth with
@@ -2633,7 +2672,7 @@ export interface SupervisorState {
    * How many tokens of context its newest call carried (W136), as SessionSummary.contextTokens counts
    * a session's (W133): `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` of the
    * newest assistant message on its stream. Absent until its first call in this run, and after New
-   * conversation. The web UI flags it over CONTEXT_WARN_TOKENS and CONTEXT_HIGH_TOKENS.
+   * conversation. The web UI flags it over the hand-off limit and twice it (ContextLimits, W246).
    */
   contextTokens?: number;
 }
@@ -3111,6 +3150,29 @@ export interface WorkUpdate {
  * `claude`'s defaults for sessions. One that isn't is left out, as if none were given.
  */
 export const WORK_PATH = '/api/work';
+
+/**
+ * The context limits (W246): GET answers ContextLimitSettings; POST takes a ContextLimitUpdate, the
+ * whole set of overrides, and answers ContextLimitSettings, or 400 { error }.
+ */
+export const CONTEXT_LIMITS_PATH = '/api/context-limits';
+
+/** Each layer of the context limits, and what applies, as WorkSettings has them for models and effort. */
+export interface ContextLimitSettings {
+  builtIn: ContextLimits;
+  /** The config file's `contextLimits`, each as given. */
+  config: Partial<ContextLimits>;
+  /** Set in the app, for this run. */
+  overrides: Partial<ContextLimits>;
+  effective: ContextLimits;
+  /** The config file it read, for the words "in <file>". Absent when there's none. */
+  configFile?: string;
+}
+
+/** POST CONTEXT_LIMITS_PATH's body: the whole set of overrides; a limit left out has none. */
+export interface ContextLimitUpdate {
+  overrides: Partial<ContextLimits>;
+}
 
 // --- Usage (M5.2, W158) -----------------------------------------------------------------------------
 
