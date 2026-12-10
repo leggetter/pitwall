@@ -932,6 +932,12 @@ describe('the PR view', () => {
     expect(screen.getByRole('list', { name: 'Failing checks' })).toBeDefined();
   });
 
+  it("says CI waits for a maintainer's approval to run (W251)", () => {
+    view({ ...draft, checks: 'awaiting-approval' }, { strong: [], mentioned: [] });
+    const details = Object.fromEntries([...document.querySelectorAll('.pr-view-detail')].map((detail) => [detail.querySelector('dt')?.textContent, detail.querySelector('dd')?.textContent]));
+    expect(details.Checks).toBe("Awaiting a maintainer's approval to run");
+  });
+
   it('says GitHub is still checking for conflicts, a fork, and that no session is linked', () => {
     const fork = { ...draft, head: { repo: 'someone/event-relay', branch: 'fix-retries' } };
     view(fork, { strong: [], mentioned: [] });

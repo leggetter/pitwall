@@ -432,6 +432,7 @@ const CHECKS_TEXT: Readonly<Record<PullRequestChecks, string>> = {
   passing: 'checks passing',
   failing: 'checks failing',
   pending: 'checks pending',
+  'awaiting-approval': "checks awaiting a maintainer's approval to run",
   none: 'no checks',
 };
 

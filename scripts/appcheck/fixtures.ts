@@ -16,6 +16,7 @@ import type {
   IndexSnapshot,
   PrLink,
   PullRequestList,
+  PullRequestChecks,
   PullRequestPlace,
   PullRequestRelation,
   PullRequestSummary,
@@ -481,6 +482,7 @@ export class World {
   #cloneFails = false;
   /** PRs listed with another relation than their own until the next reset, by key (W108): `notYours()`. */
   #relations = new Map<string, PullRequestRelation>();
+  #checks = new Map<string, PullRequestChecks>();
   /** The PRs dismissed, Not for me, until the next reset (W188), by key (PRS), with when; and those whose dismissal ended. */
   #dismissed = new Map<string, string>();
   #dismissalEnded = new Map<string, string>();
@@ -532,6 +534,7 @@ export class World {
     this.#cloned = new Map();
     this.#cloneFails = false;
     this.#relations = new Map();
+    this.#checks = new Map();
     this.#dismissed = new Map();
     this.#dismissalEnded = new Map();
     this.#changed = new Set();
@@ -1059,6 +1062,11 @@ export class World {
   /** Until the next reset, the PR `key` (PRS) is listed as `relation`, as one of yours mentioned by someone else's would be (W108). The server sends the list to the page. */
   listAs(key: string, relation: PullRequestRelation): void {
     this.#relations.set(key, relation);
+  }
+
+  /** Until the next reset, the PR `key` (PRS) has checks `checks`, such as CI held for a maintainer's approval (W251). The server sends the list to the page. */
+  checksAs(key: string, checks: PullRequestChecks): void {
+    this.#checks.set(key, checks);
   }
 
   /** The PR `key` (PRS) as listed now, or undefined. */
@@ -1681,7 +1689,11 @@ export class World {
       if (repo.startsWith('example/')) return { kind: 'not-cloned', root: CODE };
       return repo.startsWith('other-org/') ? { kind: 'unclaimed' } : undefined;
     };
-    const make = (key: string, minutes: number, extra: Partial<PullRequestSummary>): PullRequestSummary => {
+    const make = (key: string, minutes: number, given: Partial<PullRequestSummary>): PullRequestSummary => {
+      // checksAs() replaces the checks, and drops failing checks' names with them.
+      const checks = this.#checks.get(key);
+      const { failingChecks: _names, failingCount: _count, ...rest } = given;
+      const extra = checks === undefined ? given : { ...rest, checks };
       const [owner = '', name = '', number = '0'] = key.split('/');
       const repo = `${owner}/${name}`;
       const place = placeOf(repo);
