@@ -87,10 +87,10 @@ export async function runHook(inputText, env, deps) {
     const context = contextOf(path.join(folder, `agent-${agentId}.jsonl`), { sidechain: true });
     // Under the smallest limit there can be, nothing to decide: no server file read, no connection.
     if (context === undefined || context < thresholdOf(env, CONTEXT_LIMIT_MIN)) return undefined;
-    const server = await runningServer(env, deps);
+    // Under the running pitwall's own limit, as its server file says, no connection either.
+    const server = await runningServer(env, deps, (file) => context >= thresholdOf(env, file.contextLimits.subagents));
     if (server === undefined) return undefined;
     const threshold = thresholdOf(env, server.contextLimits.subagents);
-    if (context < threshold) return undefined;
     if (finished) {
       return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: denyReason(agentId, context, threshold) } });
     }

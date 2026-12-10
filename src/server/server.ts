@@ -68,6 +68,10 @@
 //                                      page; 'off' with --no-usage, 404 without a usage source
 //   GET /api/work, POST /api/work       then work.ts: WorkSettings; POST replaces the overrides, JSON,
 //                                      at most 4 KiB, each value checked, else 400 and nothing changes
+//   GET /api/context-limits,            then contextLimits.ts: the hand-off and sub-agent context limits
+//     POST /api/context-limits          (W246), pitwall's, the config file's and the app's for this run;
+//                                      POST replaces the app's, JSON (else 415), at most 1 KiB (else 413),
+//                                      each value checked, else 400 and nothing changes
 //   /mcp                                outside /api/*, so neither the token nor the apiKey is taken
 //                                      there: Host only, then mcp.ts: no Origin, POST, the running
 //                                      supervisor's own bearer token, JSON, at most 64 KiB. 404 with
@@ -316,8 +320,9 @@ export async function startServerWithInternals(
   const recaps = options.recaps;
   // With recaps, each session's recap, its title and Needs you's 'recap' reason, under W105's view.
   // What each session started with a work profile used, kept in pitwall's home, for its resume (W155),
-  // each linked to its session id as a snapshot read through the views lists its short id. A view
-  // that changes nothing, so it adds no subscription of its own.
+  // each linked to its session id as a snapshot read through the views lists its short id. The same
+  // view adds the context limits (W246) and subscribes to them, so a change in Preferences sends the
+  // snapshot again; linking launches changes nothing and adds no subscription.
   const launches = new SessionLaunches(options.pitwallHome === undefined ? {} : { home: options.pitwallHome });
   const linked = createDecoratedView(indexer, {
     decorate: (snapshot) => {

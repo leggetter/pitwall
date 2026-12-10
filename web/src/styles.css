@@ -2648,7 +2648,7 @@ mark.match {
   opacity: 0.8;
 }
 
-/* Its context (W133): "Context 85K" in line 2's meta text, or its badge over 200K, then its info button. */
+/* Its context (W133): "Context 85K" in line 2's meta text, or its badge over the hand-off limit (W246), then its info button. */
 .session-view-context {
   display: inline-flex;
   flex: none;

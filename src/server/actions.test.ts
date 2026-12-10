@@ -1953,6 +1953,9 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
       expect((await post(port, CONTEXT_LIMITS_PATH, body, { ...json, origin: origin(port) })).status).toBe(401);
       expect((await post(port, CONTEXT_LIMITS_PATH, body, { ...json, authorization: `Bearer ${started.apiKey}`, origin: origin(port), host: `localhost:${port}` })).status).toBe(403);
       expect((await post(port, CONTEXT_LIMITS_PATH, body, { authorization: `Bearer ${started.apiKey}`, origin: origin(port), 'content-type': 'text/plain' })).status).toBe(415);
+      // Over 1 KiB: 413, and nothing changes.
+      const huge = JSON.stringify({ overrides: { handoff: 400_000 }, pad: 'x'.repeat(1100) });
+      expect((await post(port, CONTEXT_LIMITS_PATH, huge, { ...json, authorization: `Bearer ${started.apiKey}`, origin: origin(port) })).status).toBe(413);
       expect(limits.limits().handoff).toBe(200_000);
       expect((await get(port, CONTEXT_LIMITS_PATH, {})).status).toBe(401);
       expect((await get(port, CONTEXT_LIMITS_PATH, { authorization: `Bearer ${TOKEN}` })).status).toBe(200);

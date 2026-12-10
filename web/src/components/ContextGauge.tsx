@@ -20,7 +20,7 @@ import { CONTEXT_LOOKS, CONTEXT_UNAVAILABLE_INFO, ContextLimitContext, contextHi
 import { Badge } from './Badge.js';
 import { InfoTip } from './InfoTip.js';
 
-/** The row's badge: nothing at or below 200K, or when the size isn't known. */
+/** The row's badge: nothing at or below the hand-off limit, or when the size isn't known. */
 export function ContextBadge({ tokens }: { tokens: number | undefined }) {
   const limit = useContext(ContextLimitContext);
   if (tokens === undefined) return null;

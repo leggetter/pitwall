@@ -7,8 +7,8 @@
 // while it needs you or is set aside, its flag toggle and its snooze menu, under the star. A finished session's row
 // is muted, an ended interactive session's too (W67), with Ended as its status. The rest, such as its
 // replies, its relay exchange, its directory, the repos it worked in and the message box, is in the
-// session view, one click away. A session whose last call carried over 200K tokens of context has a
-// context badge first among its badges (W133, ContextGauge.tsx).
+// session view, one click away. A session whose last call carried more tokens of context than the
+// hand-off limit (W246) has a context badge first among its badges (W133, ContextGauge.tsx).
 //
 // A session is a piece of work (W106, work.ts): its row carries the open pull requests it owns, the
 // most urgent as a badge, "#128 CI failing", with "+2" for more. It needs you when the session does
@@ -315,7 +315,7 @@ export function SessionRow({ session, group, showGroup = false, onOpen, onStep, 
         Lead
       </Badge>
     ),
-    // Its context, over 200K (W133), first, as the PR badge is, so the status badges still line up. Not on a muted row.
+    // Its context, over the hand-off limit (W133, W246), first, as the PR badge is, so the status badges still line up. Not on a muted row.
     !finished && contextOver(session.contextTokens, handoffLimit) && <ContextBadge key="context" tokens={session.contextTokens} />,
     // First, so the status badges still line up down the list against the time's slot (W95).
     pr && <SessionPrBadgeView key="pr" badge={pr} />,

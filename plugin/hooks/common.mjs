@@ -80,16 +80,19 @@ export const kilo = (n) => `${Math.round(n / 1000)}K`;
 /**
  * The running pitwall's server file for this environment, with its context limits (W246), while the
  * file is fresh and trusted, its process lives and its port accepts a connection (sessionNote.mjs'
- * checks). Undefined otherwise.
+ * checks). Undefined otherwise, and when `wanted` says the file's limits leave nothing to do, before
+ * any connection to its port.
  * @param {NodeJS.ProcessEnv} env
  * @param {{ home?: string, alive?: (pid: number) => boolean, listening?: (port: number) => Promise<boolean> }} [deps]
+ * @param {(server: NonNullable<ReturnType<typeof readServer>>) => boolean} [wanted]
  * @returns {Promise<ReturnType<typeof readServer>>}
  */
-export async function runningServer(env, deps = {}) {
+export async function runningServer(env, deps = {}, wanted = () => true) {
   try {
     const server = readServer(path.join(homeOf(env, deps.home ?? os.homedir()), 'server.json'));
     if (server === undefined) return undefined;
     if (!(deps.alive ?? isAlive)(server.pid)) return undefined;
+    if (!wanted(server)) return undefined;
     return (await (deps.listening ?? listening)(server.port)) ? server : undefined;
   } catch {
     return undefined;

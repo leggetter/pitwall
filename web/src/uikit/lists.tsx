@@ -10,6 +10,8 @@ import type { SessionGroup, SessionSnooze, SessionSummary } from '../../../src/s
 import { FinishedSection, type OlderEnded } from '../components/SessionList.js';
 import { SessionRow } from '../components/SessionRow.js';
 import { listScope, type Listed } from '../sessions.js';
+import { formatTokens } from '../context.js';
+import { CONTEXT_LIMIT_DEFAULT } from '../../../src/shared/protocol.js';
 import { ago, APP_DIR, AWKWARD_ROWS, ENDED_ROWS, FINISHED_ROWS, group, JOBS_DIR, OLDER_ENDED_ROWS, ROOT, session, STATE_ROWS, STATUS_ROWS, statusRow, WORKED_SNAPSHOT } from './fixtures.js';
 import { Specimen } from './kit.js';
 
@@ -250,7 +252,11 @@ const RUNNING_ROWS = [
   session('agents-none', { lastActivityAt: ago(3) }),
 ];
 
-/** Sessions' context (W133): nothing at or below 200K or when unknown, a warning badge over it, danger over 400K. */
+/** The default hand-off limit and twice it, as the context specimens are drawn (W246). */
+const LIMIT = formatTokens(CONTEXT_LIMIT_DEFAULT);
+const TWICE = formatTokens(2 * CONTEXT_LIMIT_DEFAULT);
+
+/** Sessions' context (W133): nothing at or below the hand-off limit (W246, the default here) or when unknown, a warning badge over it, danger over twice it. */
 const CONTEXT_ROWS = [
   session('context-85k', { contextTokens: 85_000, lastActivityAt: ago(0.5) }),
   session('context-unknown', { lastActivityAt: ago(1) }),
@@ -345,7 +351,7 @@ export function SessionRows() {
       </Specimen>
       <Specimen
         title="Context (W133)"
-        note="Over 200K tokens of context on its last call, a subtle warning badge first among the badges, 212K; over 400K, subtle danger. Nothing at or below 200K, when it can't be read, or on a finished row. Screen readers hear Context 212K, over 200K; the tooltip has the number in full and what to do."
+        note={`Over the hand-off limit, ${LIMIT} by default, tokens of context on its last call, a subtle warning badge first among the badges, 212K; over twice it, ${TWICE}, subtle danger. Nothing at or below the limit, when it can't be read, or on a finished row. Screen readers hear Context 212K, over ${LIMIT}; the tooltip has the number in full and what to do.`}
       >
         <Rows rows={inGroup('pitwall-test-app', CONTEXT_ROWS)} />
       </Specimen>

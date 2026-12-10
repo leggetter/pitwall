@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CONTEXT_LIMIT_DEFAULT, CONTEXT_LIMIT_MAX, CONTEXT_LIMIT_MIN } from '../shared/protocol.js';
 import * as note from '../../plugin/hooks/sessionNote.mjs';
+import { runHook as runGuard } from '../../plugin/hooks/subagentGuard.mjs';
 import { assistant, makeKit, runScript, sessionFile, subagent, usage, userLine, type Kit } from './pluginHookKit.js';
 
 const HANDOFF = fileURLToPath(new URL('../../plugin/hooks/handoffNudge.mjs', import.meta.url));
@@ -127,6 +128,22 @@ describe('the SendMessage guard', () => {
   });
 });
 
+describe('the guard, before any connection', () => {
+  it("doesn't connect to pitwall's port under the limit its server file names", async () => {
+    kit.setContextLimits({ handoff: 200_000, subagents: 400_000 });
+    const transcript = sessionFile(kit.tmp, `g-${++n}`, ['{}']);
+    subagent(transcript, AGENT, { context: 300_000, meta: { finished: true } });
+    const input = JSON.stringify({ session_id: sessionId(), transcript_path: transcript, cwd: kit.tmp, hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to: AGENT, recipient_kind: 'agent', message: 'made up' } });
+    const asked: number[] = [];
+    const deps = { alive: () => true, listening: async (port: number) => (asked.push(port), true) };
+    expect(await runGuard(input, { ...NO_ENV, PITWALL_HOME: kit.home }, deps)).toBeUndefined();
+    expect(asked).toEqual([]);
+    kit.setContextLimits({ handoff: 200_000, subagents: 250_000 });
+    expect(await runGuard(input, { ...NO_ENV, PITWALL_HOME: kit.home }, deps)).toMatch(/"deny"/);
+    expect(asked).toHaveLength(1);
+  });
+});
+
 describe('the sub-agent nudge', () => {
   it("uses pitwall's sub-agent limit, and the variable beats it", () => {
     kit.setContextLimits({ handoff: 900_000, subagents: 60_000 });
@@ -140,7 +157,7 @@ describe('the session note', () => {
 
   it("names the sub-agent limit the guard refuses past: pitwall's, or the variable's", () => {
     kit.setContextLimits({ handoff: 400_000, subagents: 400_000 });
-    expect(told(start().stdout)).toMatch(/pitwall refuses that past 400K tokens of its context/);
+    expect(told(start().stdout)).toMatch(/pitwall refuses that past 400K tokens of its context\./);
     expect(told(start({ PITWALL_SUBAGENT_THRESHOLD: '1000000' }).stdout)).toMatch(/past 1M tokens/);
     kit.setContextLimits(undefined);
     expect(told(start().stdout)).toMatch(/past 200K tokens/);
