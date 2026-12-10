@@ -1781,7 +1781,10 @@ export const GITHUB_REPO_NAME_PATTERN = '[A-Za-z0-9._-]{1,100}';
 /**
  * The latest commit's status check rollup: SUCCESS is 'passing'; FAILURE and
  * ERROR are 'failing'; PENDING and EXPECTED are 'pending'; 'none' when the
- * commit has no checks.
+ * commit has no checks. A FAILURE or ERROR rollup in which no check fails by
+ * failingChecks' rules, such as a cancelled run beside a passing run of the
+ * same check, is 'pending' if a check is still pending and 'passing'
+ * otherwise, unless pitwall couldn't read every check (W250).
  */
 export type PullRequestChecks = 'passing' | 'failing' | 'pending' | 'none';
 
@@ -1860,8 +1863,9 @@ export interface PullRequestSummary {
   /**
    * When `checks` is 'failing': the failing checks' names, plain text, at most
    * PR_FAILING_CHECKS_MAX. A check run fails with conclusion FAILURE,
-   * TIMED_OUT, CANCELLED, ACTION_REQUIRED or STARTUP_FAILURE, and a status
-   * context with state FAILURE or ERROR.
+   * TIMED_OUT, ACTION_REQUIRED or STARTUP_FAILURE, and a status context with
+   * state FAILURE or ERROR. A CANCELLED or STALE run fails only when no other
+   * run of the same name ended without failing or is still pending (W250).
    */
   failingChecks?: string[];
   /** When more checks failed than failingChecks lists: how many failed in all. */
