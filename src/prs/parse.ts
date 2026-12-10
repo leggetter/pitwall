@@ -102,12 +102,19 @@ export const PRS_CONTEXTS_MAX = 100;
 
 /**
  * A check run's conclusions that count as failing (PullRequestSummary.failingChecks), from
- * GitHub's CheckConclusionState. CANCELLED isn't one (W250): a run is cancelled by a person or by
- * a newer run of the same workflow, and that isn't something to fix.
+ * GitHub's CheckConclusionState.
  */
 const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+/**
+ * Conclusions that fail a check only when nothing else ran for it (W250): CANCELLED, a run a person
+ * or a newer run of the same workflow stopped, and STALE, a run that didn't finish within 14 days.
+ * Beside a run of the same name that didn't fail or is still going, such a run isn't failing; alone
+ * it is, since a required check whose only run was cancelled blocks the merge, and GitHub Actions is
+ * reported to give a job that hits `timeout-minutes` the conclusion CANCELLED.
+ */
+const SUPERSEDED_CONCLUSIONS: ReadonlySet<string> = new Set(['CANCELLED', 'STALE']);
 /** The rest of CheckConclusionState: a run that ended this way doesn't fail the PR. */
-const NOT_FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED', 'CANCELLED', 'STALE']);
+const NOT_FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 /** CheckStatusState's values for a run that hasn't finished. */
 const PENDING_STATUSES: ReadonlySet<string> = new Set(['QUEUED', 'IN_PROGRESS', 'PENDING', 'REQUESTED', 'WAITING']);
 /** A commit status's states that count as failing (GitHub's StatusState). */
@@ -445,7 +452,8 @@ function headOf(node: Record<string, unknown>): PullRequestSummary['head'] {
  * The latest commit's rollup, and when it's failing, the failing checks' names.
  *
  * GitHub's rollup is FAILURE when a run was cancelled (W250), so a failing rollup in which no
- * context fails by pitwall's rules (FAILED_CONCLUSIONS, FAILED_STATES) is read again from its
+ * context fails by pitwall's rules (FAILED_CONCLUSIONS, FAILED_STATES, and a cancelled or stale run
+ * with no other run of its name that didn't fail, SUPERSEDED_CONCLUSIONS) is read again from its
  * contexts: pending if any is still pending, otherwise passing. The rollup stands when the
  * contexts can't settle it: cut at PRS_CONTEXTS_MAX, none read, or any that pitwall can't read.
  */
@@ -469,8 +477,11 @@ function checksOf(commits: unknown): Pick<PullRequestSummary, 'checks' | 'failin
   return result;
 }
 
-/** How one rollup context reads: failing, still pending, done without failing, or unreadable. */
-type ContextReading = 'failing' | 'pending' | 'done' | 'unreadable';
+/**
+ * How one rollup context reads: failing, still pending, done without failing, cancelled or stale
+ * (SUPERSEDED_CONCLUSIONS, settled by the other runs of its name), or unreadable.
+ */
+type ContextReading = 'failing' | 'pending' | 'done' | 'superseded' | 'unreadable';
 
 function readContext(context: unknown): ContextReading {
   if (!isRecord(context)) return 'unreadable';
@@ -478,6 +489,7 @@ function readContext(context: unknown): ContextReading {
     const { status, conclusion } = context;
     if (typeof conclusion === 'string') {
       if (FAILED_CONCLUSIONS.has(conclusion)) return 'failing';
+      if (SUPERSEDED_CONCLUSIONS.has(conclusion)) return 'superseded';
       return NOT_FAILED_CONCLUSIONS.has(conclusion) ? 'done' : 'unreadable';
     }
     return conclusion == null && typeof status === 'string' && PENDING_STATUSES.has(status) ? 'pending' : 'unreadable';
@@ -492,26 +504,35 @@ function readContext(context: unknown): ContextReading {
   return 'unreadable';
 }
 
+/** A context's name, cleaned as titles are: a CheckRun's `name`, a StatusContext's `context`; '' when it has none. */
+function contextName(context: unknown): string {
+  if (!isRecord(context)) return '';
+  const raw = context.__typename === 'CheckRun' ? context.name : context.context;
+  return typeof raw === 'string' ? cleanText(raw) : '';
+}
+
 /**
  * A failing rollup's contexts: the distinct names of the failing check runs and commit statuses,
  * in GitHub's order, and, when no context fails and every one could be read, the verdict that
  * replaces the rollup's (W250). Every run counts, including an older run of a check that ran again.
+ * A cancelled or stale run fails unless another run of the same name ended without failing or is
+ * still pending; one with no readable name fails.
  */
 function readContexts(contexts: unknown): { failingNames: string[]; verdict?: 'pending' | 'passing' } {
   const nodes: unknown[] = isRecord(contexts) && Array.isArray(contexts.nodes) ? contexts.nodes : [];
+  const read = nodes.map((context) => ({ reading: readContext(context), name: contextName(context) }));
+  // The names with a run that ended without failing or is still pending: they settle a cancelled run.
+  const settledNames = new Set(read.filter(({ reading, name }) => name !== '' && (reading === 'done' || reading === 'pending')).map(({ name }) => name));
   const names = new Set<string>();
   let failing = false;
   let pending = false;
   let unreadable = false;
-  for (const context of nodes) {
-    const reading = readContext(context);
+  for (const { reading, name } of read) {
     if (reading === 'unreadable') unreadable = true;
     else if (reading === 'pending') pending = true;
-    if (reading !== 'failing' || !isRecord(context)) continue;
+    const fails = reading === 'failing' || (reading === 'superseded' && !settledNames.has(name));
+    if (!fails) continue;
     failing = true;
-    const raw = context.__typename === 'CheckRun' ? context.name : context.context;
-    if (typeof raw !== 'string') continue;
-    const name = cleanText(raw);
     if (name !== '') names.add(name);
   }
   const failingNames = [...names];
