@@ -69,7 +69,7 @@ import './Preferences.css';
 export const PREFERENCES_LABEL = 'Preferences';
 
 /** The dialog's subtitle, which describes it: why there's no Save button, and where the choices are kept. */
-export const PREFERENCES_SUBTITLE = 'Each change applies at once. This browser remembers the view settings; pitwall keeps the models for this run.';
+export const PREFERENCES_SUBTITLE = 'Each change applies at once. This browser remembers the view settings; pitwall keeps the models and context limits for this run.';
 
 /** The sections' titles, in the dialog's order. */
 export const PREFERENCE_SECTIONS = {

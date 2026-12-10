@@ -3,7 +3,9 @@
 // hint, a Reset while it has a choice of its own, and one cell, a native select out of sight over the
 // cell, which shows the value and where it comes from. A choice is kept by pitwall's server for this
 // run (CONTEXT_LIMITS_PATH), as a model or effort is, and reaches the context badge, the supervisor and
-// the plugin's hooks; the config file's `contextLimits` keeps one across restarts.
+// the plugin's hooks; the config file's `contextLimits` keeps one across restarts. Its styles are
+// Preferences.css's, which the dialog imports: importing them here too would move them ahead of
+// actions.css in the bundle, and the select's own text would show over the cell.
 
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -21,7 +23,6 @@ import { Alert } from './Alert.js';
 import { Icon } from './Icon.js';
 import { InfoTip } from './InfoTip.js';
 import { Tooltip } from './Tooltip.js';
-import './Preferences.css';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 

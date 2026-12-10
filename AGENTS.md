@@ -41,13 +41,13 @@ Usage limits are weekly, and pitwall's own work should leave room for the weeken
 - **Checks while you work are targeted:** run the tests for the files you change, and the full `npm test` once, at the end. CI runs it again.
 - **The app check runs only for the parts a change touches,** at two or three widths (`--only`, `--widths`, `--themes`), through `scratch/run-locked.sh` under `caffeinate -i`. The full run is for a milestone merge.
 - **Up to three items in parallel** (Phil, 2026-11-27, "yes"): each item gets its own worktree and builder, picked so that no two touch the same code, and the lead reviews and merges them one at a time. Within one item, one agent at a time.
-- **Size a builder's piece to about 40 calls or under 150K of context** (Phil, 2026-11-27, "yes", from the research in #363): at 200K, an agent finishes only if it is about 40 calls or fewer from a checkable end, its next step isn't a wait over 5 minutes, and it hasn't failed the same fix twice; otherwise it commits and reports. It stops at 400K. The `SendMessage` guard stays at 200K.
+- **Size a builder's piece to about 40 calls or under 150K of context** (Phil, 2026-11-27, "yes", from the research in #363): at the sub-agent limit (pitwall's setting, `contextLimits.subagents` or Preferences, Context limits, W246), an agent finishes only if it is about 40 calls or fewer from a checkable end, its next step isn't a wait over 5 minutes, and it hasn't failed the same fix twice; otherwise it commits and reports. It stops at twice the limit. The `SendMessage` guard uses the same limit.
 - **Match the model and effort to the work:** high effort for building and ordinary reviews, xhigh only for security reviews. Use a smaller model for mechanical work, such as plan and doc updates, where the session can choose.
 - **Small review fixes are made by the coordinating session,** not by another agent round. Resuming a big agent re-reads its whole context.
 - **Read what you need:** excerpts and `grep`, not whole large files, and counts, not full outputs. Some lines are very long (`docs/decisions.md`'s entries, up to 3,200 characters; `PLAN.md`'s are under 1,100 since its Security bullets and M5.1 work breakdown were split into sub-bullets), so a `grep` that matches one prints all of it: cut it, `grep -n … | cut -c1-200`, or `grep -o '.\{0,80\}word.\{0,80\}'`, and read the whole line only when you need it.
 - **Keep the starting context small:** `.claude/settings.json` turns off claude.ai connectors in this repo (`disableClaudeAiConnectors`), and an untracked `.claude/settings.local.json` turns off the plugins and skills a person's setup adds that pitwall work doesn't use (`enabledPlugins`, `skillOverrides`, `syncClaudeAiSkills`). Either applies only to sessions whose folder is this repo or one of its worktrees, never to the sessions pitwall watches or starts elsewhere. On 2026-11-04 the two cut a fresh session's first call from 53.1K to 28.6K. Measure it with `claude -p "Reply with OK." --output-format json --no-session-persistence --max-turns 1` and its `usage`, not `/context`: its output stays in the conversation, about 56K a run.
-- **One session per work item:** hand off with the `handoff` skill after each merge, not only at 200K. A session starts at about 29K of context before any work (measured 2026-11-04, after the settings above), and every call re-reads all of it. A coordinator that reviews and merges two items in a row reached 209K over 103 calls.
-- **Long sessions get compacted or handed off:** a session whose every turn re-reads a very large context should hand off with the `handoff` skill (`.claude/skills/handoff/SKILL.md`), which updates `NOW.md` and commits, then `/clear` and start the next session with "Read NOW.md". Or compact. Past 200K tokens of context, the hand-off hook (`plugin/hooks/handoffNudge.mjs`, W133, moved there by W197) says so after a turn, while pitwall runs. `.claude/settings.json` runs it for every session in this repo; the plugin runs it for the sessions pitwall starts and, once installed, every other session (README).
+- **One session per work item:** hand off with the `handoff` skill after each merge, not only at the hand-off limit. A session starts at about 29K of context before any work (measured 2026-11-04, after the settings above), and every call re-reads all of it. A coordinator that reviews and merges two items in a row reached 209K over 103 calls.
+- **Long sessions get compacted or handed off:** a session whose every turn re-reads a very large context should hand off with the `handoff` skill (`.claude/skills/handoff/SKILL.md`), which updates `NOW.md` and commits, then `/clear` and start the next session with "Read NOW.md". Or compact. Past the hand-off limit (pitwall's setting, `contextLimits.handoff` or Preferences, Context limits, W246), the hand-off hook (`plugin/hooks/handoffNudge.mjs`, W133, moved there by W197) says so after a turn, while pitwall runs. `.claude/settings.json` runs it for every session in this repo; the plugin runs it for the sessions pitwall starts and, once installed, every other session (README).
 
 ## Commands
 
@@ -94,9 +94,10 @@ plugin/                  the pitwall plugin (W176), for the sessions pitwall wat
                          spin-off proposals. Outside .claude/, so it isn't one of this repo's project plugins. Its
                          test is src/plugin/sessionNote.test.ts; typechecked, not built. W197 (fresh sub-agents) added
                          hooks/subagentGuard.mjs (PreToolUse on SendMessage: refuses a message to a finished sub-agent past
-                         200K tokens of context), hooks/subagentNudge.mjs (PostToolUse: tells a sub-agent past 200K, and
-                         400K, to finish and report), hooks/handoffNudge.mjs (the Stop hook W133 had in .claude/hooks/)
-                         and hooks/common.mjs (what they share: is pitwall running, safe tail reads, the nudge state);
+                         the sub-agent limit), hooks/subagentNudge.mjs (PostToolUse: tells a sub-agent past that limit, and
+                         twice it, to finish and report), hooks/handoffNudge.mjs (the Stop hook W133 had in .claude/hooks/)
+                         and hooks/common.mjs (what they share: is pitwall running, safe tail reads, the nudge state). The
+                         limits are pitwall's contextLimits setting (W246), read from server.json;
                          their tests and kit are src/plugin/*.test.ts and pluginHookKit.ts. The server adds
                          `--plugin-dir=<dist/plugin>`, the copy `npm run build` makes (scripts/copy-plugin.mjs), to the
                          sessions it starts or resumes, except a stopped job's wake (src/server/pluginDir.ts)
@@ -162,7 +163,9 @@ src/config.ts            the config file (W103, D24): ~/.pitwall/config.json or 
                          the roots and each root's GitHub owners, ownersByRoot() for the PR side, and `work`,
                          the model and effort for each kind of work (W119), which src/server/work.ts checks,
                          layers with the app's overrides for the run and serves at /api/work, and `profiles`,
-                         New session's work profiles (W155), which src/server/profiles.ts checks and merges
+                         New session's work profiles (W155), which src/server/profiles.ts checks and merges, and
+                         `contextLimits`, the hand-off and sub-agent limits (W246), which src/server/contextLimits.ts checks,
+                         layers with the app's overrides for the run and serves at /api/context-limits
 src/test/                test helpers shared across test files, such as the v3 proof, made-up PRs, and
                          noClaude.ts, which fails any server test that would run `claude` or `gh` without
                          PITWALL_LIVE=1, or open an editor at all; not built. Recap and supervisor tests pass

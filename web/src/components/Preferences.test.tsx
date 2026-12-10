@@ -174,7 +174,7 @@ describe('the Preferences dialog', () => {
     renderApp();
     const dialog = openPreferences();
     expect(dialog.getAttribute('aria-modal')).toBe('true');
-    expect(document.getElementById(dialog.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Each change applies at once. This browser remembers the view settings; pitwall keeps the models for this run.');
+    expect(document.getElementById(dialog.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Each change applies at once. This browser remembers the view settings; pitwall keeps the models and context limits for this run.');
     expect(dialog.classList.contains('lg')).toBe(true);
     expect(dialog.querySelector('.dialog-foot')).toBeNull();
     expect(within(dialog).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Close']);

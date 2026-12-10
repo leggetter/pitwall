@@ -13,6 +13,7 @@ import {
   conversationPath,
   PROTOCOL_VERSION,
   SNAPSHOT_PATH,
+  CONTEXT_LIMITS_DEFAULT,
   leadPath,
   workerPath,
   workerStartedPath,
@@ -349,6 +350,10 @@ async function waitFor(condition: () => boolean, ms = 2000): Promise<void> {
 
 // ---------------------------------------------------------------- tests
 
+
+/** A snapshot as the server sends it: with the context limits that apply (W246), pitwall's own here. */
+const served = (s: IndexSnapshot): IndexSnapshot => ({ ...s, contextLimits: { ...CONTEXT_LIMITS_DEFAULT } });
+
 describe('startServer', () => {
   it('listens on 127.0.0.1 and reports the real port', async () => {
     const server = await start();
@@ -572,7 +577,7 @@ describe('startServer', () => {
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toMatch(/^application\/json/);
       expect(res.headers['cache-control']).toBe('no-store');
-      expect(JSON.parse(res.body)).toEqual(indexer.latest());
+      expect(JSON.parse(res.body)).toEqual(served(indexer.latest()!));
     });
 
     it('requires the token on unknown API paths, then 404s', async () => {
@@ -1238,7 +1243,7 @@ describe('startServer', () => {
       const { apiKey } = authenticated as Extract<ServerMessage, { type: 'authenticated' }>;
       expect(apiKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(apiKey).not.toBe(TOKEN);
-      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: snapshot('2026-10-16T00:00:00.000Z') });
+      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(snapshot('2026-10-16T00:00:00.000Z')) });
     });
 
     type Build = (nonce: string, port: number) => unknown;
@@ -1438,7 +1443,7 @@ describe('startServer', () => {
       const server = await start(indexer);
       const client = await authedClient(server.port);
 
-      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: snapshot('2026-10-16T00:00:00.000Z') });
+      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(snapshot('2026-10-16T00:00:00.000Z')) });
 
       // Only generatedAt changed: a heartbeat, not the whole snapshot again.
       indexer.push(snapshot('2026-10-16T00:00:05.000Z'));
@@ -1450,7 +1455,7 @@ describe('startServer', () => {
 
       const changed = withSession('2026-10-16T00:00:10.000Z');
       indexer.push(changed);
-      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: changed });
+      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(changed) });
 
       const same = withSession('2026-10-16T00:00:15.000Z');
       indexer.push(same);
@@ -1459,7 +1464,7 @@ describe('startServer', () => {
       // A change inside a session counts.
       const renamed = withSession('2026-10-16T00:00:20.000Z', 'pitwall-test-renamed');
       indexer.push(renamed);
-      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: renamed });
+      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(renamed) });
     });
 
     it('sends a snapshot when only the source health changed', async () => {
@@ -1470,7 +1475,7 @@ describe('startServer', () => {
 
       const failed = snapshot('2026-10-16T00:00:05.000Z', { source: { ok: false, error: 'claude agents --json timed out after 10s' } });
       indexer.push(failed);
-      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: failed });
+      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(failed) });
 
       const stillFailing = snapshot('2026-10-16T00:00:10.000Z', { source: { ok: false, error: 'claude agents --json timed out after 10s' } });
       indexer.push(stillFailing);
@@ -1478,7 +1483,7 @@ describe('startServer', () => {
 
       const recovered = snapshot('2026-10-16T00:00:15.000Z');
       indexer.push(recovered);
-      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: recovered });
+      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(recovered) });
     });
 
     it('sends a client that joins late a snapshot first, and compares each client with what it was sent', async () => {
@@ -1492,7 +1497,7 @@ describe('startServer', () => {
 
       // Joins after polls that sent the early client only heartbeats.
       const late = await authedClient(server.port);
-      expect(await late.nextMessage()).toEqual({ type: 'snapshot', snapshot: snapshot('2026-10-16T00:00:05.000Z') });
+      expect(await late.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(snapshot('2026-10-16T00:00:05.000Z')) });
 
       const next = snapshot('2026-10-16T00:00:10.000Z');
       indexer.push(next);
@@ -1501,8 +1506,8 @@ describe('startServer', () => {
 
       const changed = withSession('2026-10-16T00:00:15.000Z');
       indexer.push(changed);
-      expect(await early.nextMessage()).toEqual({ type: 'snapshot', snapshot: changed });
-      expect(await late.nextMessage()).toEqual({ type: 'snapshot', snapshot: changed });
+      expect(await early.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(changed) });
+      expect(await late.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(changed) });
     });
 
     it('sends nothing until the first snapshot exists, then sends it', async () => {
@@ -1513,7 +1518,7 @@ describe('startServer', () => {
       expect(client.messages).toEqual([]);
 
       indexer.push(snapshot('2026-10-16T00:00:00.000Z'));
-      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: snapshot('2026-10-16T00:00:00.000Z') });
+      expect(await client.nextMessage()).toEqual({ type: 'snapshot', snapshot: served(snapshot('2026-10-16T00:00:00.000Z')) });
     });
 
     it('does not subscribe before auth', async () => {

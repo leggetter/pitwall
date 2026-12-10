@@ -185,7 +185,7 @@ const part: Part = {
       const name = await page.evaluate<Box>(`(() => { const r = [...${DIALOG}.querySelectorAll('.work-row-name')].find((n) => n.textContent === 'Recaps').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; })()`);
       if (body >= 600) {
         t.expect(name.right <= model!.left, "the kind's name in the first column, left of its cells", { name, model, body });
-        const head = await page.evaluate<Box[]>(`[...${DIALOG}.querySelectorAll('.work-head-fields > span')].map((s) => { const r = s.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; })`);
+        const head = await page.evaluate<Box[]>(`[...${DIALOG}.querySelector('.work-table').querySelectorAll('.work-head-fields > span')].map((s) => { const r = s.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; })`);
         t.expect(head.length === 2 && Math.abs(head[0]!.left - model!.left) < 1 && Math.abs(head[1]!.left - effort!.left) < 1, 'the header row lines up with the cells', { head, model, effort });
         t.expect(!(await page.evaluate<boolean>(isShown(`${workRow('Recaps')}?.querySelector('label')`))) || (await page.evaluate<number>(`${workRow('Recaps')}.querySelector('label').getBoundingClientRect().width`)) <= 1, "each cell's label is out of sight");
       }
@@ -253,8 +253,10 @@ const part: Part = {
       t.expect(await page.evaluate<boolean>(`${limitSelect('Sessions')}.classList.contains('is-changed')`), 'the changed select is marked');
       t.expect(!(await page.evaluate<boolean>(`${DIALOG}.querySelector('.preferences-panel:not([hidden]) .inline-alert.danger') !== null`)), 'no error');
       if (t.viewport.width >= 900 && t.viewport.height >= 900) t.expect(!(await page.evaluate<boolean>(bodyScrolls)), 'Context limits: nothing scrolls');
+      await page.evaluate(`${limitSelect('Sessions')}.scrollIntoView({ block: 'center' })`);
       await t.shot('context-limits');
       const reset = `${limitRow('Sessions')}?.querySelector('button[aria-label="Reset Sessions to the default"]')`;
+      await page.evaluate(`${reset}.scrollIntoView({ block: 'center' })`);
       await page.click('Reset Sessions', reset);
       await page.settle(300);
       t.expectEqual(await page.evaluate(`${limitSelect('Sessions')}.value`), '', 'Reset puts it back on the default');

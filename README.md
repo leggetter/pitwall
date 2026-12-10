@@ -141,7 +141,7 @@ The plugin, in [`plugin/`](plugin/), adds three things to the sessions pitwall w
 
 - **A note at each session's start,** while pitwall runs, with the session's link in pitwall.
 - **The `pitwall` skill,** which lets a session propose a separate session for you to start.
-- **Hooks that tell a long session or sub-agent to hand off** once its context passes 200K tokens.
+- **Hooks that tell a long session or sub-agent to hand off** once its context passes the limit you set, 200K tokens by default.
 
 Sessions pitwall starts get the plugin without an install. For the others, install it from a clone you keep on `main`, not the one you work in, since its hooks run in every session on the machine:
 
