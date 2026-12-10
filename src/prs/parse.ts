@@ -105,6 +105,12 @@ export const PRS_CONTEXTS_MAX = 100;
  * W251 had six. A nested connection costs one request per PR whatever its size.
  */
 export const PRS_CHECK_SUITES_MAX = 20;
+
+/**
+ * GitHub Actions' app id on github.com, so the query's checkSuites counts only its suites toward the cut
+ * (the W251 review: busy repos have 10 or more suites of other apps on one commit). The slug is still checked.
+ */
+export const GITHUB_ACTIONS_APP_ID = 15368;
 /** The GitHub App whose suites are workflow runs, as a check suite's `app { slug }` names it. */
 const ACTIONS_APP_SLUG = 'github-actions';
 

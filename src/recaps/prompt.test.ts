@@ -670,7 +670,7 @@ describe("RECAP_SYSTEM_PROMPT's waits on a PR that end (W243)", () => {
     );
     expect(RECAP_SYSTEM_PROMPT).not.toContain('where they differ, it holds.');
     expect(RECAP_SYSTEM_PROMPT).toContain(
-      '"checks awaiting a maintainer\'s approval to run" means GitHub holds that pull request\'s workflows until a maintainer of its repo approves them: a wait on someone else, never a to-do for the user',
+      '"checks awaiting a maintainer\'s approval to run" means GitHub holds that pull request\'s workflows until a maintainer of its repo approves them: a wait on a maintainer of its repo, even when the transcript says the checks failed. That maintainer is someone else, never a to-do for the user, unless the transcript shows the user maintains that repo',
     );
   });
 

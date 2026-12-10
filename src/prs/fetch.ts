@@ -63,7 +63,7 @@ import {
   type PullRequestSource,
   type PullRequestSummary,
 } from '../shared/protocol.js';
-import { byUpdatedNewestFirst, parseSearchResponse, PRS_CHECK_SUITES_MAX, PRS_CONTEXTS_MAX, type SearchPage } from './parse.js';
+import { byUpdatedNewestFirst, parseSearchResponse, GITHUB_ACTIONS_APP_ID, PRS_CHECK_SUITES_MAX, PRS_CONTEXTS_MAX, type SearchPage } from './parse.js';
 
 /**
  * The searches, one per relation: open PRs on github.com, in repos that aren't archived, sorted by
@@ -134,7 +134,7 @@ export const PRS_FRAGMENT = `fragment pr on PullRequest {
             }
           }
         }
-        checkSuites(first: ${PRS_CHECK_SUITES_MAX}) {
+        checkSuites(first: ${PRS_CHECK_SUITES_MAX}, filterBy: { appId: ${GITHUB_ACTIONS_APP_ID} }) {
           nodes { conclusion app { slug } }
         }
       }

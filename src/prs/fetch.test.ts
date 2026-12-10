@@ -116,7 +116,7 @@ describe('fetchPullRequests: the command', () => {
         'contexts(first: 100)',
         '... on CheckRun { name status conclusion }',
         '... on StatusContext { context state }',
-        'checkSuites(first: 20)',
+        'checkSuites(first: 20, filterBy: { appId: 15368 })',
         'nodes { conclusion app { slug } }',
         'pageInfo { hasNextPage endCursor }',
         'issueCount',
