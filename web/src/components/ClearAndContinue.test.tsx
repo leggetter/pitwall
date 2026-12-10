@@ -191,13 +191,14 @@ describe('a hand-off written by hand, from the recap (W210)', () => {
   it('shows the session as Handed off, not Done, and its card says it handed off to free up context', () => {
     const made = asker('background', fromRecap());
     expect(statusBadge(made)).toEqual({ status: 'handed-off', label: 'Handed off', look: 'subtle-warning' });
-    expect(statusBadge({ ...made, spinOff: undefined })).toMatchObject({ status: 'done', label: 'Done' });
+    // Without the hand-off, a running job with no recap that has read its last reply is Turn ended (W249), not Done.
+    expect(statusBadge({ ...made, spinOff: undefined })).toMatchObject({ status: 'turn-ended', label: 'Turn ended' });
     expect(statusBadge({ ...made, state: 'failed' })).toMatchObject({ status: 'failed' });
     expect(statusBadge({ ...made, state: 'stopped' })).toMatchObject({ status: 'stopped' });
     expect(statusBadge({ ...made, ended: true })).toMatchObject({ status: 'ended' });
     // A block that starts with its own Continues line is Handed off too; another session's, or a plain spin-off, is not.
     expect(statusBadge(asker('background', proposal(HANDOFF))).status).toBe('handed-off');
-    expect(statusBadge(asker('background', proposal('Fix the flaky export test.'))).status).toBe('done');
+    expect(statusBadge(asker('background', proposal('Fix the flaky export test.'))).status).toBe('turn-ended');
     renderAppShell(fakeServer(), snap('background', fromRecap()));
     expect(card().querySelector('h4')?.textContent).toBe(continuationTitle('export-work'));
   });

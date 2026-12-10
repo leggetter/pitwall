@@ -1089,6 +1089,7 @@ A row of tabs that switches what's below them: the session view's Conversation, 
 | Blocked and stale | "Blocked: *reason*", plus a "Stale" badge | outline, plus subtle neutral |
 | Failed | "Failed" | subtle danger |
 | Done, and its current recap, pitwall's and not older than its latest turn, says it's waiting on someone else, CI or another session (W170; Phil, 2026-11-09: "it's still marked as DONE") | "Waiting on someone else", "Waiting on CI" or "Waiting on another session", in Done's place. Never needing you. The PR its job's own file links, when it links just one, is on line 2, "#6089", unless the row's PR badge shows it, and in the session view after the badge, `owner/name#n` as a link to GitHub | subtle neutral, as Idle: it isn't done, and isn't yours |
+| Done, its process running, and no recap of pitwall's has read its newest reply: none, as with `--no-recaps`, only Claude Code's away summary, or one older than its newest activity (W249; Phil, 2026-12-09: "it clearly wasn't done") | "Turn ended", in Done's place, until a recap has read the reply and decides as the rows above and below | subtle neutral, as Waiting on CI: Claude Code's done means the turn ended, and the reply may still ask you something |
 | Done | "Done" | subtle success |
 | Stopped | "Stopped" | subtle neutral |
 | Ended: an interactive session whose process has exited (W67) | "Ended" | subtle neutral, as Stopped: it has no status or state of its own |
