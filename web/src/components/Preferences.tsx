@@ -55,6 +55,7 @@ import { BACKGROUND_TAB_DESCRIPTIONS, BACKGROUND_TAB_LABELS, BACKGROUND_TAB_TITL
 import { GROUP_BY_DESCRIPTIONS, GROUP_BY_LABELS, GROUP_BY_MODES, GROUP_BY_TITLE, type GroupBy } from '../groupBy.js';
 import { TERMINAL_FOCUS_DESCRIPTIONS, TERMINAL_FOCUS_LABELS, TERMINAL_FOCUS_TITLE, TERMINAL_FOCUSES, type TerminalFocus } from '../terminalFocus.js';
 import { Alert } from './Alert.js';
+import { ContextLimitPreferences } from './ContextLimitPreferences.js';
 import { Button } from './Button.js';
 import { Dialog } from './Dialog.js';
 import { Icon } from './Icon.js';
@@ -75,6 +76,7 @@ export const PREFERENCE_SECTIONS = {
   repoList: 'Repo list',
   sessionView: 'Session view',
   work: 'Models and effort',
+  contextLimits: 'Context limits',
 } as const;
 
 const GROUP_BY_OPTIONS: readonly RadioOption<GroupBy>[] = GROUP_BY_MODES.map((mode) => ({ value: mode, label: GROUP_BY_LABELS[mode], description: GROUP_BY_DESCRIPTIONS[mode] }));
@@ -422,7 +424,7 @@ export interface PreferencesDialogProps extends PreferencesProps, WorkPreference
 }
 
 /** The dialog's tabs, one per section, in the page's order, left to right (W59's areas). */
-const PREFERENCE_TABS = ['repoList', 'sessionView', 'work'] as const;
+const PREFERENCE_TABS = ['repoList', 'sessionView', 'work', 'contextLimits'] as const;
 type PreferenceTab = (typeof PREFERENCE_TABS)[number];
 
 /**
@@ -441,6 +443,8 @@ export function PreferencesDialog({ onClose, groupBy, onGroupBy, backgroundTab, 
       <SessionViewPreferences headed={false} backgroundTab={backgroundTab} onBackgroundTab={onBackgroundTab} terminalFocus={terminalFocus} onTerminalFocus={onTerminalFocus} />
     ),
     work: <WorkPreferences headed={false} {...work} />,
+    // W246: when a session hands off and a sub-agent finishes.
+    contextLimits: <ContextLimitPreferences />,
   };
   return (
     <Dialog title={PREFERENCES_LABEL} subtitle={PREFERENCES_SUBTITLE} size="lg" onClose={onClose} className="preferences-dialog">

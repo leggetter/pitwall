@@ -57,6 +57,24 @@ describe('claimServerFile', () => {
     handle.close();
   });
 
+  it('writes the context limits (W246), and again at once when they change, while the file is its own', () => {
+    const dir = home();
+    const handle = claimServerFile({ home: dir, url: URL_A, dev: false, pid: 102, alive, reclaimMs: 0, contextLimits: { handoff: 200_000, subagents: 300_000 } });
+    expect(body(dir)).toEqual({ v: 1, url: URL_A, pid: 102, contextLimits: { handoff: 200_000, subagents: 300_000 } });
+    expect(readServerFile(fileOf(dir))?.contextLimits).toEqual({ handoff: 200_000, subagents: 300_000 });
+    handle.setContextLimits({ handoff: 400_000, subagents: 400_000 });
+    expect(body(dir)).toEqual({ v: 1, url: URL_A, pid: 102, contextLimits: { handoff: 400_000, subagents: 400_000 } });
+    handle.close();
+    handle.setContextLimits({ handoff: 500_000, subagents: 500_000 });
+    expect(existsSync(fileOf(dir))).toBe(false);
+  });
+
+  it("leaves out limits it can't trust when it reads a file", () => {
+    const dir = home();
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, url: URL_A, pid: 103, contextLimits: { handoff: 10, subagents: 400_000 } }), { mode: 0o600 });
+    expect(readServerFile(fileOf(dir))).toEqual({ v: 1, url: URL_A, pid: 103 });
+  });
+
   it('marks a dev run, which never replaces a live CLI run’s file, but does a dead one’s', () => {
     const dir = home();
     const cli = claimServerFile({ home: dir, url: URL_A, dev: false, pid: 101, alive, reclaimMs: 0 });

@@ -227,7 +227,7 @@ describe('runHook', () => {
   it('reads the file as serverFile.ts does', () => {
     const { pitwall } = userHome();
     writeServer(pitwall, good());
-    expect(readServer(fileIn(pitwall))).toEqual({ url: `http://127.0.0.1:${port}`, port, pid: process.pid });
+    expect(readServer(fileIn(pitwall))).toEqual({ url: `http://127.0.0.1:${port}`, port, pid: process.pid, contextLimits: { handoff: 200_000, subagents: 200_000 } });
     expect(readServerFile(fileIn(pitwall))).toEqual({ v: 1, url: `http://127.0.0.1:${port}`, pid: process.pid });
   });
 

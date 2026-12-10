@@ -26,7 +26,7 @@
 //                   projection (W159), the week's token totals and heaviest sessions, through the
 //                   usage source's report(), whose `/usage` read shares the run rate's floor, so with
 //                   the header's at most one in RUN_RATE_READ_MS; and the unfinished sessions whose context is
-//                   over CONTEXT_WARN_TOKENS (W133), from the snapshot. Names, ids and figures only.
+//                   over the hand-off limit (W133, W246), from the snapshot. Names, ids and figures only.
 //                   With `--no-usage`, the transcripts' totals and a plan that says it's off; a failed
 //                   or slow read is an answer that says "unavailable", never a tool error.
 //
@@ -50,8 +50,8 @@ import type { PrSource } from '../prs/index.js';
 import type { RecapEngine } from '../recaps/engine.js';
 import type { UsageReport, UsageSource } from '../usage/service.js';
 import {
-  CONTEXT_HIGH_TOKENS,
-  CONTEXT_WARN_TOKENS,
+  contextHighOf,
+  handoffLimitOf,
   MCP_TOOLS,
   prLinkMatches,
   prLinkRank,
@@ -662,17 +662,19 @@ export function createSupervisorTools(sources: SupervisorToolSources): McpTool[]
       }
       if (sessions === undefined) base.largeContext = { unavailable: "pitwall hasn't listed the sessions yet." };
       else {
+        // The hand-off limit that applies now (W246), as the page's badge has it.
+        const limit = handoffLimitOf(sources.snapshots.latest());
         const large = sessions
-          .filter(({ session }) => !session.finished && session.ended !== true && (session.contextTokens ?? 0) > CONTEXT_WARN_TOKENS)
+          .filter(({ session }) => !session.finished && session.ended !== true && (session.contextTokens ?? 0) > limit)
           .sort((a, b) => (b.session.contextTokens ?? 0) - (a.session.contextTokens ?? 0));
         base.largeContext = {
-          overTokens: CONTEXT_WARN_TOKENS,
+          overTokens: limit,
           sessions: large.slice(0, USAGE_LARGE_MAX).map(({ session, repo }) => ({
             id: session.sessionId,
             kind: session.kind,
             state: stateOf(session),
             contextTokens: session.contextTokens,
-            level: (session.contextTokens ?? 0) > CONTEXT_HIGH_TOKENS ? 'high' : 'warn',
+            level: (session.contextTokens ?? 0) > contextHighOf(limit) ? 'high' : 'warn',
             untrusted: { name: plainField(session.name, NAME_MAX), repo: plainField(repo, PATH_MAX) },
           })),
           omitted: Math.max(0, large.length - USAGE_LARGE_MAX),
@@ -744,7 +746,7 @@ export function createSupervisorTools(sources: SupervisorToolSources): McpTool[]
       const found = find(args.id!);
       if (typeof found === 'string') return error(found);
       const everyone = (listed() ?? []).map((each) => each.session);
-      const { text, ...explanation } = explainState(found.session, everyone, sources.prs.latest().prs);
+      const { text, ...explanation } = explainState(found.session, everyone, sources.prs.latest().prs, handoffLimitOf(sources.snapshots.latest()));
       const untrusted: Record<string, string> = { name: plainField(found.session.name, NAME_MAX) };
       if (text.waitingFor !== undefined) untrusted.waitingFor = plainField(text.waitingFor, LINE_MAX);
       if (text.needsText !== undefined) untrusted.needsText = plainField(text.needsText, SLIM_TEXT_MAX);

@@ -16,10 +16,13 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { homeOf, isAlive, listening, readServer } from './sessionNote.mjs';
+import { CONTEXT_LIMIT_DEFAULT, envLimit, homeOf, isAlive, listening, readServer } from './sessionNote.mjs';
 
-/** Tokens of context at which a session, or a sub-agent, is told to wrap up; twice it is the second level. */
-export const THRESHOLD = 200_000;
+/**
+ * pitwall's own tokens of context at which a session, or a sub-agent, is told to wrap up; twice it is the
+ * second level. The running pitwall's setting (W246), from its server file, replaces it.
+ */
+export const THRESHOLD = CONTEXT_LIMIT_DEFAULT;
 
 /** The most hook input read, and how long to wait for it. A PostToolUse input carries the tool's result. */
 export const INPUT_MAX_BYTES = 8 * 1024 * 1024;
@@ -54,14 +57,14 @@ const count = (value) => (typeof value === 'number' && Number.isFinite(value) &&
 
 /**
  * The threshold: `env[name]` when it's a positive whole number (for tests, and for a person who wants
- * another), else 200K.
+ * another), else `setting`, the running pitwall's limit from its server file (W246), already checked
+ * (sessionNote.mjs' limitOf()), else THRESHOLD.
  * @param {NodeJS.ProcessEnv} env
  * @param {string} name
+ * @param {number} [setting]
  */
-export function thresholdOf(env, name) {
-  const raw = env[name];
-  if (raw === undefined || !/^[1-9][0-9]{0,9}$/.test(raw)) return THRESHOLD;
-  return Number(raw);
+export function thresholdOf(env, name, setting = THRESHOLD) {
+  return envLimit(env, name) ?? setting;
 }
 
 /**
@@ -75,21 +78,32 @@ export const levelOf = (context, threshold) => (context >= 2 * threshold ? 2 : c
 export const kilo = (n) => `${Math.round(n / 1000)}K`;
 
 /**
- * True while pitwall is running for this environment: the server file is fresh and trusted, its process
- * lives and its port accepts a connection (sessionNote.mjs' checks).
+ * The running pitwall's server file for this environment, with its context limits (W246), while the
+ * file is fresh and trusted, its process lives and its port accepts a connection (sessionNote.mjs'
+ * checks). Undefined otherwise.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {{ home?: string, alive?: (pid: number) => boolean, listening?: (port: number) => Promise<boolean> }} [deps]
+ * @returns {Promise<ReturnType<typeof readServer>>}
+ */
+export async function runningServer(env, deps = {}) {
+  try {
+    const server = readServer(path.join(homeOf(env, deps.home ?? os.homedir()), 'server.json'));
+    if (server === undefined) return undefined;
+    if (!(deps.alive ?? isAlive)(server.pid)) return undefined;
+    return (await (deps.listening ?? listening)(server.port)) ? server : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * True while pitwall is running for this environment (runningServer()).
  * @param {NodeJS.ProcessEnv} env
  * @param {{ home?: string, alive?: (pid: number) => boolean, listening?: (port: number) => Promise<boolean> }} [deps]
  * @returns {Promise<boolean>}
  */
 export async function pitwallRunning(env, deps = {}) {
-  try {
-    const server = readServer(path.join(homeOf(env, deps.home ?? os.homedir()), 'server.json'));
-    if (server === undefined) return false;
-    if (!(deps.alive ?? isAlive)(server.pid)) return false;
-    return await (deps.listening ?? listening)(server.port);
-  } catch {
-    return false;
-  }
+  return (await runningServer(env, deps)) !== undefined;
 }
 
 /**

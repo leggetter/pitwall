@@ -26,7 +26,7 @@
 // the title in its heading, the question or prompt in its conversation, and Stale and Asked you in
 // its line 2, each with an info button whose name is its explanation, so the keyboard reaches it.
 
-import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { useContext, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import type { PullRequestSummary, SessionGroup, SessionSummary } from '../../../src/shared/protocol.js';
 import { absoluteTime, clockTime, plainText } from '../format.js';
 import { prNeedText, sessionPrBadge } from '../prs.js';
@@ -38,7 +38,7 @@ import { prNeedOf } from '../work.js';
 import { FLAGGED_TEXT } from '../flags.js';
 import { FlagButton } from './FlagButton.js';
 import { runningText } from '../subagents.js';
-import { contextLevel } from '../context.js';
+import { ContextLimitContext, contextLevel } from '../context.js';
 import { Badge, StatusBadge } from './Badge.js';
 import { Icon } from './Icon.js';
 import { REPORTED, reportedLinkLabel, underText } from '../leads.js';
@@ -86,9 +86,9 @@ export function asideText(session: SessionSummary, now: Date = new Date()): stri
   return back === 'pr' ? snoozeBackPrText(session.snoozeEnded!) : SNOOZE_BACK_TEXT[back];
 }
 
-/** Whether a row shows its context badge: over 200K (W133). */
-function contextOver(tokens: number | undefined): boolean {
-  return tokens !== undefined && contextLevel(tokens) !== 'ok';
+/** Whether a row shows its context badge: over the hand-off limit (W133, W246). */
+function contextOver(tokens: number | undefined, limit: number): boolean {
+  return tokens !== undefined && contextLevel(tokens, limit) !== 'ok';
 }
 
 /** The id of the session view, which every row's name controls. */
@@ -258,6 +258,8 @@ export function SessionRow({ session, group, showGroup = false, onOpen, onStep, 
   const snoozed = isSnoozed(session);
   const flagged = isFlagged(session);
   const quiet = snoozed || flagged;
+  // The hand-off limit (W246), for the context badge.
+  const handoffLimit = useContext(ContextLimitContext);
   // That, or why it's back from a snooze, quietly, first on line 2 after the group's label.
   const aside = asideText(session);
   // It needs you itself, or a PR it owns does (W106), while it isn't busy (W161, prNeedOf()).
@@ -314,7 +316,7 @@ export function SessionRow({ session, group, showGroup = false, onOpen, onStep, 
       </Badge>
     ),
     // Its context, over 200K (W133), first, as the PR badge is, so the status badges still line up. Not on a muted row.
-    !finished && contextOver(session.contextTokens) && <ContextBadge key="context" tokens={session.contextTokens} />,
+    !finished && contextOver(session.contextTokens, handoffLimit) && <ContextBadge key="context" tokens={session.contextTokens} />,
     // First, so the status badges still line up down the list against the time's slot (W95).
     pr && <SessionPrBadgeView key="pr" badge={pr} />,
     badge && <StatusBadge key="status" badge={badge} />,

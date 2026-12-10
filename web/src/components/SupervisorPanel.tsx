@@ -46,7 +46,7 @@ import {
   NEW_CONVERSATION_LABEL,
   newConversationBlocked,
   newSupervisorConversation,
-  SUPERVISOR_CONTEXT_INFO,
+  supervisorContextInfo,
   STATUS_LABELS,
   STATUS_LOOKS,
   STATUS_NOTES,
@@ -345,7 +345,7 @@ export function SupervisorPanel({ state, onClose, layout = 'overlay', compact = 
           )}
           {state.contextTokens !== undefined && (
             <span data-supervisor-context={state.contextTokens}>
-              <ContextMeta tokens={state.contextTokens} info={SUPERVISOR_CONTEXT_INFO} />
+              <ContextMeta tokens={state.contextTokens} info={supervisorContextInfo} />
             </span>
           )}
           {state.lastTurnAt !== undefined && <Timestamp className="session-view-activity" at={state.lastTurnAt} prefix="Last turn " />}

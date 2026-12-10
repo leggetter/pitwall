@@ -6,7 +6,8 @@
 // costs, and a change sent to the server at once; with room, a kind, its model and its effort on one
 // line, and Claude Code's resolved defaults in full (W122). W244: each setting's options as tiles,
 // the table's header row, a changed row's Reset and Reset all, a row whose work is off disabled, and
-// every kind in the table, Relay too, each cell its value with where it comes from under it.
+// every kind in the table, Relay too, each cell its value with where it comes from under it. And Context limits (W246):
+// each limit with where its default comes from, a choice sent for the run, and its Reset.
 
 import { NAMES } from '../fixtures.js';
 import type { Part } from '../runner.js';
@@ -56,7 +57,7 @@ const part: Part = {
       await openDialog(t, 'Preferences');
       await page.waitFor('Models and effort to load', `!!${workSelect('Relay', 'Effort')}`);
       // A tab per section, and no heading repeating the tab's name (W244).
-      t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('[role="tab"]')].map((t) => t.textContent)`), ['Repo list', 'Session view', 'Models and effort'], 'three tabs');
+      t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('[role="tab"]')].map((t) => t.textContent)`), ['Repo list', 'Session view', 'Models and effort', 'Context limits'], 'four tabs');
       t.expectEqual(await page.evaluate(`${DIALOG}.querySelectorAll('h3').length`), 0, 'no section headings');
       t.expectEqual(await page.evaluate(openTab), 'Repo list', 'Repo list open');
       t.expectEqual(await page.evaluate(`[...${DIALOG}.querySelectorAll('legend')].filter((l) => l.checkVisibility({ visibilityProperty: true })).map((l) => l.textContent)`), ['Group sessions by'], "only the open tab's setting shows");
@@ -74,7 +75,7 @@ const part: Part = {
       }
       // The card keeps one height as the tabs switch: the body is as tall as the tallest panel (W244).
       const heights: number[] = [];
-      for (const name of ['Repo list', 'Session view', 'Models and effort']) {
+      for (const name of ['Repo list', 'Session view', 'Models and effort', 'Context limits']) {
         await page.click(name, prefTab(name));
         heights.push((await page.evaluate<Box & { height: number }>(dialogBox)).height);
       }
@@ -82,7 +83,7 @@ const part: Part = {
       await page.click('Repo list', prefTab('Repo list'));
       // Martyn, 2026-12-09: "I don't like the scroll." Where the card is 840 px, no tab scrolls, Models and effort with Relay included.
       if (width >= 840 && t.viewport.height >= 900) {
-        for (const name of ['Repo list', 'Session view', 'Models and effort']) {
+        for (const name of ['Repo list', 'Session view', 'Models and effort', 'Context limits']) {
           await page.click(name, prefTab(name));
           t.expect(!(await page.evaluate<boolean>(bodyScrolls)), `${name}: nothing scrolls`);
         }
@@ -233,6 +234,32 @@ const part: Part = {
       t.expect(!(await page.evaluate<boolean>(`[...${DIALOG}.querySelectorAll('button')].some((b) => b.textContent === 'Advanced')`)), 'no Advanced');
       await page.evaluate(`${workSelect('Relay', 'Model')}.scrollIntoView({ block: 'center' })`);
       await t.shot('relay');
+    });
+
+    await t.step('Context limits (W246): each limit, then twice it, where its default comes from, a choice sent for the run and its Reset', async () => {
+      await page.click('Context limits', prefTab('Context limits'));
+      t.expectEqual(await page.evaluate(openTab), 'Context limits', 'the tab opens');
+      const panel = `${DIALOG}.querySelector('.context-limits')`;
+      const limitRow = (name: string) => `[...${panel}.querySelectorAll('.work-row')].find((r) => r.querySelector('.work-row-name > span')?.textContent === ${q(name)})`;
+      const limitSelect = (name: string) => `${limitRow(name)}?.querySelector('select')`;
+      const cell = (name: string) => `(() => { const v = ${limitRow(name)}?.querySelector('.work-select-value'); return [v?.querySelector('.work-select-main')?.textContent, v?.querySelector('.work-select-from')?.textContent]; })()`;
+      t.expectEqual(await page.evaluate(`[...${panel}.querySelectorAll('.work-row-name > span')].map((n) => n.textContent)`), ['Sessions', 'Sub-agents'], 'a row for each limit');
+      t.expectEqual(await page.evaluate(cell('Sessions')), ['200K, then 400K', "Default · pitwall's own"], "Sessions: pitwall's own 200K");
+      t.expectEqual(await page.evaluate(cell('Sub-agents')), ['300K, then 600K', 'Default · config file'], "Sub-agents: the config file's 300K");
+      t.expectEqual(await page.evaluate(chooseOption(limitSelect('Sessions'), '400000')), '400000', 'Sessions at 400K');
+      await page.settle(300);
+      t.expectEqual(server.records.contextLimitPosts, [{ overrides: { handoff: 400_000 }, status: 200 }], 'the whole set of overrides, sent once');
+      t.expectEqual(await page.evaluate(cell('Sessions')), ['400K, then 800K', 'Changed for this run'], 'the changed cell says so');
+      t.expect(await page.evaluate<boolean>(`${limitSelect('Sessions')}.classList.contains('is-changed')`), 'the changed select is marked');
+      t.expect(!(await page.evaluate<boolean>(`${DIALOG}.querySelector('.preferences-panel:not([hidden]) .inline-alert.danger') !== null`)), 'no error');
+      if (t.viewport.width >= 900 && t.viewport.height >= 900) t.expect(!(await page.evaluate<boolean>(bodyScrolls)), 'Context limits: nothing scrolls');
+      await t.shot('context-limits');
+      const reset = `${limitRow('Sessions')}?.querySelector('button[aria-label="Reset Sessions to the default"]')`;
+      await page.click('Reset Sessions', reset);
+      await page.settle(300);
+      t.expectEqual(await page.evaluate(`${limitSelect('Sessions')}.value`), '', 'Reset puts it back on the default');
+      t.expect(await page.evaluate<boolean>(`document.activeElement === ${limitSelect('Sessions')}`), "focus moves to the row's select as its Reset goes", await page.evaluate(focused));
+      t.expectEqual(server.records.contextLimitPosts.at(-1), { overrides: {}, status: 200 }, 'sent again, with no override');
     });
 
     await t.step('Escape closes it, with focus back on Preferences', async () => {

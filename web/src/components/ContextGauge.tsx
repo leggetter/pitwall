@@ -1,6 +1,9 @@
 // A session's context gauge (docs/design-system.md, 4: Context gauge, W133): how many tokens of
 // context its newest call carried, from SessionSummary.contextTokens.
 //
+// The thresholds are pitwall's hand-off limit and twice it (W246, ContextLimitContext); 200K and 400K
+// by default, as below.
+//
 // - In a row, a subtle badge, "412K", only over 200K: warning, then danger over 400K. Below that, and
 //   when it can't be read, nothing, so the list stays calm. Screen readers hear "Context 412K, over 400K".
 // - In the session view's line 2, always: "Context 85K" as meta text, or the badge, "Context 412K",
@@ -12,27 +15,29 @@
 // Colour is never the only signal: the number says how big, and the level is in the badge's hidden
 // text, its tooltip and the note.
 
-import { CONTEXT_HIGH_TOKENS, CONTEXT_WARN_TOKENS } from '../../../src/shared/protocol.js';
-import { CONTEXT_INFO, CONTEXT_LOOKS, CONTEXT_UNAVAILABLE_INFO, contextHint, contextLevel, formatTokens, levelText } from '../context.js';
+import { useContext } from 'react';
+import { CONTEXT_LOOKS, CONTEXT_UNAVAILABLE_INFO, ContextLimitContext, contextHint, contextInfo, contextLevel, formatTokens, levelText, levelThreshold } from '../context.js';
 import { Badge } from './Badge.js';
 import { InfoTip } from './InfoTip.js';
 
 /** The row's badge: nothing at or below 200K, or when the size isn't known. */
 export function ContextBadge({ tokens }: { tokens: number | undefined }) {
+  const limit = useContext(ContextLimitContext);
   if (tokens === undefined) return null;
-  const level = contextLevel(tokens);
+  const level = contextLevel(tokens, limit);
   if (level === 'ok') return null;
   return (
-    <Badge look={CONTEXT_LOOKS[level]} hint={contextHint(tokens)} className="context-badge context-badge-row">
+    <Badge look={CONTEXT_LOOKS[level]} hint={contextHint(tokens, limit)} className="context-badge context-badge-row">
       <span className="visually-hidden">Context </span>
       {formatTokens(tokens)}
-      <span className="visually-hidden">{levelText(level)}</span>
+      <span className="visually-hidden">{levelText(level, limit)}</span>
     </Badge>
   );
 }
 
-/** The session view's line 2 item: the number, the badge over 200K, or "unavailable", with its info button, saying `info` (CONTEXT_INFO by default). */
-export function ContextMeta({ tokens, info = CONTEXT_INFO }: { tokens: number | undefined; info?: string }) {
+/** The session view's line 2 item: the number, the badge over the limit, or "unavailable", with its info button, saying `info` for the limit (contextInfo() by default). */
+export function ContextMeta({ tokens, info = contextInfo }: { tokens: number | undefined; info?: (limit: number) => string }) {
+  const limit = useContext(ContextLimitContext);
   if (tokens === undefined) {
     return (
       <span className="session-view-context">
@@ -41,7 +46,7 @@ export function ContextMeta({ tokens, info = CONTEXT_INFO }: { tokens: number | 
       </span>
     );
   }
-  const level = contextLevel(tokens);
+  const level = contextLevel(tokens, limit);
   return (
     <span className="session-view-context">
       {level === 'ok' ? (
@@ -49,20 +54,21 @@ export function ContextMeta({ tokens, info = CONTEXT_INFO }: { tokens: number | 
       ) : (
         <Badge look={CONTEXT_LOOKS[level]} className="context-badge">
           Context {formatTokens(tokens)}
-          <span className="visually-hidden">{levelText(level)}</span>
+          <span className="visually-hidden">{levelText(level, limit)}</span>
         </Badge>
       )}
-      <InfoTip text={info} className="session-view-info" />
+      <InfoTip text={info(limit)} className="session-view-info" />
     </span>
   );
 }
 
-/** Under the session view's line 2, over 200K: what to do about it. Nothing below. Read once, in place. */
+/** Under the session view's line 2, over the hand-off limit: what to do about it. Nothing below. Read once, in place. */
 export function ContextNote({ tokens }: { tokens: number | undefined }) {
+  const limit = useContext(ContextLimitContext);
   if (tokens === undefined) return null;
-  const level = contextLevel(tokens);
+  const level = contextLevel(tokens, limit);
   if (level === 'ok') return null;
-  const over = formatTokens(level === 'high' ? CONTEXT_HIGH_TOKENS : CONTEXT_WARN_TOKENS);
+  const over = formatTokens(levelThreshold(level, limit));
   return (
     <p className="session-view-context-note" data-level={level}>
       Its last call carried {formatTokens(tokens)} tokens of context, over {over}, and every call sends all of it again.{' '}
