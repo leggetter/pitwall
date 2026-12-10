@@ -238,6 +238,15 @@ describe('list_sessions', () => {
     expect(needs).toEqual([expect.objectContaining({ id: 'needs', needsYou: 'prompt', untrusted: expect.objectContaining({ needsYou: 'permission prompt' }) })]);
   });
 
+  it("says 'turn ended' for a running job Claude Code calls done that no recap has read since its last reply, as the page does (W249)", async () => {
+    const job = session('job', { kind: 'background', state: 'done', status: undefined });
+    const made = tools({ sessions: [job] });
+    expect(((await call(made.list_sessions!)).json.sessions as { state: string }[])[0]!.state).toBe('turn ended');
+    expect((await call(made.why_state!, { id: 'job' })).json.status).toMatchObject({ status: 'turn-ended', label: 'Turn ended', look: 'subtle-neutral' });
+    const read = session('job', { kind: 'background', state: 'done', status: undefined, recap: { waitingOn: 'nothing', title: 't', forYou: 0, at: new Date(NOW).toISOString(), source: 'pitwall' } });
+    expect((await call(tools({ sessions: [read] }).why_state!, { id: 'job' })).json.status).toMatchObject({ status: 'done' });
+  });
+
   it('stays within its cap, saying how many it left out', async () => {
     const many = Array.from({ length: 300 }, (_, index) => session(`s${index}`, { title: 'x'.repeat(500), needsYou: { reason: 'claude-code', text: 'y'.repeat(500) } }));
     const { text, json } = await call(tools({ sessions: many, recaps: new Map(many.map((each) => [each.sessionId, { ...RECAP, summary: 'w'.repeat(1000), todos: Array.from({ length: 6 }, () => ({ text: 't'.repeat(1000), owner: 'you' as const })) }])) }).list_sessions!, { detail: true });
@@ -721,6 +730,7 @@ const BY_STATUS: Record<SessionStatus, Partial<SessionSummary>> = {
   failed: { kind: 'background', state: 'failed', finished: true, alive: false },
   'handed-off': { kind: 'background', state: 'done', finished: true, spinOff: { kind: 'proposal', key: '0123456789abcdef', folder: '/made/up', prompt: 'Read NOW.md', source: 'recap' } },
   'waiting-on': { kind: 'background', state: 'done', finished: true, recap: { waitingOn: 'CI', title: 't', forYou: 0, at: new Date(NOW).toISOString(), source: 'pitwall' } },
+  'turn-ended': { kind: 'background', state: 'done', status: undefined },
   done: { kind: 'background', state: 'done', finished: true },
   stopped: { kind: 'background', state: 'stopped', finished: true, alive: false },
   'not-running': { alive: false, status: undefined },

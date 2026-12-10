@@ -46,6 +46,7 @@
 import { ConversationCursorError, isWellFormedCursor } from '../index/conversation.js';
 import { cap, plainLine, tail } from '../index/text.js';
 import { stripInvisible } from '../shared/hiddenText.js';
+import { isTurnEnded } from '../shared/sessionState.js';
 import type { PrSource } from '../prs/index.js';
 import type { RecapEngine } from '../recaps/engine.js';
 import type { UsageReport, UsageSource } from '../usage/service.js';
@@ -176,6 +177,8 @@ export function stateOf(session: SessionSummary): string {
   if (session.finished) return session.state ?? 'finished';
   if (session.stale) return 'stale';
   if (session.status === 'waiting') return 'waiting at a prompt';
+  // A running job Claude Code calls done that no recap has read since its last reply (W249), as the page's badge says.
+  if (isTurnEnded(session)) return 'turn ended';
   if (session.status === 'busy' || session.state === 'working') return 'working';
   if (session.state === 'blocked') return 'blocked';
   if (!session.alive) return 'not running';
