@@ -227,6 +227,15 @@ describe('parsePullRequest', () => {
     expect(parse({ reviewDecision: 'SOMETHING_NEW' })).not.toHaveProperty('review');
   });
 
+  it('counts the reviews asked for of your own PR, leaving it out when it cannot be read or the PR is not yours (W243)', () => {
+    expect(parse({ reviewRequests: { totalCount: 0 } })?.reviewersRequested).toBe(0);
+    expect(parse({ reviewRequests: { totalCount: 2 } })?.reviewersRequested).toBe(2);
+    for (const bad of [undefined, null, {}, { totalCount: -1 }, { totalCount: 1.5 }, { totalCount: '2' }]) {
+      expect(parse({ reviewRequests: bad }), JSON.stringify(bad)).not.toHaveProperty('reviewersRequested');
+    }
+    expect(parsePullRequest(prNode({ reviewRequests: { totalCount: 2 } }), 'mentioned')).not.toHaveProperty('reviewersRequested');
+  });
+
   it('maps mergeable, with anything else as unknown', () => {
     expect(parse({ mergeable: 'MERGEABLE' })?.mergeable).toBe('clean');
     expect(parse({ mergeable: 'CONFLICTING' })?.mergeable).toBe('conflicts');

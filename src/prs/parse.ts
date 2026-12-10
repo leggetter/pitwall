@@ -216,6 +216,10 @@ function readPullRequest(node: unknown, relation: PullRequestRelation, viewer: s
   Object.assign(pr, checksOf(node.commits));
   const review = enumValue(REVIEWS, node.reviewDecision);
   if (review !== undefined) pr.review = review;
+  if (relation === 'authored') {
+    const asked = isRecord(node.reviewRequests) ? node.reviewRequests.totalCount : undefined;
+    if (typeof asked === 'number' && Number.isSafeInteger(asked) && asked >= 0) pr.reviewersRequested = asked;
+  }
   if (relation === 'review-requested') {
     const request = reviewRequestOf(node.reviewRequests, viewer, reviewedOnHead(node));
     if (request === 'none') return 'reviewed';

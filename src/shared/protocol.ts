@@ -1911,6 +1911,12 @@ export interface PullRequestSummary {
   failingCount?: number;
   /** Absent when GitHub reports no decision, as in a repo that requires no reviews. */
   review?: PullRequestReview;
+  /**
+   * For your own PR (W243): how many reviews are asked for and not yet given, of people and teams.
+   * GitHub drops a request once its reviewer reviews, so 0 with `review` 'review-required' means nobody
+   * is asked now. Absent when it couldn't be read.
+   */
+  reviewersRequested?: number;
   mergeable: PullRequestMergeable;
   /** How it's yours (W101): you opened it, your review is requested, or it mentions you. */
   relation: PullRequestRelation;

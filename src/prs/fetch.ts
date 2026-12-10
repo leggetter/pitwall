@@ -177,6 +177,13 @@ export const PRS_REVIEWS = `reviews(last: ${PRS_HASH_ITEMS_MAX}, states: [APPROV
         }`;
 
 /**
+ * For your own PRs (W243): how many reviews are asked for and not yet given, of people and teams, so a
+ * recap can tell a PR a reviewer has from one nobody was asked to review. GitHub drops a request once
+ * its reviewer reviews. The count alone: no nodes, so it costs nothing per reviewer.
+ */
+export const PRS_REVIEW_REQUEST_COUNT = `reviewRequests { totalCount }`;
+
+/**
  * For PRs that aren't yours (W188): the newest review requests and mentions. A MentionedEvent's
  * actor is the person mentioned, as the REST timeline's `mentioned` event's is (checked by hand on
  * 2026-11-11: one mention of two people is two events, one for each).
@@ -199,11 +206,11 @@ export const PRS_TIMELINE = `timelineItems(last: ${PRS_HASH_ITEMS_MAX}, itemType
 /**
  * The query for one search: one page, `$after` null for page 1, with the viewer's login, which says
  * whether a review request names you, and which reviews, requests and mentions are of you or by you
- * (W188). Your own search reads reviews; the other two the timeline, and the review-requested one its
+ * (W188). Your own search reads reviews and how many are asked for (W243); the other two the timeline, and the review-requested one its
  * requests too. Made only from constants.
  */
 export function prsQuery(relation: PullRequestRelation): string {
-  const extra = relation === 'authored' ? [PRS_REVIEWS] : relation === 'review-requested' ? [PRS_REVIEW_REQUESTS, PRS_REVIEWED, PRS_TIMELINE] : [PRS_TIMELINE];
+  const extra = relation === 'authored' ? [PRS_REVIEWS, PRS_REVIEW_REQUEST_COUNT] : relation === 'review-requested' ? [PRS_REVIEW_REQUESTS, PRS_REVIEWED, PRS_TIMELINE] : [PRS_TIMELINE];
   return `query($q: String!, $after: String) {
   viewer { login }
   search(query: $q, type: ISSUE, first: ${PRS_PAGE_SIZE}, after: $after) {

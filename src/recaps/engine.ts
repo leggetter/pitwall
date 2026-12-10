@@ -49,6 +49,14 @@
 // on) the session's name, its group's label and your messages through it; a previous recap without
 // W189's done makes the call a first recap too.
 //
+// A wait with an exit (W243): a session whose recap waits on someone else or CI gets no new turns
+// while it waits, so nothing above would recap it again, and its "Waiting on someone else" stayed
+// after the review it waited on came in. When its PRs' state (prsStateKey(): open, merged or closed,
+// checks of yours, review decision, reviewers asked, never a title) changes from what its latest call
+// saw, it's due an update with no new turns, which says so, gives the session's newest reply, which
+// says what comes next (W243's review), and asks only for what the PRs change: what it waits on and
+// its to-dos. One call per change, inside the day's budget.
+//
 // A steady title (W190): an update, or a first recap redone over a previous one (after a compaction,
 // say), whose transcript holds none of your messages since the previous
 // recap's `throughAt` keeps the previous title, whatever the model answered (keepsTitle()), so a
@@ -103,7 +111,7 @@ import { recapHandoff } from './handoff.js';
 import { budgetFile, type BudgetStore } from './budget.js';
 import { runRecapCall, spawnRecapChild, type CallOutcome, type RecapSpawner } from './call.js';
 import { recapStoreDir, type RecapStore } from './store.js';
-import { firstRecapInput, sessionPrs, TurnCollector, updateRecapInput, type PredecessorRecap, type RelayMessages, type SessionPrs } from './input.js';
+import { firstRecapInput, prListSure, prsStateKey, sessionPrs, TurnCollector, updateRecapInput, type PredecessorRecap, type RelayMessages, type SessionPrs } from './input.js';
 import {
   MIN_RECAP_CLAUDE_VERSION,
   parseEnvelope,
@@ -261,6 +269,8 @@ interface Job {
   sessionId: string;
   /** Asked for with refresh(). */
   demand: boolean;
+  /** Due only because a waiting session's PRs changed on GitHub (W243): an update with no new turns. */
+  prs?: true;
 }
 
 interface Running {
@@ -334,6 +344,17 @@ export function ownersNeedingYou(snapshot: IndexSnapshot, list: PullRequestList 
   return owners;
 }
 
+/**
+ * True for a session whose recap waits on someone else or CI (W243): what a change to its PRs on
+ * GitHub, such as an approval, CI finishing or a merge, may end. It hasn't ended, and pitwall recaps it:
+ * its process runs, or it finished and isn't stale.
+ */
+export function waitsOnItsPrs(session: SessionSummary, recap: SessionRecap | undefined): boolean {
+  if (recap === undefined || recap.source !== 'pitwall' || session.ended === true) return false;
+  if (recap.waitingOn !== 'someone else' && recap.waitingOn !== 'CI') return false;
+  return recapsAutomatically(session) || (session.finished && !session.stale);
+}
+
 /** True for a finished session pitwall recaps once per activity (W128): not stale, and it owns an open PR that needs you. */
 export function recapsForItsPr(session: SessionSummary, owners: ReadonlySet<string>): boolean {
   return session.finished && !session.stale && owners.has(session.sessionId);
@@ -375,6 +396,13 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
   let facts: ReadonlyMap<string, SessionFacts> = new Map();
   /** Sessions whose latest call failed: for what activity, and when. */
   const failures = new Map<string, { throughMs: number; atMs: number }>();
+  /**
+   * W243: for a session whose recap waits on someone else or CI, its PRs as the latest call saw them,
+   * or as they were when pitwall first saw it waiting (a recap kept from an earlier run), with
+   * prsStateKey(). A change from these makes it due an update with no new turns. In memory only: a
+   * change while pitwall wasn't running isn't seen until the next one, or the session's next turn.
+   */
+  const prsSeen = new Map<string, { key: string; prs: SessionPrs | undefined }>();
   const demandQueue: Job[] = [];
   const autoQueue: Job[] = [];
   const running = new Map<string, Running>();
@@ -509,6 +537,30 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
   }
 
   /**
+   * Whether a session that waits on someone else or CI, with nothing new in its transcript since its
+   * recap, has PRs that changed on GitHub since the recap saw them (W243). The first time pitwall sees
+   * one waiting without having made its recap this run, what its PRs are now is taken as what the recap
+   * saw, without a call. Its turn has ended: a running turn's recap comes when it ends.
+   */
+  function prsChanged(session: SessionSummary): boolean {
+    const previous = recaps.get(session.sessionId);
+    if (!waitsOnItsPrs(session, previous) || session.transcript !== 'ok' || previous === undefined) return false;
+    const activity = parseMs(session.lastActivityAt);
+    if (Number.isNaN(activity) || activity > parseMs(previous.throughAt)) return false;
+    if (!session.finished && !turnOver(session)) return false;
+    // A failed or cut-short search drops PRs that are still open: wait for a list that can say.
+    if (!prListSure(prSource?.latest())) return false;
+    const seenBefore = prsSeen.get(session.sessionId);
+    const prs = prsOf(session, seenBefore?.prs);
+    const key = prsStateKey(prs);
+    if (seenBefore === undefined) {
+      prsSeen.set(session.sessionId, { key, prs });
+      return false;
+    }
+    return key !== seenBefore.key;
+  }
+
+  /**
    * A background job that says `done` while its process is alive (W162); due() checks its turn has ended.
    * A finished job's last message often asks you to act, and the out-of-date recap can't say so
    * (needsYouOf()), so its update shouldn't wait for the 15 minutes meant for sessions that take a
@@ -546,6 +598,7 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     for (const group of snapshot.groups) for (const session of group.sessions) listed.add(session.sessionId);
     // Only listed sessions' failures are kept: one that comes back later starts again.
     for (const id of failures.keys()) if (!listed.has(id)) failures.delete(id);
+    for (const id of prsSeen.keys()) if (!listed.has(id)) prsSeen.delete(id);
     // A recap is forgotten, in memory and on disk, once its session was listed this run and has left.
     // A kept one whose session isn't listed yet waits: another pitwall on this home may list it, under
     // other roots, and this one may later. RECAP_KEEP_MS bounds what waits (store.ts).
@@ -559,14 +612,17 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     if (!spent() && nowMs >= pausedUntil) {
       const owners = ownersNeedingYou(snapshot, prSource?.latest());
       const candidates: SessionSummary[] = [];
+      const forPrs: SessionSummary[] = [];
       for (const group of snapshot.groups) {
         for (const session of group.sessions) {
           if (running.has(session.sessionId) || queued(session.sessionId) !== undefined) continue;
           if (due(session, nowMs, owners)) candidates.push(session);
+          else if (prsChanged(session)) forPrs.push(session);
         }
       }
       candidates.sort((a, b) => parseMs(b.lastActivityAt) - parseMs(a.lastActivityAt));
       for (const session of candidates) autoQueue.push({ sessionId: session.sessionId, demand: false });
+      for (const session of forPrs) autoQueue.push({ sessionId: session.sessionId, demand: false, prs: true });
     }
     pump();
   }
@@ -650,8 +706,21 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     // line without its items (W172), no done (W189), or a compaction since it, after which the picture
     // is read again (W150). The store keeps none from before W189, so only the first two happen now.
     const compactedSince = previous !== undefined && read.compaction?.at !== undefined && parseMs(read.compaction.at) > parseMs(previous.throughAt);
+    // An update made only because the session's PRs changed (W243): nothing new in the transcript since the recap.
+    const forPrs = job.prs === true && previous !== undefined && startedActivity <= parseMs(previous.throughAt);
     const update =
-      previous !== undefined && !(startedActivity <= parseMs(previous.throughAt)) && hasPicture(previous) && !lacksPlanItems(previous) && previous.done !== undefined && !compactedSince;
+      previous !== undefined &&
+      (forPrs || !(startedActivity <= parseMs(previous.throughAt))) &&
+      hasPicture(previous) &&
+      !lacksPlanItems(previous) &&
+      previous.done !== undefined &&
+      !compactedSince;
+    if (job.prs === true && (!forPrs || !update)) {
+      // New activity since it was queued, which the next due() recaps, or a recap an update can't revise.
+      const prs = prsOf(session, prsSeen.get(job.sessionId)?.prs);
+      prsSeen.set(job.sessionId, { key: prsStateKey(prs), prs });
+      return;
+    }
     const collector = new TurnCollector({
       ...(options.relay === undefined ? {} : { relay: options.relay }),
       ...(update ? { after: previous.throughAt } : { cap: PLAN_TURNS_CAP }),
@@ -659,11 +728,11 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     // A first recap reads PLAN_TURNS_CAP of turns, three times an update's, so up to twice its pages.
     // An update reads back to the previous recap for your lines past its cap (W152), up to four times
     // its pages; one with less since the previous recap stops there.
-    await collectTurns(source, job.sessionId, collector, update ? 4 * maxPages : 2 * maxPages);
+    if (!forPrs) await collectTurns(source, job.sessionId, collector, update ? 4 * maxPages : 2 * maxPages);
     if (closed) return;
-    const throughMs = Math.max(Number.isNaN(startedActivity) ? 0 : startedActivity, collector.newestMs ?? 0);
+    const throughMs = forPrs ? parseMs(previous.throughAt) : Math.max(Number.isNaN(startedActivity) ? 0 : startedActivity, collector.newestMs ?? 0);
 
-    if (update && collector.turns === 0) {
+    if (update && !forPrs && collector.turns === 0) {
       // New activity, but no turn the input would show: the recap still holds, through it.
       keep(job.sessionId, { ...previous, throughAt: new Date(throughMs).toISOString() });
       return changed();
@@ -671,13 +740,29 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     if (!update && collector.turns === 0 && read.firstPrompt === undefined) {
       return fail(job.sessionId, throughMs, 'This session has nothing pitwall can recap yet.', 'quiet');
     }
-    const prs = prsOf(session);
+    const seenBefore = prsSeen.get(job.sessionId);
+    const prs = prsOf(session, seenBefore?.prs);
     const withPrs = prs === undefined ? {} : { prs };
+    // Seen before the call, so one that fails isn't made again until they change again (W243).
+    prsSeen.set(job.sessionId, { key: prsStateKey(prs), prs });
+    // With none to name now, as when a search was cut short, an update for them would say nothing new.
+    if (forPrs && prs === undefined) return;
+    // What the session said comes next, for an update with no turns to show it (W243's review).
+    const latestReply = forPrs ? await newestReply(source, job.sessionId) : undefined;
+    if (closed) return;
     // Who the session is and your messages through it (W189), in both kinds of call.
     const about = { name: session.name, repo, ...(read.prompts === undefined ? {} : { prompts: read.prompts }), ...proposalOf(session) };
     const input = update
       ? updateRecapInput(
-          { ...about, ...(read.firstPrompt === undefined ? {} : { firstPrompt: read.firstPrompt }), previous: answerOf(previous), turns: collector.text(), ...withPrs },
+          {
+            ...about,
+            ...(read.firstPrompt === undefined ? {} : { firstPrompt: read.firstPrompt }),
+            previous: answerOf(previous),
+            turns: collector.text(),
+            ...withPrs,
+            ...(forPrs ? { prsChanged: true as const } : {}),
+            ...(latestReply === undefined ? {} : { latestReply }),
+          },
           options.randomId,
         )
       : firstRecapInput(
@@ -766,9 +851,9 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
   }
 
   /** The session's PRs for an input (W150): its strong links matched with the latest PR list, or none. */
-  function prsOf(session: SessionSummary): SessionPrs | undefined {
+  function prsOf(session: SessionSummary, earlier?: SessionPrs): SessionPrs | undefined {
     try {
-      return sessionPrs(session.prLinks, prSource?.latest());
+      return sessionPrs(session.prLinks, prSource?.latest(), earlier);
     } catch {
       return undefined;
     }
@@ -794,6 +879,32 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     }
     // Out of pages, or a page that couldn't be read, with older turns left: an update marks it (W152).
     collector.finish(true);
+  }
+
+  /**
+   * The session's newest reply with text, as a turn's line reads it (W243's review), from up to two of
+   * the conversation's newest pages. Undefined for none, or a page that can't be read: fails soft.
+   */
+  async function newestReply(source: RecapIndex, sessionId: string): Promise<{ at?: string; text: string } | undefined> {
+    let before: string | undefined;
+    for (let page = 0; page < 2; page++) {
+      let read;
+      try {
+        read = await source.conversation(sessionId, before);
+      } catch {
+        return undefined;
+      }
+      if (read === undefined) return undefined;
+      for (let i = read.entries.length - 1; i >= 0; i--) {
+        const entry = read.entries[i]!;
+        if ((entry.kind === 'assistant' || entry.kind === 'to-pitwall') && entry.text.trim() !== '') {
+          return { ...(entry.at === undefined ? {} : { at: entry.at }), text: entry.text };
+        }
+      }
+      if (read.before === undefined) return undefined;
+      before = read.before;
+    }
+    return undefined;
   }
 
   /** Undefined when Claude Code is new enough, else why not, in pitwall's words. */

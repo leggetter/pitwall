@@ -24,6 +24,9 @@ import {
   NO_LONGER_OPEN,
   newFrameId,
   RECAP_USER_LINES_CAP,
+  prsStateKey,
+  PRS_CHANGED_TURNS,
+  LATEST_REPLY_MAX,
   sessionPrs,
   startAndEnd,
   timeLabel,
@@ -474,8 +477,8 @@ describe("the session's PRs (W150)", () => {
     expect(got).toEqual({
       fetchedAt: FETCHED,
       prs: [
-        { repo: 'Acme/widgets', number: 2, open: true, title: 'Made-up change 2', draft: false, checks: 'passing' },
-        { repo: 'Acme/widgets', number: 1, open: true, title: 'Made-up change 1', draft: true, checks: 'failing', review: 'changes-requested' },
+        { repo: 'Acme/widgets', number: 2, open: true, title: 'Made-up change 2', draft: false, checks: 'passing', mine: true },
+        { repo: 'Acme/widgets', number: 1, open: true, title: 'Made-up change 1', draft: true, checks: 'failing', review: 'changes-requested', mine: true },
       ],
     });
   });
@@ -533,5 +536,86 @@ describe("the session's PRs (W150)", () => {
     const update = updateRecapInput({ previous: { summary: 'S.', todos: [], waitingOn: 'nothing', title: 'T' }, turns: 'User: hi', prs }, fixedId);
     expect(update).toContain(`<pull-requests fetched-at="${FETCHED}">\nAcme/widgets#1: open, draft`);
     expect(firstRecapInput({ turns: 'User: hi' }, fixedId)).not.toContain('pull requests');
+  });
+
+  it('says whether anyone is asked to review one of yours that needs a review, and how many (W243)', () => {
+    const lineOf = (extra: Partial<PullRequestSummary>) => {
+      const prs = sessionPrs([link('linked', 1, 1)], list([pr(1, extra)]))!;
+      return /<pull-requests[^>]*>\n(.*)\n/.exec(firstRecapInput({ turns: 'User: hi', prs }, () => 'feedfacefeedface'))![1]!;
+    };
+    expect(lineOf({ review: 'review-required', reviewersRequested: 0 })).toMatch(/^Acme\/widgets#1: open, checks passing, review required, no reviewer requested\. Title: /);
+    expect(lineOf({ review: 'review-required', reviewersRequested: 1 })).toMatch(/review required, 1 review requested\. Title: /);
+    expect(lineOf({ review: 'approved', reviewersRequested: 2 })).toMatch(/approved, 2 reviews requested\. Title: /);
+    // A repo that needs no review, a count that couldn't be read, and a PR that isn't yours: nothing said.
+    expect(lineOf({ reviewersRequested: 0 })).toMatch(/^Acme\/widgets#1: open, checks passing\. Title: /);
+    expect(lineOf({ review: 'review-required' })).toMatch(/review required\. Title: /);
+    expect(lineOf({ review: 'review-required', relation: 'mentioned', reviewersRequested: 0 })).toMatch(/review required\. Title: /);
+  });
+
+  it("calls one of yours an earlier recap had open, and the list no longer has, no longer open, whatever its link (W243)", () => {
+    const links = [link('linked', 1, 1), link('linked', 2, 2)];
+    const earlier = sessionPrs(links, list([pr(1), pr(2, { relation: 'review-requested' })]))!;
+    expect(earlier.prs.map((each) => each.open)).toEqual([true, true]);
+    // Both gone: yours merged or closed; the one you were asked to review only left the list.
+    expect(sessionPrs(links, list([]), earlier)?.prs).toEqual([{ repo: 'Acme/widgets', number: 1, open: false }]);
+    // Not when the list can't say so.
+    expect(sessionPrs(links, list([], { truncated: true }), earlier)).toBeUndefined();
+    // Still there: as it is now.
+    expect(sessionPrs(links, list([pr(1, { review: 'approved' })]), earlier)?.prs).toEqual([
+      { repo: 'Acme/widgets', number: 1, open: true, title: 'Made-up change 1', draft: false, checks: 'passing', review: 'approved', mine: true },
+    ]);
+  });
+
+  it("keys the PRs' state without their titles, so a new title isn't a change and an approval is (W243)", () => {
+    const links = [link('linked', 1, 1)];
+    const key = (extra: Partial<PullRequestSummary>) => prsStateKey(sessionPrs(links, list([pr(1, extra)])));
+    expect(key({ review: 'review-required' })).toBe(key({ review: 'review-required', title: 'Another title' }));
+    expect(key({ review: 'review-required' })).not.toBe(key({ review: 'approved' }));
+    expect(key({ reviewersRequested: 0, review: 'review-required' })).not.toBe(key({ reviewersRequested: 1, review: 'review-required' }));
+    expect(prsStateKey(undefined)).toBe('');
+  });
+
+  it("leaves the checks of a PR that isn't yours out of the key, and keeps its review (W243's review)", () => {
+    const links = [link('linked', 1, 1)];
+    const theirs = (extra: Partial<PullRequestSummary>) => prsStateKey(sessionPrs(links, list([pr(1, { relation: 'review-requested', ...extra })])));
+    expect(theirs({ checks: 'pending' })).toBe(theirs({ checks: 'passing' }));
+    expect(theirs({ review: 'review-required' })).not.toBe(theirs({ review: 'approved' }));
+    const mine = (extra: Partial<PullRequestSummary>) => prsStateKey(sessionPrs(links, list([pr(1, extra)])));
+    expect(mine({ checks: 'pending' })).not.toBe(mine({ checks: 'passing' }));
+  });
+
+  it("says an update made only because the PRs changed has no new turns, and asks only for what they change (W243)", () => {
+    const prs = sessionPrs([link('linked', 1, 1)], list([pr(1, { review: 'approved' })]))!;
+    const previous = { summary: 'S.', todos: [{ text: 'Approve #1', owner: 'someone else' as const, after: false, optional: false }], waitingOn: 'someone else' as const, title: 'T' };
+    const input = updateRecapInput({ previous, turns: 'ignored', prs, prsChanged: true }, () => 'feedfacefeedface');
+    expect(input).toContain(`<turns-since-previous-recap>\n${PRS_CHANGED_TURNS}\n</turns-since-previous-recap>`);
+    expect(input).not.toContain('ignored');
+    expect(input).toContain('Revise the previous recap for what <pull-requests> shows now');
+    expect(updateRecapInput({ previous, turns: 'User: hi', prs }, () => 'feedfacefeedface')).toContain('Revise the previous recap with what the newer turns show');
+  });
+
+  describe("the session's newest reply in an update made only because the PRs changed (W243's review)", () => {
+    const prs = sessionPrs([link('linked', 1, 1)], list([pr(1, { review: 'approved' })]))!;
+    const previous = { summary: 'S.', todos: [{ text: 'Approve #1', owner: 'someone else' as const, after: false, optional: false }], waitingOn: 'someone else' as const, title: 'T' };
+    const update = (extra: Partial<Parameters<typeof updateRecapInput>[0]>) => updateRecapInput({ previous, turns: 'ignored', prs, prsChanged: true, ...extra }, () => 'feedfacefeedface');
+
+    it('gives it as <latest-reply>, one plain line, before <pull-requests>, and points the closing at it', () => {
+      const input = update({ latestReply: { at: '2026-10-29T11:54:00.000Z', text: 'Opened #1.\n\nNext: once #1 merges, cut the release.\u0007' } });
+      expect(input).toContain('<latest-reply>\n[10-29 11:54] Claude: Opened #1. Next: once #1 merges, cut the release.\n</latest-reply>\n<pull-requests');
+      expect(input).toContain("it waits on what the session's newest reply, <latest-reply>, said comes next");
+    });
+
+    it('caps a long one at LATEST_REPLY_MAX, keeping its start and its end', () => {
+      const text = `Start of the reply. ${'x'.repeat(10_000)} Next: cut the release.`;
+      const line = /<latest-reply>\n(.*)\n<\/latest-reply>/.exec(update({ latestReply: { text } }))![1]!;
+      expect(line.length).toBe('Claude: '.length + LATEST_REPLY_MAX);
+      expect(line).toMatch(/^Claude: Start of the reply\. x+ \[…\] x+ Next: cut the release\.$/);
+    });
+
+    it("leaves it out when there's none, or it has no text, and in an update with new turns", () => {
+      expect(update({})).not.toContain('<latest-reply>\n');
+      expect(update({ latestReply: { text: ' \n ' } })).not.toContain('<latest-reply>\n');
+      expect(updateRecapInput({ previous, turns: 'User: hi', prs, latestReply: { text: 'Next: release.' } }, () => 'feedfacefeedface')).not.toContain('<latest-reply>\n');
+    });
   });
 });

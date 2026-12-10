@@ -126,6 +126,8 @@ describe('fetchPullRequests: the command', () => {
       for (const field of ['viewer { login }', 'oid']) expect(PRS_QUERIES[relation], `${relation}: ${field}`).toContain(field);
       const reviews = relation === 'review-requested';
       expect(PRS_QUERIES[relation].includes('reviewRequests(first: 100)'), relation).toBe(reviews);
+      // W243: how many reviews are asked for, for your own search only.
+      expect(PRS_QUERIES[relation].includes('reviewRequests { totalCount }'), relation).toBe(relation === 'authored');
       // W171: your latest review and the head commit, for the review-requested search only.
       for (const field of ['headRefOid', 'viewerLatestReview { state commit { oid } }', 'pageInfo { hasNextPage }\n']) expect(PRS_QUERIES[relation].includes(field), `${relation}: ${field}`).toBe(reviews);
       // W188's state hash: your own PRs' reviews by others; the others' review requests and mentions.
