@@ -52,9 +52,10 @@
 // A wait with an exit (W243): a session whose recap waits on someone else or CI gets no new turns
 // while it waits, so nothing above would recap it again, and its "Waiting on someone else" stayed
 // after the review it waited on came in. When its PRs' state (prsStateKey(): open, merged or closed,
-// checks, review decision, reviewers asked, never a title) changes from what its latest call saw, it's
-// due an update with no new turns, which says so and asks only for what the PRs change: what it
-// waits on and its to-dos. One call per change, inside the day's budget.
+// checks of yours, review decision, reviewers asked, never a title) changes from what its latest call
+// saw, it's due an update with no new turns, which says so, gives the session's newest reply, which
+// says what comes next (W243's review), and asks only for what the PRs change: what it waits on and
+// its to-dos. One call per change, inside the day's budget.
 //
 // A steady title (W190): an update, or a first recap redone over a previous one (after a compaction,
 // say), whose transcript holds none of your messages since the previous
@@ -746,6 +747,9 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     prsSeen.set(job.sessionId, { key: prsStateKey(prs), prs });
     // With none to name now, as when a search was cut short, an update for them would say nothing new.
     if (forPrs && prs === undefined) return;
+    // What the session said comes next, for an update with no turns to show it (W243's review).
+    const latestReply = forPrs ? await newestReply(source, job.sessionId) : undefined;
+    if (closed) return;
     // Who the session is and your messages through it (W189), in both kinds of call.
     const about = { name: session.name, repo, ...(read.prompts === undefined ? {} : { prompts: read.prompts }), ...proposalOf(session) };
     const input = update
@@ -757,6 +761,7 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
             turns: collector.text(),
             ...withPrs,
             ...(forPrs ? { prsChanged: true as const } : {}),
+            ...(latestReply === undefined ? {} : { latestReply }),
           },
           options.randomId,
         )
@@ -874,6 +879,32 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     }
     // Out of pages, or a page that couldn't be read, with older turns left: an update marks it (W152).
     collector.finish(true);
+  }
+
+  /**
+   * The session's newest reply with text, as a turn's line reads it (W243's review), from up to two of
+   * the conversation's newest pages. Undefined for none, or a page that can't be read: fails soft.
+   */
+  async function newestReply(source: RecapIndex, sessionId: string): Promise<{ at?: string; text: string } | undefined> {
+    let before: string | undefined;
+    for (let page = 0; page < 2; page++) {
+      let read;
+      try {
+        read = await source.conversation(sessionId, before);
+      } catch {
+        return undefined;
+      }
+      if (read === undefined) return undefined;
+      for (let i = read.entries.length - 1; i >= 0; i--) {
+        const entry = read.entries[i]!;
+        if ((entry.kind === 'assistant' || entry.kind === 'to-pitwall') && entry.text.trim() !== '') {
+          return { ...(entry.at === undefined ? {} : { at: entry.at }), text: entry.text };
+        }
+      }
+      if (read.before === undefined) return undefined;
+      before = read.before;
+    }
+    return undefined;
   }
 
   /** Undefined when Claude Code is new enough, else why not, in pitwall's words. */

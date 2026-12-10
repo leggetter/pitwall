@@ -648,3 +648,21 @@ describe('the hand-off (W210, a hand-off shows as Handed off)', () => {
     expect(readRecapAnswer(answer({ handoff: 'Read NOW.md', other: 1 }), { stored: true })).toEqual({ ok: false, refusal: 'keys' });
   });
 });
+
+describe("RECAP_SYSTEM_PROMPT's waits on a PR that end (W243)", () => {
+  it('says what "no reviewer requested" means: a wait on you to ask someone', () => {
+    expect(RECAP_SYSTEM_PROMPT).toContain('"no reviewer requested" means GitHub shows nobody asked to review that pull request now.');
+    expect(RECAP_SYSTEM_PROMPT).toContain('A session waiting for its review is then waiting on "you", to ask someone, with a to-do that names the pull request');
+  });
+
+  it('ends a wait on someone else or CI when the PR shows it is over, and points at what comes next', () => {
+    expect(RECAP_SYSTEM_PROMPT).toContain('A wait on someone else or CI for a pull request is over when it shows approved, checks passing or no longer open, as that wait needs.');
+    expect(RECAP_SYSTEM_PROMPT).toContain('The session then waits on what the transcript says comes next, usually "you", with a to-do saying what.');
+    expect(RECAP_SYSTEM_PROMPT).toContain('each one of the user\'s that the session opened or worked on that\'s no longer open');
+  });
+
+  it('says <latest-reply> is the newest reply, from before the previous recap (W243\'s review)', () => {
+    expect(RECAP_SYSTEM_PROMPT).toContain("- <latest-reply>, when you get it, is the session's newest reply");
+    expect(RECAP_SYSTEM_PROMPT).toContain('it is from before the previous recap, and often says what comes next once the wait is over');
+  });
+});

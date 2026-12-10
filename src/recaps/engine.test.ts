@@ -1704,6 +1704,8 @@ describe("a wait on someone else or CI ends when the session's PRs change (W243)
     expect(input).toContain(PRS_CHANGED_TURNS);
     expect(input).toContain('example/demo-app#42: open, checks passing, approved. Title:');
     expect(input).toContain('Revise the previous recap for what <pull-requests> shows now');
+    // The session's newest reply, which says what comes next (W243's review).
+    expect(input).toMatch(/<latest-reply>\n\[[^\]]+\] Claude: Fixed\. Shall I open a PR\?\n<\/latest-reply>/);
     const throughAt = h.engine.recap(a)!.throughAt;
     await h.reply(h.calls[1], envelope(answer({ ...waiting, todos: [{ text: 'Say whether to release now #42 is approved?', owner: 'you' }], waitingOn: 'you' })));
     expect(h.engine.recap(a)).toMatchObject({ waitingOn: 'you', throughAt });

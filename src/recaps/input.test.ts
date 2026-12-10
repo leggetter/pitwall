@@ -26,6 +26,7 @@ import {
   RECAP_USER_LINES_CAP,
   prsStateKey,
   PRS_CHANGED_TURNS,
+  LATEST_REPLY_MAX,
   sessionPrs,
   startAndEnd,
   timeLabel,
@@ -574,6 +575,15 @@ describe("the session's PRs (W150)", () => {
     expect(prsStateKey(undefined)).toBe('');
   });
 
+  it("leaves the checks of a PR that isn't yours out of the key, and keeps its review (W243's review)", () => {
+    const links = [link('linked', 1, 1)];
+    const theirs = (extra: Partial<PullRequestSummary>) => prsStateKey(sessionPrs(links, list([pr(1, { relation: 'review-requested', ...extra })])));
+    expect(theirs({ checks: 'pending' })).toBe(theirs({ checks: 'passing' }));
+    expect(theirs({ review: 'review-required' })).not.toBe(theirs({ review: 'approved' }));
+    const mine = (extra: Partial<PullRequestSummary>) => prsStateKey(sessionPrs(links, list([pr(1, extra)])));
+    expect(mine({ checks: 'pending' })).not.toBe(mine({ checks: 'passing' }));
+  });
+
   it("says an update made only because the PRs changed has no new turns, and asks only for what they change (W243)", () => {
     const prs = sessionPrs([link('linked', 1, 1)], list([pr(1, { review: 'approved' })]))!;
     const previous = { summary: 'S.', todos: [{ text: 'Approve #1', owner: 'someone else' as const, after: false, optional: false }], waitingOn: 'someone else' as const, title: 'T' };
@@ -582,5 +592,30 @@ describe("the session's PRs (W150)", () => {
     expect(input).not.toContain('ignored');
     expect(input).toContain('Revise the previous recap for what <pull-requests> shows now');
     expect(updateRecapInput({ previous, turns: 'User: hi', prs }, () => 'feedfacefeedface')).toContain('Revise the previous recap with what the newer turns show');
+  });
+
+  describe("the session's newest reply in an update made only because the PRs changed (W243's review)", () => {
+    const prs = sessionPrs([link('linked', 1, 1)], list([pr(1, { review: 'approved' })]))!;
+    const previous = { summary: 'S.', todos: [{ text: 'Approve #1', owner: 'someone else' as const, after: false, optional: false }], waitingOn: 'someone else' as const, title: 'T' };
+    const update = (extra: Partial<Parameters<typeof updateRecapInput>[0]>) => updateRecapInput({ previous, turns: 'ignored', prs, prsChanged: true, ...extra }, () => 'feedfacefeedface');
+
+    it('gives it as <latest-reply>, one plain line, before <pull-requests>, and points the closing at it', () => {
+      const input = update({ latestReply: { at: '2026-10-29T11:54:00.000Z', text: 'Opened #1.\n\nNext: once #1 merges, cut the release.\u0007' } });
+      expect(input).toContain('<latest-reply>\n[10-29 11:54] Claude: Opened #1. Next: once #1 merges, cut the release.\n</latest-reply>\n<pull-requests');
+      expect(input).toContain("it waits on what the session's newest reply, <latest-reply>, said comes next");
+    });
+
+    it('caps a long one at LATEST_REPLY_MAX, keeping its start and its end', () => {
+      const text = `Start of the reply. ${'x'.repeat(10_000)} Next: cut the release.`;
+      const line = /<latest-reply>\n(.*)\n<\/latest-reply>/.exec(update({ latestReply: { text } }))![1]!;
+      expect(line.length).toBe('Claude: '.length + LATEST_REPLY_MAX);
+      expect(line).toMatch(/^Claude: Start of the reply\. x+ \[…\] x+ Next: cut the release\.$/);
+    });
+
+    it("leaves it out when there's none, or it has no text, and in an update with new turns", () => {
+      expect(update({})).not.toContain('<latest-reply>\n');
+      expect(update({ latestReply: { text: ' \n ' } })).not.toContain('<latest-reply>\n');
+      expect(updateRecapInput({ previous, turns: 'User: hi', prs, latestReply: { text: 'Next: release.' } }, () => 'feedfacefeedface')).not.toContain('<latest-reply>\n');
+    });
   });
 });

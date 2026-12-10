@@ -466,10 +466,15 @@ function prStateLine(pr: SessionPr): string {
 /**
  * What a recap's PRs say, without their titles (W243): what the engine compares to tell that a
  * waiting session's PRs changed on GitHub. Empty for none. A title isn't part of it, so an edited title
- * doesn't make a call.
+ * doesn't make a call. Nor are the checks of a PR that isn't yours (W243's review): each push to a busy
+ * PR someone else owns would make two calls, pending then passing, and a session's wait on such a PR is
+ * for its review or its merge, which stay in.
  */
 export function prsStateKey(prs: SessionPrs | undefined): string {
-  return (prs?.prs ?? []).map(prStateLine).sort().join('\n');
+  return (prs?.prs ?? [])
+    .map((pr) => prStateLine(pr.open && !pr.mine ? { ...pr, checks: 'none' } : pr))
+    .sort()
+    .join('\n');
 }
 
 /** One PR's line: `owner/name#12: open, draft, checks failing, changes requested. Title: …`, the title last, as it's someone else's text. */
@@ -543,6 +548,23 @@ export interface UpdateInput extends SessionInfo {
    * (W243), while it waited on someone else or CI. `turns` is ignored.
    */
   prsChanged?: true;
+  /**
+   * With `prsChanged` (W243's review): the session's newest reply, from before the previous recap, which
+   * says what comes next once the wait is over. An update with new turns has it among them.
+   */
+  latestReply?: { at?: string; text: string };
+}
+
+/** The longest `<latest-reply>` (W243's review): an entry's cap, ENTRY_MAX, keeping its start and end. */
+export const LATEST_REPLY_MAX = ENTRY_MAX;
+
+/**
+ * `<latest-reply>`, the session's newest reply as one line, `[MM-DD HH:MM] Claude: …`, plain and cut as a
+ * turn's line is (flat()), or nothing when it has no text.
+ */
+function latestReplyBlock(reply: UpdateInput['latestReply']): string[] {
+  const text = reply === undefined ? '' : flat(reply.text, LATEST_REPLY_MAX);
+  return text === '' ? [] : [block('latest-reply', `${timeLabel(reply?.at)}Claude: ${text}`)];
 }
 
 /** What the turns block says in an update made only because the session's PRs changed (W243). */
@@ -678,12 +700,13 @@ export function updateRecapInput(input: UpdateInput, random?: () => string): str
       : { goal, ...(done === undefined ? {} : { done }), workingOn, plan, items: (planItems ?? []).map(({ text, state }) => ({ text, state })), changes: planChanges ?? '' };
   parts.push(block('previous-recap', JSON.stringify({ ...picture, summary, todos: todos.map(todoOf), waitingOn, title })));
   parts.push(block('turns-since-previous-recap', input.prsChanged ? PRS_CHANGED_TURNS : input.turns));
+  if (input.prsChanged) parts.push(...latestReplyBlock(input.latestReply));
   const prs = prsBlock(input.prs);
   parts.push(...prs);
   if (input.prsChanged && prs.length > 0) {
     return frame(
       parts,
-      "Revise the previous recap for what <pull-requests> shows now: keep its title, goal, plan, plan items, done and summary unless the pull requests change them, and set waitingOn and the to-dos to what the session waits on now. When the review, CI or merge it was waiting on is over, it waits on what the transcript said comes next, usually you: say what in a to-do. Answer with the JSON object only.",
+      "Revise the previous recap for what <pull-requests> shows now: keep its title, goal, plan, plan items, done and summary unless the pull requests change them, and set waitingOn and the to-dos to what the session waits on now. When the review, CI or merge it was waiting on is over, it waits on what the session's newest reply, <latest-reply>, said comes next, or the previous recap's plan when there's no <latest-reply> or it doesn't say, usually you: say what in a to-do. Answer with the JSON object only.",
       random,
       true,
     );
