@@ -111,10 +111,12 @@ export interface TerminalHandle {
 /**
  * Whether a terminal title is Claude Code's agent view's (W258): "claude agents", or "<n> awaiting
  * input · claude agents" once it has counted (Claude Code 2.1.345, spike in PLAN.md's W258). A session's
- * own screen sets an empty title, or none.
+ * own screen sets an empty title, or none. Anchored to a count and lower-case words before the dot, so a
+ * title such as "Fix · claude agents" doesn't freeze the tab (W258's review); other counters, such as
+ * "1 working", still match.
  */
 export function isAgentViewTitle(title: string): boolean {
-  return /(^|·\s*)claude agents$/.test(title.trim());
+  return /^(?:\d+ [a-z ]+?\s*·\s*)?claude agents$/.test(title.trim());
 }
 
 /** xterm.js (xterm.ts), loaded on first use so the dashboard doesn't download it up front. */

@@ -1215,6 +1215,9 @@ describe("SessionView: Claude Code's agent view gets no keys from the Terminal t
     expect(isAgentViewTitle('')).toBe(false);
     expect(isAgentViewTitle('Fix the claude agents list')).toBe(false);
     expect(isAgentViewTitle('claude agents list')).toBe(false);
+    expect(isAgentViewTitle('1 working · claude agents')).toBe(true);
+    expect(isAgentViewTitle('Fix · claude agents')).toBe(false);
+    expect(isAgentViewTitle('my claude agents')).toBe(false);
   });
 
   it('while it shows: no key or paste reaches it, space, Enter, Ctrl+X, ← and letters included; before and after, they reach the session', async () => {
