@@ -7,7 +7,7 @@ import { DEFAULT_POLL_INTERVAL_MS, type IndexSnapshot, type PrLink, type RelayAl
 import { createAgentsSource, type AgentRow, type AgentsResult } from './agents.js';
 import { createEndedScanner, type EndedScanner, type EndedSession } from './ended.js';
 import { createGroupResolver } from './grouping.js';
-import { createIndexer, startIndexer, type IndexerDeps, withJobLinks } from './index.js';
+import { createIndexer, startIndexer, stoppedHere, type IndexerDeps, withJobLinks } from './index.js';
 import { createJobReader, type JobNeeds } from './jobs.js';
 import { createSubagentTracker } from './subagents.js';
 import { createTranscriptReader, encodeProjectDir, type TranscriptInfo } from './transcripts.js';
@@ -1562,6 +1562,7 @@ describe('createIndexer with ended interactive sessions (W66)', () => {
       startedAt: new Date(NOW - 35 * 60_000).toISOString(),
       stale: false,
       finished: true,
+      finishedRecently: true,
       ended: true,
       askedYou: { reason: 'question', excerpt: 'Push it?' },
       lastActivityAt: new Date(NOW - 5 * 60_000).toISOString(),
@@ -2220,5 +2221,40 @@ describe('a stopped job that was /clear\'ed is listed under its latest session (
     const { sessions } = await snapshotOf([stopped()], { ended });
     expect(sessions.map((s) => s.sessionId)).toEqual([LATEST]);
     expect(tracked).toEqual([[FIRST, LATEST]]);
+  });
+});
+
+// W252: `claude stop` leaves a done job at done (Claude Code 2.1.345), so pitwall's own Stop is noted and the row listed as stopped.
+describe('stoppedHere (W252)', () => {
+  const STOP_AT = Date.parse('2026-12-11T13:00:00.000Z');
+  const id = '00000000-0000-4000-8000-000000000252';
+  const done = { sessionId: id, name: 'pitwall-test-w252', kind: 'background', cwd: '/made-up/work/repo', startedAt: new Date(STOP_AT - 60_000).toISOString(), state: 'done' } as const;
+
+  it('lists a done job pitwall stopped as stopped while its process is gone, and leaves other states and jobs alone', () => {
+    const stops = new Map([[id, STOP_AT]]);
+    expect(stoppedHere(stops, done, id).state).toBe('stopped');
+    expect(stoppedHere(stops, { ...done, state: 'failed' }, id).state).toBe('failed');
+    expect(stoppedHere(stops, { ...done, sessionId: '00000000-0000-4000-8000-000000000999' }, id).state).toBe('stopped');
+    expect(stoppedHere(new Map(), done, id).state).toBe('done');
+  });
+
+  it('keeps the note while the stopped process is still listed, and drops it once a later start runs it', () => {
+    const stops = new Map([[id, STOP_AT]]);
+    expect(stoppedHere(stops, { ...done, pid: 4000 }, id).state).toBe('done');
+    expect(stops.has(id)).toBe(true);
+    const resumed = { ...done, pid: 4001, startedAt: new Date(STOP_AT + 5_000).toISOString() };
+    expect(stoppedHere(stops, resumed, id)).toBe(resumed);
+    expect(stops.has(id)).toBe(false);
+    expect(stoppedHere(stops, done, id).state).toBe('done');
+  });
+
+  it("drops the note once its transcript has activity after the stop, even with no process listed (W252's review)", () => {
+    const stops = new Map([[id, STOP_AT]]);
+    // Activity up to the stop keeps it stopped; activity after it, a turn since, drops the note.
+    expect(stoppedHere(stops, done, id, new Date(STOP_AT).toISOString()).state).toBe('stopped');
+    expect(stoppedHere(stops, done, id, 'not a time').state).toBe('stopped');
+    expect(stops.has(id)).toBe(true);
+    expect(stoppedHere(stops, done, id, new Date(STOP_AT + 1_000).toISOString())).toBe(done);
+    expect(stops.has(id)).toBe(false);
   });
 });

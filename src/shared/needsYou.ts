@@ -10,7 +10,8 @@ import { prNeedsAttention, prOwner, type NeedsYou, type PullRequestSummary, type
  * turn that asked him something, a restart he asked for, or blocked where pitwall couldn't read why.
  * `state: 'blocked'` alone isn't one. Never a stale or finished one, which the index never marks,
  * checked here too: a finished session's question still shows on its row, muted, but it isn't
- * counted anywhere. Nor an ended interactive session (W67), which is finished too, whatever it asked.
+ * counted anywhere. Except a job that finished `done` (W252, keepsOwnNeeds()), which keeps a question
+ * or its recap's to-do for you. Nor an ended interactive session (W67), which is finished too, whatever it asked.
  *
  * Nor one you flagged as not needing you (W153, SessionSummary.flagged), which the server sets only
  * while it still needs what it needed when you flagged it, nor one you snoozed (W154,
@@ -25,13 +26,38 @@ export function needsAttention(session: SessionSummary): boolean {
 /**
  * Whether the index says it needs you, whatever you flagged or snoozed: for what its row says it needs,
  * its badge's status, and the controls that hide it (W153's flag, W154's snooze). Never a stale,
- * finished or ended one.
+ * finished or ended one, but for a job that finished `done` (W252, keepsOwnNeeds()).
  */
 export function indexNeedsYou(session: SessionSummary): boolean {
-  if (session.stale || session.finished || session.ended) return false;
+  if (session.stale || session.ended) return false;
+  if (session.finished && !keepsOwnNeeds(session)) return false;
   // A hand-off (W225) that you started or dismissed is settled on the server, after the index set the reason.
   if (session.needsYou?.reason === 'handed-off' && (session.spinOff === undefined || session.spinOff.settled !== undefined)) return false;
   return session.needsYou !== undefined;
+}
+
+/**
+ * A background job that finished in Claude Code's state `done` (W252) within the last 7 days: its process
+ * is gone, but it was neither stopped nor failed, so what its last turn left for you still holds, a reply
+ * that asked you something or its recap's to-do for you, and it keeps those Needs you reasons. Its process
+ * can end by itself (the lead job on 2026-12-09), and a job that ends asking you something in a way Claude
+ * Code doesn't read as a question (a "Needs your decision" block) stays `done`. Only while its last
+ * activity is at most 7 days old (SessionSummary.finishedRecently, the cutoff a blocked job goes stale at,
+ * W252's review), so one rule says when an old job stops asking for you. `claude stop` leaves a `done` job
+ * at `done` (W252's check, Claude Code 2.1.345), so a job pitwall's Stop ended is listed as `stopped` by
+ * the index instead (Indexer.noteStopped()); one stopped from a terminal can't be told apart, and keeps
+ * its reasons until you snooze it or remove it, or the 7 days pass. Flag can't clear it: flagging needs
+ * a running process. Never stale or ended. Not a stopped or failed job.
+ */
+export function keepsOwnNeeds(session: SessionSummary): boolean {
+  return (
+    session.finished &&
+    session.finishedRecently === true &&
+    session.kind === 'background' &&
+    session.state === 'done' &&
+    !session.stale &&
+    session.ended !== true
+  );
 }
 
 /**

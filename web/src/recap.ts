@@ -64,7 +64,7 @@ import {
   type SessionSummary,
 } from '../../src/shared/protocol.js';
 import type { ApiClient } from './api.js';
-import { needsAttention, WAITING_ON_TEXT, waitingElsewhere, type BadgeLook } from './sessions.js';
+import { indexNeedsYou, needsAttention, WAITING_ON_TEXT, waitingElsewhere, type BadgeLook } from './sessions.js';
 import { couldNot, plainText } from './format.js';
 import { browserStorage, type StorageSource } from './groupState.js';
 import { ATTACH_DELAY_MS, cssTime } from './timing.js';
@@ -424,11 +424,12 @@ export function recapForYou(session: SessionSummary): { next: string; count: num
  * Whether a finished or ended session's current recap, pitwall's, says it's waiting on you (W111's
  * review): its row and view show an outline "Waiting on you", as a finished session's Asked you is,
  * with FINISHED_RECAP_HINT or ENDED_RECAP_HINT, and it never counts as needing you, since the index
- * never puts a finished session in Needs you. Not where it shows a finished Asked you already.
+ * never puts a finished session in Needs you. Not where it shows a finished Asked you already, nor for
+ * a job that finished `done` whose recap's to-do keeps it in Needs you (W252), with the status badge.
  */
 export function finishedWaitingOnYou(session: SessionSummary): boolean {
   const recap = session.recap;
-  if (!session.finished || session.askedYou !== undefined || !recap) return false;
+  if (!session.finished || session.askedYou !== undefined || !recap || indexNeedsYou(session)) return false;
   return recap.source === 'pitwall' && recap.waitingOn === 'you' && recap.stale !== true;
 }
 

@@ -160,6 +160,13 @@ export interface Indexer {
    */
   noteRestart(sessionId: string, atMs: number): void;
   /**
+   * Records that pitwall's Stop ended the session's job (W252), and polls soon. `claude stop` leaves a
+   * job Claude Code calls `done` at `done`, so while its process stays gone the index lists it as
+   * `stopped`, and it leaves Needs you as a stopped job does. Kept in memory only, so it ends when pitwall
+   * does; dropped once a process started after `atMs` runs it again (a resume) or it's no longer listed. An unsafe id is ignored. Never throws.
+   */
+  noteStopped?(sessionId: string, atMs: number): void;
+  /**
    * Whether a running session's turn has ended, read afresh from its transcript's newest entries
    * by W69's rule (TranscriptInfo.turnEnded), for End session's idle check (W90, spike 005):
    * 'ended', 'running', or 'unknown' when the session isn't in the latest snapshot, has no
@@ -269,6 +276,8 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
   let soon = false;
   /** Session id to when you resumed it or confirmed its restart, in this run (noteRestart). */
   const restarts = new Map<string, number>();
+  /** Session ids whose job pitwall's Stop ended, in this run (noteStopped, W252). */
+  const stops = new Map<string, number>();
 
   async function tick(): Promise<void> {
     if (running || stopped) return;
@@ -279,7 +288,7 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
       let rows: readonly AgentRow[] | undefined;
       let texts: Map<string, JobText> | undefined;
       try {
-        ({ snapshot, facts, rows, jobTexts: texts } = await poll(options, deps, latest, restarts));
+        ({ snapshot, facts, rows, jobTexts: texts } = await poll(options, deps, latest, restarts, stops));
       } catch (err) {
         // poll() handles every expected failure itself; this guards against bugs.
         const message = oneLine(err instanceof Error ? err.message : String(err));
@@ -428,6 +437,11 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
         return undefined;
       }
     },
+    noteStopped(sessionId, atMs) {
+      if (stopped || !isSafeSessionId(sessionId) || !Number.isFinite(atMs)) return;
+      stops.set(sessionId, atMs);
+      pollSoon();
+    },
     noteRestart(sessionId, atMs) {
       if (stopped || !isSafeSessionId(sessionId) || !Number.isFinite(atMs)) return;
       restarts.set(sessionId, atMs);
@@ -472,6 +486,7 @@ async function poll(
   deps: IndexerDeps,
   previous: IndexSnapshot | undefined,
   restarts: Map<string, number>,
+  stops: Map<string, number> = new Map(),
 ): Promise<{ snapshot: IndexSnapshot; facts?: Map<string, SessionFacts>; rows?: readonly AgentRow[]; jobTexts?: Map<string, JobText> }> {
   const resolvedRoots = await resolveRoots(options.roots, deps.realpath);
   const result = await deps.agents.list();
@@ -502,7 +517,7 @@ async function poll(
     const root = matchRoot(cwd, resolvedRoots);
     if (root === undefined) return undefined;
     // A cwd that has gone fails `git -C`, so it groups as a plain directory.
-    const [group, { row, transcript, state }] = await Promise.all([
+    const [group, { row: foundRow, transcript, state }] = await Promise.all([
       deps.groups.resolve(cwd),
       (async () => {
         const state = await readJobState(deps, listedRow);
@@ -518,6 +533,7 @@ async function poll(
         return { row: listedRow, transcript: await deps.transcripts.read(listedRow.sessionId, [listedRow.cwd, cwd]), state };
       })(),
     ]);
+    const row = stoppedHere(stops, foundRow, listedRow.sessionId, transcript.lastActivityAt);
     const job = await readJob(deps, row, state);
     if (state?.text !== undefined) jobTexts.set(row.sessionId, state.text);
     const restartedAtMs = restarts.get(row.sessionId);
@@ -549,6 +565,7 @@ async function poll(
   // A restart is noted only for a session in the snapshot, so one no longer listed won't come back.
   const keptIds = new Set(kept.map((p) => p.summary.sessionId));
   for (const id of restarts.keys()) if (!keptIds.has(id)) restarts.delete(id);
+  for (const id of stops.keys()) if (!keptIds.has(id)) stops.delete(id);
 
   for (const id of facts.keys()) if (!keptIds.has(id)) facts.delete(id);
 
@@ -680,6 +697,31 @@ function addSubagentsRunning(kept: PlacedSession[], deps: IndexerDeps): void {
   } catch {
     // What was added stays, and the poll goes on.
   }
+}
+
+/**
+ * The row as the index lists it once pitwall's Stop ended its job (W252, Indexer.noteStopped()): `claude
+ * stop` leaves a `done` job at `done`, which keepsOwnNeeds() would read as a job that ended by itself, so
+ * while its process stays gone it's `stopped`. A process started after the stop (a resume; the listing's
+ * `startedAt` is its start) drops the note; one listed with an older start is the stopped one still exiting.
+ * So does transcript activity after the stop (`lastActivityAt`, W252's review): the job took a turn since,
+ * so the stop no longer says what it left for you.
+ */
+export function stoppedHere(stops: Map<string, number>, row: AgentRow, listedId: string, lastActivityAt?: string): AgentRow {
+  const id = stops.has(row.sessionId) ? row.sessionId : stops.has(listedId) ? listedId : undefined;
+  if (id === undefined) return row;
+  const stoppedAt = stops.get(id) ?? 0;
+  const activity = lastActivityAt === undefined ? Number.NaN : Date.parse(lastActivityAt);
+  if (Number.isFinite(activity) && activity > stoppedAt) {
+    stops.delete(id);
+    return row;
+  }
+  if (row.pid !== undefined) {
+    const started = Date.parse(row.startedAt);
+    if (!Number.isFinite(started) || started > stoppedAt) stops.delete(id);
+    return row;
+  }
+  return row.state === 'done' ? { ...row, state: 'stopped' } : row;
 }
 
 /**

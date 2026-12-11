@@ -32,7 +32,7 @@ import { absoluteTime, clockTime, plainText } from '../format.js';
 import { prNeedText, sessionPrBadge } from '../prs.js';
 import { ENDED_RECAP_HINT, FINISHED_RECAP_HINT, finishedWaitingOnYou, forYouLabel, quietWaitingOn, recapForYou, WAITING_ON_TEXT, waitingPr } from '../recap.js';
 import { elsewhereRepos } from '../groupBy.js';
-import { canFlag, canSnooze, groupLabel, handedOffNeedsYou, HANDED_OFF_NEXT_TEXT, isFlagged, isSnoozed, needsAttention, needsText, recapNeedsText, rowStatusBadge, snoozeBack } from '../sessions.js';
+import { canFlag, canSnooze, finishedAsked, groupLabel, handedOffNeedsYou, HANDED_OFF_NEXT_TEXT, isFlagged, isSnoozed, needsAttention, needsText, recapNeedsText, rowStatusBadge, snoozeBack } from '../sessions.js';
 import { SNOOZE_BACK_TEXT, snoozeBackPrText, snoozedText } from '../snooze.js';
 import { prNeedOf } from '../work.js';
 import { FLAGGED_TEXT } from '../flags.js';
@@ -320,7 +320,7 @@ export function SessionRow({ session, group, showGroup = false, onOpen, onStep, 
     // First, so the status badges still line up down the list against the time's slot (W95).
     pr && <SessionPrBadgeView key="pr" badge={pr} />,
     badge && <StatusBadge key="status" badge={badge} />,
-    session.finished && session.askedYou && (
+    finishedAsked(session) && (
       <Badge key="asked" look="outline" hint={finishedAskedHint(session)}>
         Asked you
       </Badge>
