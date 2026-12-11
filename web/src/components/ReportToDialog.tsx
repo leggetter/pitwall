@@ -8,6 +8,9 @@
 // background session (W226): the relay reaches it by name, and the server accepts only this paragraph for
 // it. A session that isn't running gets the text and Copy. The page sends the server's text as the
 // server gave it, never its own.
+//
+// The second step says first that the link is saved (W253), whatever the paragraph's request says: a
+// refusal there, such as a lead's name pitwall can't quote, doesn't undo step 1.
 
 import { useContext, useRef, useState } from 'react';
 import { workerBriefPath, type SessionSummary } from '../../../src/shared/protocol.js';
@@ -38,6 +41,8 @@ export const tellWorkerHint = (name: string, copyOnly: boolean) =>
   copyOnly
     ? `${name} isn't running, so pitwall can't send this to it. Copy it and paste it in the session once it runs, so it knows where to report.`
     : `Send this to ${name} as you, so it knows where to report? Nothing is sent until you choose Send.`;
+/** What the second step says first: step 1 saved the link (W253). */
+export const linkedText = (worker: string, lead: string) => `pitwall now lists ${worker} under ${lead}.`;
 /** The toast once it's sent. */
 export const toldWorkerText = (name: string, held: boolean) => (held ? `Sent to ${name}, held for approval in its terminal.` : `Sent to ${name}.`);
 
@@ -64,7 +69,7 @@ export function ReportToDialog({ session, leads, onReport, onClose }: ReportToDi
     if (failed === undefined) setLinked(true);
     else setError(failed);
   };
-  if (linked) return <TellWorker session={session} onClose={onClose} />;
+  if (linked) return <TellWorker session={session} leadName={leads.find((lead) => lead.session.sessionId === value)?.session.name} onClose={onClose} />;
   return (
     <Dialog
       title={REPORT_TO_TITLE}
@@ -101,8 +106,17 @@ export function ReportToDialog({ session, leads, onReport, onClose }: ReportToDi
   );
 }
 
+/** linkedText(), with each name isolated, so a right-to-left name can't reorder the sentence around it. */
+function linkedPart(worker: string, lead: string) {
+  return (
+    <>
+      pitwall now lists <bdi>{worker}</bdi> under <bdi>{lead}</bdi>.
+    </>
+  );
+}
+
 /** The second step: the paragraph, with Send for a running interactive session, or Copy for the rest. */
-function TellWorker({ session, onClose }: { session: SessionSummary; onClose: () => void }) {
+function TellWorker({ session, leadName, onClose }: { session: SessionSummary; leadName: string | undefined; onClose: () => void }) {
   const api = useContext(ApiContext);
   const toast = useToast();
   const brief = useWorkerBrief(workerBriefPath(session.sessionId));
@@ -156,6 +170,15 @@ function TellWorker({ session, onClose }: { session: SessionSummary; onClose: ()
         )
       }
     >
+      <Alert tone="success" className="report-to-linked">
+        {leadName === undefined ? (
+          <>
+            pitwall now lists <bdi>{name}</bdi> under the lead you picked.
+          </>
+        ) : (
+          linkedPart(name, plainText(leadName))
+        )}
+      </Alert>
       {brief.kind === 'loading' && (
         <p className="field-hint worker-brief-loading" data-worker-brief="loading">
           <Spinner /> Getting the paragraph about its lead…
