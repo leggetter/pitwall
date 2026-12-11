@@ -44,7 +44,7 @@
 // Every continue, failure and skip goes to the diagnostics log (W165) as an `auto` line: ids, keys and
 // fixed words. A skip is written once per proposal and reason.
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readSync, renameSync, unlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, renameSync, unlinkSync, lutimesSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import { isRecord } from '../index/guards.js';
 import { isSessionUuid } from '../index/transcripts.js';
@@ -341,7 +341,8 @@ export class AutoContinue {
     const now = Date.now();
     if (now - this.#touchedAt >= AUTO_CONTINUE_LOCK_TOUCH_MS) {
       try {
-        utimesSync(this.#lockFile!, now / 1000, now / 1000);
+        // lutimes: a link swapped in after the pid read is touched itself, never its target (W217's last check).
+        lutimesSync(this.#lockFile!, now / 1000, now / 1000);
         this.#touchedAt = now;
       } catch {
         // Gone or not ours: the next look reads it again.

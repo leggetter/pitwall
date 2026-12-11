@@ -107,6 +107,19 @@ describe('HandoffModeStore (W217)', () => {
     expect(threads.has(id(HANDOFF_THREADS_MAX + 2))).toBe(true);
   });
 
+  it("drops cleared-choice markers before any real choice, so set-then-clear elsewhere never pushes out an Ask (W217's last check)", () => {
+    const dir = home();
+    let now = 0;
+    const store = new HandoffModeStore({ home: dir, now: () => now++ });
+    store.setThread(id(1), 'ask', undefined);
+    for (let n = 2; n <= HANDOFF_THREADS_MAX + 2; n += 1) {
+      store.setThread(id(n), 'auto', undefined);
+      store.setThread(id(n), null, undefined);
+    }
+    expect(readHandoffThreads(join(dir, HANDOFF_THREADS_FILE)).get(id(1))?.mode).toBe('ask');
+    expect(new HandoffModeStore({ home: dir }).threadMode(id(1), undefined)).toBe('ask');
+  });
+
   it("reads a file that's too large, group- or world-writable, or holds bad entries as untrusted", () => {
     const dir = home();
     const file = join(dir, HANDOFF_THREADS_FILE);
@@ -218,7 +231,7 @@ describe('two pitwalls on one home (W217 option A, the xhigh re-review)', () => 
     const mine = new HandoffModeStore({ home: dir });
     chmodSync(dir, 0o500);
     try {
-      mine.setThread(A, 'ask', undefined);
+      expect(mine.setThread(A, 'ask', undefined)).toMatchObject({ saveFailed: true });
       mine.reload();
       expect(mine.threadMode(A, undefined)).toBe('ask');
       expect(fileOf(dir).threads[A]).toMatchObject({ mode: 'auto' });

@@ -24,7 +24,7 @@
 //
 //   GET  HANDOFF_MODE_PATH     HandoffModeSettings
 //   POST HANDOFF_MODE_PATH     a HandoffModeUpdate; answers HandoffModeSettings, or 400 { error }
-//   POST HANDOFF_THREAD_PATH   a HandoffThreadUpdate for a listed session; answers HandoffThreadSettings, or 400 or 404 { error }
+//   POST HANDOFF_THREAD_PATH   a HandoffThreadUpdate for a listed session; answers HandoffThreadSettings, or 400, 404 or 500 (not saved) { error }
 //
 // All under /api/*, so the server's checks come first (server.ts): Host, then Origin, then the token or
 // the apiKey, and for POST, the apiKey and an Origin.
@@ -88,9 +88,17 @@ export function readHandoffThreads(file: string): Map<string, ThreadChoice> {
   return choices;
 }
 
-/** The newest HANDOFF_THREADS_MAX of `entries`, oldest first. */
+/**
+ * The newest HANDOFF_THREADS_MAX of `entries`, oldest first. Over the bound, cleared-choice markers go before
+ * any real choice, oldest first, so set-then-clear on other threads never pushes out a thread's Ask (W217's
+ * last check).
+ */
 function newest(entries: Iterable<[string, ThreadEntry]>): Map<string, ThreadEntry> {
-  return new Map([...entries].sort((a, b) => a[1].at - b[1].at).slice(-HANDOFF_THREADS_MAX));
+  const sorted = [...entries].sort((a, b) => a[1].at - b[1].at);
+  let over = sorted.length - HANDOFF_THREADS_MAX;
+  if (over <= 0) return new Map(sorted);
+  const kept = sorted.filter(([, entry]) => entry.mode !== undefined || over-- <= 0);
+  return new Map(kept.slice(-HANDOFF_THREADS_MAX));
 }
 
 /** `mine` and `theirs` merged per thread, the newer `at` winning, `theirs` on a tie; the newest HANDOFF_THREADS_MAX. */
@@ -270,7 +278,11 @@ export class HandoffModeStore {
    * The file is read and merged first, so another pitwall's newer choices stay (the re-review); a cleared
    * choice leaves a marker. Each new entry is later than the one it replaces, so it wins the next merge.
    */
-  setThread(sessionId: string, mode: HandoffMode | null, lineage: Pick<LineageStore, 'observedBack'> | undefined): HandoffThreadSettings {
+  setThread(
+    sessionId: string,
+    mode: HandoffMode | null,
+    lineage: Pick<LineageStore, 'observedBack'> | undefined,
+  ): HandoffThreadSettings & { saveFailed?: true } {
     const chain = this.#chainBack(sessionId, lineage);
     const thread = chain.at(-1) ?? sessionId;
     const read = this.#file === undefined ? undefined : readHandoffThreadsFile(this.#file);
@@ -289,9 +301,9 @@ export class HandoffModeStore {
       changed = true;
     }
     this.#threads = changed ? newest(next) : next;
-    if (changed) this.#write();
+    const saved = changed ? this.#write() : true;
     if (changed || !sameThreads(before, this.#threads)) this.#changed();
-    return { thread, ...(mode === null ? {} : { mode }), effective: this.effective(sessionId, lineage) };
+    return { thread, ...(mode === null ? {} : { mode }), effective: this.effective(sessionId, lineage), ...(saved ? {} : { saveFailed: true as const }) };
   }
 
   /** `snapshot` with `handoffMode`, all of pitwall's, and each session's that isn't `ask` with no choice of its own; itself when all is `ask`. */
@@ -341,8 +353,9 @@ export class HandoffModeStore {
     }
   }
 
-  #write(): void {
-    if (this.#file === undefined || this.#home === undefined) return;
+  /** Saves the threads; false when the file couldn't be written, so the route can say so (W217's last check). */
+  #write(): boolean {
+    if (this.#file === undefined || this.#home === undefined) return true;
     const threads: Record<string, { mode: HandoffMode; at: number } | { cleared: true; at: number }> = {};
     for (const [id, entry] of this.#threads) threads[id] = entry.mode === undefined ? { cleared: true, at: entry.at } : { mode: entry.mode, at: entry.at };
     const temporary = `${this.#file}.${randomBytes(6).toString('hex')}.tmp`;
@@ -350,12 +363,14 @@ export class HandoffModeStore {
       ensureLaunchDir(this.#home);
       writeFileSync(temporary, `${JSON.stringify({ v: 1, threads })}\n`, { mode: 0o600, flag: 'wx' });
       renameSync(temporary, this.#file);
+      return true;
     } catch {
       try {
         unlinkSync(temporary);
       } catch {
         // Never written.
       }
+      return false;
     }
   }
 }
@@ -420,6 +435,9 @@ export function registerHandoffMode(app: Hono, { store, lineage, isListed }: Han
     if (body.mode !== null && !isHandoffMode(body.mode)) return c.json({ error: `"mode" ${MODE_PROBLEM}, or null.` }, 400);
     if (!isSessionUuid(body.sessionId)) return c.json({ error: "That isn't a session id." }, 400);
     if (!isListed(body.sessionId)) return c.json({ error: "That session isn't in pitwall's list." }, 404);
-    return c.json(store.setThread(body.sessionId, body.mode, lineage));
+    // An unsaved choice is an error: another pitwall on this home reads the file, not this one's memory, and
+    // could type into a thread the page shows as Ask (W217's last check).
+    const { saveFailed, ...settings } = store.setThread(body.sessionId, body.mode, lineage);
+    return saveFailed ? c.json({ error: "pitwall couldn't save this thread's hand-off mode. Try again." }, 500) : c.json(settings);
   });
 }

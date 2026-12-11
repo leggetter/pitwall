@@ -4,7 +4,7 @@
 import { createContextLimitStore, type ContextLimitStore } from './contextLimits.js';
 import { HandoffModeStore } from './handoffMode.js';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -2015,6 +2015,20 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
         expect((await postAsPage(started, HANDOFF_THREAD_PATH, body)).status, JSON.stringify(body)).toBe(400);
       }
       expect((await postAsPage(started, HANDOFF_THREAD_PATH, { sessionId: BG_ID, mode: null })).json).toEqual({ thread: BG_ID, effective: 'off' });
+    });
+
+    it("answers 500 when a thread's choice couldn't be saved, so the page says so (W217's last check)", async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'pitwall-handoff-unsaved-'));
+      const started = await startModes(new HandoffModeStore({ home: dir }));
+      await chmod(dir, 0o500);
+      try {
+        const answer = await postAsPage(started, HANDOFF_THREAD_PATH, { sessionId: BG_ID, mode: 'ask' });
+        expect(answer.status).toBe(500);
+        expect(answer.json).toEqual({ error: "pitwall couldn't save this thread's hand-off mode. Try again." });
+      } finally {
+        await chmod(dir, 0o700);
+        await rm(dir, { recursive: true, force: true });
+      }
     });
 
     it("POST needs the apiKey, this server's Origin and Host, and JSON; GET the token or the apiKey", async () => {
