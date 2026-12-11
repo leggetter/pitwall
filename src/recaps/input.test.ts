@@ -27,7 +27,9 @@ import {
   prsStateKey,
   PRS_CHANGED_TURNS,
   LATEST_REPLY_MAX,
+  linkedRead,
   sessionPrs,
+  unlistedLinks,
   startAndEnd,
   timeLabel,
   TOOLS_LINE_MAX,
@@ -582,6 +584,32 @@ describe("the session's PRs (W150)", () => {
     expect(theirs({ review: 'review-required' })).not.toBe(theirs({ review: 'approved' }));
     const mine = (extra: Partial<PullRequestSummary>) => prsStateKey(sessionPrs(links, list([pr(1, extra)])));
     expect(mine({ checks: 'pending' })).not.toBe(mine({ checks: 'passing' }));
+  });
+
+  it("reads a PR no search lists from the list's read by number, open or closed, and says what's new since yours (W255)", () => {
+    const links = [link('linked', 7, 2), link('linked', 8, 1)];
+    const linked = { fetchedAt: FETCHED, prs: [pr(7, { relation: 'mentioned', review: 'changes-requested', sinceYours: { commits: true, comments: true } })], closed: [{ repo: 'acme/widgets', number: 8 }], asked: ['acme/widgets#7', 'acme/widgets#8'] };
+    const prs = sessionPrs(links, list([], { linked }))!;
+    const input = firstRecapInput({ turns: 'User: hi', prs }, () => 'feedfacefeedface');
+    expect(input).toContain('Acme/widgets#7: open, checks passing, changes requested, new commits since your review or comment, new comments since yours. Title:');
+    expect(input).toContain(`acme/widgets#8: ${NO_LONGER_OPEN}`);
+  });
+
+  it("keys new commits and new comments on a PR that isn't yours, and never says them of one that is (W255)", () => {
+    const links = [link('linked', 1, 1)];
+    const theirs = (sinceYours?: { commits: boolean; comments: boolean }) => prsStateKey(sessionPrs(links, list([pr(1, { relation: 'mentioned', ...(sinceYours === undefined ? {} : { sinceYours }) })])));
+    expect(theirs({ commits: false, comments: false })).toBe(theirs());
+    expect(theirs({ commits: true, comments: false })).not.toBe(theirs({ commits: false, comments: false }));
+    expect(theirs({ commits: false, comments: true })).not.toBe(theirs({ commits: false, comments: false }));
+    expect(theirs({ commits: true, comments: false })).toContain('new commits since your review or comment');
+    expect(prsStateKey(sessionPrs(links, list([pr(1, { sinceYours: { commits: true, comments: true } })])))).not.toContain('since your');
+  });
+
+  it("lists the links no search has, for a read by number, and which of them the read asked for (W255)", () => {
+    const links = [link('linked', 1, 3), link('mentioned', 2, 2), link('opened', 3, 1), link('pushed', 4, 4, { number: undefined, branch: 'b' })];
+    expect(unlistedLinks(links, list([pr(3)]))).toEqual([{ repo: 'acme/widgets', number: 1 }]);
+    expect(linkedRead(links, list([pr(3)]))).toBe('');
+    expect(linkedRead(links, list([pr(3)], { linked: { fetchedAt: FETCHED, prs: [], closed: [], asked: ['acme/widgets#1'] } }))).toBe('acme/widgets#1');
   });
 
   it("says a PR's CI waits for a maintainer's approval, and keys a change to or from it (W251)", () => {

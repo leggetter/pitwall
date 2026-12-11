@@ -58,12 +58,16 @@ import { RunError, type RunFile } from '../index/exec.js';
 import {
   PR_RELATIONS,
   PRS_FETCH_TIMEOUT_MS,
+  PRS_LINKED_MAX,
   PRS_MAX,
+  type PullRequestRef,
   type PullRequestRelation,
   type PullRequestSource,
   type PullRequestSummary,
+  GITHUB_OWNER_PATTERN,
+  GITHUB_REPO_NAME_PATTERN,
 } from '../shared/protocol.js';
-import { byUpdatedNewestFirst, parseSearchResponse, GITHUB_ACTIONS_APP_ID, PRS_CHECK_SUITES_MAX, PRS_CONTEXTS_MAX, type SearchPage } from './parse.js';
+import { byUpdatedNewestFirst, parseLinkedResponse, parseSearchResponse, GITHUB_ACTIONS_APP_ID, PRS_CHECK_SUITES_MAX, PRS_CONTEXTS_MAX, type SearchPage } from './parse.js';
 
 /**
  * The searches, one per relation: open PRs on github.com, in repos that aren't archived, sorted by
@@ -124,6 +128,7 @@ export const PRS_FRAGMENT = `fragment pr on PullRequest {
     nodes {
       commit {
         oid
+        committedDate
         statusCheckRollup {
           state
           contexts(first: ${PRS_CONTEXTS_MAX}) {
@@ -207,13 +212,36 @@ export const PRS_TIMELINE = `timelineItems(last: ${PRS_HASH_ITEMS_MAX}, itemType
         }`;
 
 /**
+ * The most comments and reviews read per PR that isn't yours for W255's sinceYours (parse.ts,
+ * sinceYoursOf()): your latest of them and whether anyone else's is newer.
+ */
+export const PRS_SINCE_ITEMS_MAX = 50;
+
+/**
+ * For PRs that aren't yours (W255): the head commit, your latest review and the newest comments and
+ * reviews with who wrote them, so a recap can tell the author pushed or replied since you. Times and
+ * logins only, never a body. Aliased, so it can't clash with another part's `reviews`.
+ */
+export const PRS_SINCE_YOURS = `headRefOid
+        viewerLatestReview { state submittedAt commit { oid } }
+        sinceComments: comments(last: ${PRS_SINCE_ITEMS_MAX}) { nodes { createdAt author { __typename login } } }
+        sinceReviews: reviews(last: ${PRS_SINCE_ITEMS_MAX}, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+          nodes { submittedAt author { __typename login } }
+        }`;
+
+/**
  * The query for one search: one page, `$after` null for page 1, with the viewer's login, which says
  * whether a review request names you, and which reviews, requests and mentions are of you or by you
- * (W188). Your own search reads reviews and how many are asked for (W243); the other two the timeline, and the review-requested one its
- * requests too. Made only from constants.
+ * (W188). Your own search reads reviews and how many are asked for (W243); the other two the timeline and
+ * what's new since yours (W255), and the review-requested one its requests too. Made only from constants.
  */
 export function prsQuery(relation: PullRequestRelation): string {
-  const extra = relation === 'authored' ? [PRS_REVIEWS, PRS_REVIEW_REQUEST_COUNT] : relation === 'review-requested' ? [PRS_REVIEW_REQUESTS, PRS_REVIEWED, PRS_TIMELINE] : [PRS_TIMELINE];
+  const extra =
+    relation === 'authored'
+      ? [PRS_REVIEWS, PRS_REVIEW_REQUEST_COUNT]
+      : relation === 'review-requested'
+        ? [PRS_REVIEW_REQUESTS, PRS_REVIEWED, PRS_TIMELINE, PRS_SINCE_YOURS]
+        : [PRS_TIMELINE, PRS_SINCE_YOURS];
   return `query($q: String!, $after: String) {
   viewer { login }
   search(query: $q, type: ISSUE, first: ${PRS_PAGE_SIZE}, after: $after) {
@@ -444,6 +472,97 @@ function resultOf(pages: readonly SearchPage[]): SearchResult {
   const more = pages.at(-1)?.hasNextPage === true;
   const truncated = more || total > PRS_MAX || prs.length > PRS_MAX;
   return { ok: true, prs: prs.slice(0, PRS_MAX), truncated, ...(skipped > 0 ? { skipped } : {}) };
+}
+
+/**
+ * The query that reads PRs by number (W255), one alias each, `pr0` to `pr<n-1>`, with the viewer's
+ * login: each one's state, the summary's fields and what's new since yours. The owners and names are
+ * variables, `$o0` and `$n0`, strings sent with -f; the numbers are written into the query, since -f
+ * sends only strings and -F reads `@value` as a file, and each is a safe integer checked first
+ * (linkedRefs()). Made only from constants and those numbers.
+ */
+export function linkedQuery(refs: readonly PullRequestRef[]): string {
+  const variables = refs.map((_, i) => `$o${i}: String!, $n${i}: String!`).join(', ');
+  const aliases = refs.map(
+    (ref, i) => `  pr${i}: repository(owner: $o${i}, name: $n${i}) {
+    pullRequest(number: ${ref.number}) {
+      state
+      viewerDidAuthor
+      ...pr
+      ${PRS_SINCE_YOURS}
+    }
+  }`,
+  );
+  return `query(${variables}) {
+  viewer { login }
+${aliases.join('\n')}
+}
+${PRS_FRAGMENT}`;
+}
+
+const LINKED_REPO = new RegExp(`^(${GITHUB_OWNER_PATTERN})/(${GITHUB_REPO_NAME_PATTERN})$`);
+
+/**
+ * The refs a read by number takes: each well formed (an owner and a name GitHub allows, a number from 1
+ * to 10 digits), each once, case aside, at most PRS_LINKED_MAX, in the order given.
+ */
+export function linkedRefs(refs: readonly PullRequestRef[]): PullRequestRef[] {
+  const out: PullRequestRef[] = [];
+  const seen = new Set<string>();
+  for (const ref of refs) {
+    if (out.length >= PRS_LINKED_MAX) break;
+    const match = LINKED_REPO.exec(ref.repo);
+    if (match === null || match[2] === '.' || match[2] === '..') continue;
+    if (!Number.isSafeInteger(ref.number) || ref.number < 1 || ref.number > 9_999_999_999) continue;
+    const key = prRefKey(ref);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ repo: ref.repo.toLowerCase(), number: ref.number });
+  }
+  return out;
+}
+
+/** A ref as LinkedPullRequests.asked has it: `owner/name#12`, lowercase. */
+export function prRefKey(ref: PullRequestRef): string {
+  return `${ref.repo.toLowerCase()}#${ref.number}`;
+}
+
+/** gh's arguments for a read by number: every variable a string, -f. */
+export function linkedGhArgs(refs: readonly PullRequestRef[]): string[] {
+  const args = ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${linkedQuery(refs)}`];
+  refs.forEach((ref, i) => {
+    const [owner, name] = ref.repo.split('/') as [string, string];
+    args.push('-f', `o${i}=${owner}`, '-f', `n${i}=${name}`);
+  });
+  return args;
+}
+
+/** A read by number's result: the open PRs and the merged or closed ones, or why it failed. */
+export type LinkedResult = { ok: true; prs: PullRequestSummary[]; closed: PullRequestRef[] } | Extract<SearchResult, { ok: false }>;
+
+/**
+ * PRs a waiting session links that no search lists, read by number (W255): one gh call for all of
+ * them, at most PRS_LINKED_MAX (linkedRefs()), in a directory of pitwall's own as the searches run,
+ * within PRS_FETCH_TIMEOUT_MS. A PR GitHub doesn't return, deleted or out of your reach, is left out.
+ * One that can't be read fails the read, as gh exits non-zero when any alias errs: the poller then
+ * keeps the last good ones. Never throws.
+ */
+export async function fetchLinkedPullRequests(given: readonly PullRequestRef[], options: FetchOptions): Promise<LinkedResult> {
+  const refs = linkedRefs(given);
+  if (refs.length === 0) return { ok: true, prs: [], closed: [] };
+  const { cwd } = options;
+  if (cwd === undefined) {
+    return inGhDirectory(options.tmpdir ?? os.tmpdir(), (dir) => fetchLinkedPullRequests(refs, { ...options, cwd: dir }), () => ({ ok: false, reason: 'error', error: FETCH_ERRORS.noDirectory }));
+  }
+  const env = ghEnvironment(options.env ?? process.env, options.tmpdir ?? os.tmpdir());
+  let stdout: string;
+  try {
+    stdout = await options.runFile(options.ghBin ?? 'gh', linkedGhArgs(refs), { cwd, timeoutMs: options.timeoutMs ?? PRS_FETCH_TIMEOUT_MS, env, maxStdoutBytes: PRS_PAGE_MAX_BYTES });
+  } catch (error) {
+    const failed = failure(error);
+    return failed.ok ? { ok: false, reason: 'error', error: FETCH_ERRORS.unreadable } : failed;
+  }
+  return parseLinkedResponse(stdout, refs) ?? { ok: false, reason: 'error', error: FETCH_ERRORS.unreadable };
 }
 
 /**

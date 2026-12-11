@@ -1912,3 +1912,63 @@ describe("a wait on someone else or CI ends when the session's PRs change (W243)
     expect(h.calls[1]!.input).not.toContain(PRS_CHANGED_TURNS);
   });
 });
+
+describe("a wait on a PR's author ends when they push or reply (W255)", () => {
+  const SURE = { searches: { authored: { fetchedAt: '2026-10-29T12:00:00.000Z' } } };
+  /** Someone else's PR, which no search lists: not yours, not asking your review, not mentioning you. */
+  const LINKED_7 = [{ kind: 'linked' as const, repo: 'example/other-app', number: 7, lastAt: '2026-10-01T12:00:00.000Z' }];
+  const theirs = (sinceYours: { commits: boolean; comments: boolean }) =>
+    pullRequest({ url: 'https://github.com/example/other-app/pull/7', repo: 'example/other-app', repoLabel: 'example/other-app', number: 7, draft: false, relation: 'mentioned', review: 'changes-requested', sinceYours });
+  const linked = (prs: PullRequestSummary[]): Partial<PullRequestList> => ({ ...SURE, linked: { fetchedAt: '2026-10-29T12:00:00.000Z', prs, closed: [], asked: ['example/other-app#7'] } });
+  const waiting = answer({ summary: 'It posted your review on #7 and waits for the author to answer it.', todos: [{ text: 'The author answers the review on #7', owner: 'someone else' }], waitingOn: 'someone else' });
+
+  async function waitingSession() {
+    const h = harness();
+    h.start();
+    const a = h.add('a', { prLinks: LINKED_7 });
+    await h.setPrs([], SURE);
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    await h.reply(h.calls[0], envelope(waiting));
+    return { h, a };
+  }
+
+  it('asks the poller for the PR while the session waits on someone else, and not once it waits on you', async () => {
+    const { h, a } = await waitingSession();
+    expect(h.engine.linkedPrs()).toEqual([{ repo: 'example/other-app', number: 7 }]);
+    // Once a search lists it, it isn't read by number.
+    await h.setPrs([theirs({ commits: false, comments: false })], SURE);
+    expect(h.engine.linkedPrs()).toEqual([]);
+    await h.setPrs([], linked([theirs({ commits: true, comments: false })]));
+    await h.poll([a]);
+    await h.reply(h.calls.at(-1), envelope(answer({ ...waiting, todos: [{ text: 'Read what the author pushed to #7', owner: 'you' }], waitingOn: 'you' })));
+    expect(h.engine.recap(a)?.waitingOn).toBe('you');
+    expect(h.engine.linkedPrs()).toEqual([]);
+  });
+
+  it('takes the first read by number as what the recap saw, then makes one PR-only update when the author pushes', async () => {
+    const { h, a } = await waitingSession();
+    await h.setPrs([], linked([theirs({ commits: false, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    await h.setPrs([], linked([theirs({ commits: true, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(2);
+    const input = h.calls[1]!.input!;
+    expect(input).toContain(PRS_CHANGED_TURNS);
+    expect(input).toContain('example/other-app#7: open, checks passing, changes requested, new commits since your review or comment. Title:');
+    // The same again: one call per change.
+    await h.setPrs([], linked([theirs({ commits: true, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it('makes no call when a read by number fails and keeps what it had', async () => {
+    const { h, a } = await waitingSession();
+    await h.setPrs([], linked([theirs({ commits: false, comments: false })]));
+    // A failed read keeps the last good PRs, asked the same.
+    await h.setPrs([], linked([theirs({ commits: false, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+  });
+});

@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PRS_POLL_INTERVAL_MS, PRS_REFRESH_MIN_MS, type PullRequestList, type PullRequestSummary } from '../shared/protocol.js';
 import { fakeClock, fakeFetch, fetched, fetchFailed, flush, prNode, searchPage } from '../test/prs.js';
-import { FETCH_ERRORS, PRS_SEARCHES, type FetchResult } from './fetch.js';
+import { FETCH_ERRORS, PRS_SEARCHES, type FetchResult, type LinkedResult } from './fetch.js';
 import { parsePullRequest } from './parse.js';
 import { createPrPoller, prsOff, PRS_OFF_ERROR } from './poller.js';
 
@@ -451,5 +451,61 @@ describe('prsOff', () => {
     unsubscribe();
     off.stop();
     expect(off.latest().source).toMatchObject({ reason: 'off' });
+  });
+});
+
+describe('createPrPoller: PRs a waiting session links, read by number (W255)', () => {
+  const theirs = parsePullRequest(prNode({ repo: 'example/other-app', number: 7 }), 'mentioned')!;
+  const mine = parsePullRequest(prNode({ number: 1 }), 'authored')!;
+
+  function linkedSetup(wanted: { repo: string; number: number }[], results: LinkedResult[]) {
+    const clock = fakeClock();
+    const fetch = fakeFetch();
+    const reads: (readonly { repo: string; number: number }[])[] = [];
+    const poller = createPrPoller({
+      fetch: fetch.fetch,
+      now: clock.now,
+      monotonicNow: clock.monotonic,
+      timers: clock.timers,
+      linked: () => wanted,
+      fetchLinked: async (refs) => {
+        reads.push(refs);
+        return results.shift() ?? { ok: false, reason: 'error', error: 'x' };
+      },
+    });
+    return { clock, fetch, poller, reads };
+  }
+
+  it('reads, in one call, only the ones no search listed, into linked', async () => {
+    const { fetch, poller, reads } = linkedSetup([{ repo: 'example/demo-app', number: 1 }, { repo: 'example/other-app', number: 7 }, { repo: 'example/other-app', number: 8 }], [{ ok: true, prs: [theirs], closed: [{ repo: 'example/other-app', number: 8 }] }]);
+    poller.start();
+    await fetch.finish(fetched([mine]));
+    await flush();
+    expect(reads).toEqual([[{ repo: 'example/other-app', number: 7 }, { repo: 'example/other-app', number: 8 }]]);
+    expect(poller.latest().linked).toMatchObject({ prs: [theirs], closed: [{ repo: 'example/other-app', number: 8 }], asked: ['example/other-app#7', 'example/other-app#8'] });
+    expect(poller.latest().prs).toEqual([mine]);
+    poller.stop();
+  });
+
+  it('makes no read when none is asked for, and keeps the last good ones when a read fails', async () => {
+    const none = linkedSetup([], []);
+    none.poller.start();
+    await none.fetch.finish(fetched([mine]));
+    await flush();
+    expect(none.reads).toEqual([]);
+    expect(none.poller.latest().linked).toBeUndefined();
+    none.poller.stop();
+
+    const { clock, fetch, poller, reads } = linkedSetup([{ repo: 'example/other-app', number: 7 }], [{ ok: true, prs: [theirs], closed: [] }]);
+    poller.start();
+    await fetch.finish(fetched([mine]));
+    await flush();
+    const good = poller.latest().linked;
+    clock.advance(PRS_POLL_INTERVAL_MS);
+    await fetch.finish(fetched([mine]));
+    await flush();
+    expect(reads).toHaveLength(2);
+    expect(poller.latest().linked).toEqual(good);
+    poller.stop();
   });
 });

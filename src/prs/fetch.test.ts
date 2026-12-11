@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunError, type RunFile, type RunOptions } from '../index/exec.js';
-import { PR_RELATIONS, PRS_FETCH_TIMEOUT_MS, PRS_MAX, type PullRequestRelation } from '../shared/protocol.js';
+import { PR_RELATIONS, PRS_FETCH_TIMEOUT_MS, PRS_LINKED_MAX, PRS_MAX, type PullRequestRelation } from '../shared/protocol.js';
 import { checkRun, prNode, reviewRequests, rollup, searchPage, VIEWER } from '../test/prs.js';
 import {
   exitError,
@@ -24,6 +24,9 @@ import {
   PRS_PAGE_SIZE,
   PRS_QUERIES,
   PRS_SEARCHES,
+  fetchLinkedPullRequests,
+  linkedGhArgs,
+  linkedRefs,
 } from './fetch.js';
 import { parsePullRequest, parseSearchResponse } from './parse.js';
 
@@ -131,9 +134,16 @@ describe('fetchPullRequests: the command', () => {
       // W243: how many reviews are asked for, for your own search only.
       expect(PRS_QUERIES[relation].includes('reviewRequests { totalCount }'), relation).toBe(relation === 'authored');
       // W171: your latest review and the head commit, for the review-requested search only.
-      for (const field of ['headRefOid', 'viewerLatestReview { state commit { oid } }', 'pageInfo { hasNextPage }\n']) expect(PRS_QUERIES[relation].includes(field), `${relation}: ${field}`).toBe(reviews);
+      // W255 reads the head commit on the mentioned search too.
+      for (const field of ['viewerLatestReview { state commit { oid } }', 'pageInfo { hasNextPage }\n']) expect(PRS_QUERIES[relation].includes(field), `${relation}: ${field}`).toBe(reviews);
+      expect(PRS_QUERIES[relation].includes('headRefOid'), relation).toBe(relation !== 'authored');
       // W188's state hash: your own PRs' reviews by others; the others' review requests and mentions.
-      expect(PRS_QUERIES[relation].includes('reviews(last: 50, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED])'), relation).toBe(relation === 'authored');
+      expect(/(?<!sinceReviews: )reviews\(last: 50, states: \[APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED\]\)/.test(PRS_QUERIES[relation]), relation).toBe(relation === 'authored');
+      // W255: what's new since yours, on the PRs that aren't yours: times and logins, never a body.
+      for (const field of ['viewerLatestReview { state submittedAt commit { oid } }', 'sinceComments: comments(last: 50) { nodes { createdAt author { __typename login } } }', 'sinceReviews: reviews(last: 50', 'committedDate']) {
+        expect(PRS_QUERIES[relation].includes(field), `${relation}: ${field}`).toBe(relation !== 'authored' || field === 'committedDate');
+      }
+      expect(PRS_QUERIES[relation]).not.toMatch(/\bbody/);
       expect(PRS_QUERIES[relation].includes('timelineItems(last: 50, itemTypes: [REVIEW_REQUESTED_EVENT, MENTIONED_EVENT])'), relation).toBe(relation !== 'authored');
       for (const field of ['... on User { login }', '... on Team { combinedSlug }']) {
         expect(PRS_QUERIES[relation].includes(field), `${relation}: ${field}`).toBe(relation !== 'authored');
@@ -674,5 +684,66 @@ describe('mergeSearches (W101)', () => {
   it('adds nothing for a search not given', () => {
     expect(mergeSearches({ mentioned: [pr(1, 1, 'mentioned')] }).map((each) => each.relation)).toEqual(['mentioned']);
     expect(mergeSearches({})).toEqual([]);
+  });
+});
+
+describe('a read by number of PRs a waiting session links (W255)', () => {
+  const OID_A = 'a'.repeat(40);
+  const OID_B = 'b'.repeat(40);
+  const answer = (data: Record<string, unknown>) => JSON.stringify({ data: { viewer: { login: VIEWER }, ...data } });
+  const theirs = (number: number, extra: Record<string, unknown> = {}) => ({
+    pullRequest: {
+      ...prNode({ repo: 'example/other-app', number }),
+      state: 'OPEN',
+      viewerDidAuthor: false,
+      headRefOid: OID_B,
+      viewerLatestReview: { state: 'CHANGES_REQUESTED', submittedAt: '2026-12-10T18:00:00Z', commit: { oid: OID_A } },
+      sinceComments: { nodes: [] },
+      sinceReviews: { nodes: [{ submittedAt: '2026-12-10T18:00:00Z', author: { __typename: 'User', login: VIEWER } }] },
+      ...extra,
+    },
+  });
+
+  it('asks for each well-formed ref once, at most PRS_LINKED_MAX, every variable a string and each number checked first', () => {
+    const many = Array.from({ length: PRS_LINKED_MAX + 3 }, (_, i) => ({ repo: 'example/other-app', number: i + 1 }));
+    expect(linkedRefs([{ repo: 'Example/Other-App', number: 7 }, { repo: 'example/other-app', number: 7 }, { repo: 'bad repo', number: 1 }, { repo: 'example/x', number: 0 }, { repo: 'example/..', number: 1 }])).toEqual([{ repo: 'example/other-app', number: 7 }]);
+    expect(linkedRefs(many)).toHaveLength(PRS_LINKED_MAX);
+    const args = linkedGhArgs([{ repo: 'example/other-app', number: 7 }]);
+    expect(args.filter((arg) => arg === '-F')).toEqual([]);
+    expect(args).toEqual(expect.arrayContaining(['-f', 'o0=example', 'n0=other-app']));
+    const query = args.find((arg) => arg.startsWith('query='))!;
+    expect(query).toContain('pr0: repository(owner: $o0, name: $n0)');
+    expect(query).toContain('pullRequest(number: 7)');
+    expect(query).not.toMatch(/body|bodyText/);
+  });
+
+  it('reads an open one with what is new since yours, a merged one as closed, and leaves out one GitHub has no answer for', async () => {
+    const calls: Call[] = [];
+    const runFile: RunFile = async (file, args, options) => {
+      calls.push({ file, args, options });
+      return answer({ pr0: theirs(7), pr1: { pullRequest: { state: 'MERGED', number: 8 } }, pr2: null });
+    };
+    const result = await fetchLinkedPullRequests(
+      [{ repo: 'example/other-app', number: 7 }, { repo: 'example/other-app', number: 8 }, { repo: 'example/other-app', number: 9 }],
+      { runFile },
+    );
+    expect(calls).toHaveLength(1);
+    expect(result).toEqual({
+      ok: true,
+      prs: [expect.objectContaining({ repo: 'example/other-app', number: 7, relation: 'mentioned', sinceYours: { commits: true, comments: false } })],
+      closed: [{ repo: 'example/other-app', number: 8 }],
+    });
+  });
+
+  it('makes no call with nothing to read, and fails soft when gh fails', async () => {
+    let called = 0;
+    const failing: RunFile = async () => {
+      called += 1;
+      throw new RunError('exit', 'x', 1);
+    };
+    expect(await fetchLinkedPullRequests([], { runFile: failing })).toEqual({ ok: true, prs: [], closed: [] });
+    expect(called).toBe(0);
+    expect(await fetchLinkedPullRequests([{ repo: 'example/other-app', number: 7 }], { runFile: failing })).toMatchObject({ ok: false, reason: 'error' });
+    expect(await fetchLinkedPullRequests([{ repo: 'example/other-app', number: 7 }], { runFile: async () => 'not json' })).toMatchObject({ ok: false, error: FETCH_ERRORS.unreadable });
   });
 });
