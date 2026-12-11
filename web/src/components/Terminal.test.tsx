@@ -1406,11 +1406,27 @@ describe("SessionView: Clear context and resume on the Terminal tab's bar after 
     expect(inputs(socket, from)).toEqual([]);
   });
 
-  it('the shortcut in the screen runs it once, held or not, and nothing reaches the session', async () => {
+  it("in the screen, the shortcut does nothing and never reaches the session: a reply sent with ⌘ ↵ doesn't clear the job (W217's review)", async () => {
+    const { view, socket, terminal, from, srv } = await attached({ spinOff: handoff, state: 'blocked', status: 'waiting', clearVerdict: 'ok' });
+    terminal.focus();
+    terminal.type('yes, go ahead');
+    const typed = inputs(socket, from).length;
+    expect(fireEvent.keyDown(terminal.screen, { ...ENTER, ...MOD })).toBe(false);
+    await settle();
+    expect(srv.posts).toEqual([]);
+    expect(terminal.keys).toEqual([]);
+    expect(inputs(socket, from)).toHaveLength(typed);
+    expect(button(view)).not.toBeNull();
+  });
+
+  it('on the Terminal tab, as F6 leaves it, the shortcut runs it once, held or not', async () => {
     const { view, socket, terminal, from, srv } = await attached({ spinOff: handoff });
-    expect(fireEvent.keyDown(terminal.screen, { ...ENTER, ...MOD })).toBe(false);
-    expect(fireEvent.keyDown(terminal.screen, { ...ENTER, ...MOD, repeat: true })).toBe(false);
-    expect(fireEvent.keyDown(terminal.screen, { ...ENTER, ...MOD })).toBe(false);
+    fireEvent.keyDown(terminal.screen, { key: 'F6' });
+    const terminalTab = tab(view, 'Terminal');
+    expect(document.activeElement).toBe(terminalTab);
+    expect(fireEvent.keyDown(terminalTab, { ...ENTER, ...MOD })).toBe(false);
+    expect(fireEvent.keyDown(terminalTab, { ...ENTER, ...MOD, repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(terminalTab, { ...ENTER, ...MOD })).toBe(false);
     await settle();
     // One clear; the other POST is AppShell dismissing the proposal from Needs you, as after a card's click.
     expect(srv.posts.filter((url) => url === clearAndContinuePath(BG))).toHaveLength(1);
@@ -1420,6 +1436,47 @@ describe("SessionView: Clear context and resume on the Terminal tab's bar after 
     // The shared path: AppShell's clearedSpinOff shows the cards' toast, and the bar says it's done.
     await waitFor(() => expect(screen.getByText('Cleared demo-worker and sent it the prompt. It carries on as the same job.')).toBeTruthy());
     expect(within(bar(view)).getByText('Cleared and sent the prompt')).toBeTruthy();
+    expect(document.activeElement).toBe(terminalTab);
+  });
+
+  it("the tooltip says where the shortcut works", async () => {
+    const { view } = await attached({ spinOff: handoff });
+    expect(descriptionOf(button(view)!)).toContain('The shortcut works from the Terminal tab or this bar (F6 leaves the screen), not in the screen.');
+  });
+
+  it("while a Clear and continue runs from any place on the session (isSessionClearing()), the tab's own keys and pastes don't reach the session", async () => {
+    let answer: (response: Response) => void = () => {};
+    const posts: string[] = [];
+    const fetch = vi.fn<FetchLike>(async (url, init) => {
+      if (init?.method === 'POST') {
+        posts.push(url);
+        if (url === clearAndContinuePath(BG)) return new Promise<Response>((resolve) => (answer = resolve));
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return emptyPages(url, init);
+    });
+    const { view, socket, terminal, from } = await attached({ spinOff: handoff }, { fetch, posts });
+    fireEvent.click(button(view)!);
+    await settle();
+    expect(posts).toEqual([clearAndContinuePath(BG)]);
+    terminal.type('x');
+    fireEvent.keyDown(terminal.screen, ENTER);
+    terminal.paste('pasted');
+    expect(inputs(socket, from)).toEqual([]);
+    answer(new Response(JSON.stringify({ ok: true, sessionId: '00000000-0000-4000-8000-0000000000b2' }), { status: 200 }));
+    await settle();
+    // Once it's done, keys go to the session again.
+    terminal.type('y');
+    expect(inputs(socket, from)).toHaveLength(1);
+  });
+
+  it('after a click clears it, focus goes to the Terminal tab, as F6 sends it, not to the page', async () => {
+    const { view } = await attached({ spinOff: handoff });
+    const clear = button(view)!;
+    clear.focus();
+    fireEvent.click(clear);
+    await waitFor(() => expect(within(bar(view)).getByText('Cleared and sent the prompt')).toBeTruthy());
+    expect(document.activeElement).toBe(tab(view, 'Terminal'));
   });
 
   it('with no hand-off, the shortcut is still kept from the session', async () => {

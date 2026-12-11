@@ -388,6 +388,8 @@ const part: Part = {
       t.expectEqual(server.records.clears, [{ name: NAMES.running, key: handoff.key, status: 200 }], 'the server was asked once, by the proposal’s key');
       t.expectEqual(server.records.spawns, [], 'nothing was started');
       t.expectEqual(keys(), [], 'no key reached the session');
+      const focusOn = await page.evaluate<string | undefined>(`(() => { const a = document.activeElement; return a ? (a.getAttribute('role') ?? a.tagName) + ':' + (a.textContent ?? '').trim().slice(0, 20) : undefined; })()`);
+      t.expect(focusOn?.startsWith('tab:Terminal') === true, 'focus goes to the Terminal tab, as F6 sends it, not to the page', focusOn);
       server.world.spinOff(job.sessionId, undefined);
       server.broadcast();
     });
