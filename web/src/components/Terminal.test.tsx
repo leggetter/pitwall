@@ -19,7 +19,7 @@ import { descriptionOf } from '../test/tooltips.js';
 import { BACKGROUND_TAB_KEY } from '../backgroundTab.js';
 import { TOKEN_STORAGE_KEY } from '../token.js';
 import { AppShell } from './AppShell.js';
-import { LINE_EDIT_KEYS, NEW_LINE, pasteGoesToTerminal, type TerminalHandle } from './Terminal.js';
+import { DETACH_WINDOW_MS, LINE_EDIT_KEYS, NEW_LINE, pasteGoesToTerminal, type TerminalHandle } from './Terminal.js';
 
 // Made-up sessions only. xterm.js is replaced by FakeTerminal, through the
 // module the view loads it from, and ResizeObserver by one the tests trigger.
@@ -52,6 +52,8 @@ class FakeTerminal implements TerminalHandle {
         // Enter, as xterm.js sends it whatever else is held (Keyboard.ts): a carriage return, after
         // ESC with Alt. keyCode 229 is its composition helper's, which sends nothing for it.
         if (event.key === 'Enter' && event.keyCode !== 229) this.type(event.altKey ? '\u001b\r' : '\r');
+        // Ctrl with a letter, as xterm.js sends it: the control character (W206's tests).
+        else if (event.ctrlKey && !event.altKey && !event.metaKey && /^[a-z]$/i.test(event.key)) this.type(String.fromCharCode(event.key.toLowerCase().charCodeAt(0) - 96));
       },
       true,
     );
@@ -601,12 +603,13 @@ describe('SessionView: the terminal bar, its notices and F6 (W29)', () => {
   });
 
   describe('notices: an inline alert above the screen', () => {
-    async function ended(end: (socket: FakeSocket) => void) {
+    async function ended(end: (socket: FakeSocket) => void, attachFirst = true) {
       const { fake } = renderAppShell();
       const view = await openView('demo-worker');
       const { socket } = await attach(view, fake);
       await ready(socket);
-      act(() => socket.receive({ type: 'attached' }));
+      // A connection that closes once attached reconnects (W206): only one that closes first ends.
+      if (attachFirst) act(() => socket.receive({ type: 'attached' }));
       act(() => end(socket));
       return view;
     }
@@ -637,10 +640,10 @@ describe('SessionView: the terminal bar, its notices and F6 (W29)', () => {
         ['refused', (socket) => socket.receive({ type: 'error', error: 'Only background sessions can be attached.' }), "Couldn't attach: Only background sessions can be attached."],
         ['exit 1', (socket) => socket.receive({ type: 'exit', code: 1 }), 'claude attach ended with exit code 1.'],
         ['too many', (socket) => socket.serverClose(WS_CLOSE_TOO_MANY), '4 sessions are already attached; detach one first.'],
-        ['closed', (socket) => socket.serverClose(1006), 'The connection to pitwall closed, so this terminal is detached.'],
+        ['closed', (socket) => socket.serverClose(1006), 'The connection to pitwall closed, so this terminal is detached. Click it, or press a key in it, to attach again.'],
       ];
       for (const [name, end, text] of cases) {
-        const view = await ended(end);
+        const view = await ended(end, name !== 'closed');
         expect(described(view), name).toEqual({ alert: true, tone: 'danger', role: 'alert', icon: true, above: true, text });
         cleanup();
       }
@@ -999,6 +1002,92 @@ describe('SessionView: a paste with focus outside the screen goes to the termina
     expect(paste(document.body)).toBe(true);
     expect(terminal.pasted).toEqual([]);
     expect(socket.sent.length).toBe(from);
+  });
+});
+
+describe('SessionView: the terminal reconnects by itself, and the keys that detach it are swallowed (W206)', () => {
+  async function attached() {
+    const { fake } = renderAppShell();
+    const view = await openView('demo-worker');
+    const { socket, terminal } = await attach(view, fake);
+    await ready(socket);
+    act(() => socket.receive({ type: 'attached' }));
+    return { fake, view, socket, terminal };
+  }
+  const inputs = (socket: FakeSocket) => sent(socket).filter((message) => message.type === 'input').map((message) => message.data);
+
+  it('after a dropped connection: Reconnecting…, the same screen, keys dropped, then attached again without taking focus', async () => {
+    const { fake, view, socket, terminal } = await attached();
+    // Focus away from the screen, on the Terminal tab, as after F6.
+    act(() => tab(view, 'Terminal').focus());
+    act(() => socket.serverClose(1006));
+    expect(statusBadge(view).textContent).toBe('Reconnecting…');
+    expect(notice(view)).toBeNull();
+    expect(within(view).queryByRole('button', { name: 'Attach again' })).toBeNull();
+    expect(terminal.disposed).toBe(false);
+    // Typed while it reconnects: dropped, never sent on the next socket.
+    fireEvent.keyDown(terminal.screen, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    await waitFor(() => expect(fake.sockets).toHaveLength(2), { timeout: 3000 });
+    const second = fake.last;
+    fireEvent.keyDown(terminal.screen, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    await ready(second);
+    const focusedBefore = terminal.focused;
+    act(() => second.receive({ type: 'attached' }));
+    expect(statusBadge(view).textContent).toBe('Attached');
+    expect(terminals.at(-1)).toBe(terminal);
+    // The repaint starts from a clean screen; focus stays where it was.
+    expect(terminal.written.at(-1)).toBe('\u001bc');
+    expect(terminal.focused).toBe(focusedBefore);
+    expect(document.activeElement).toBe(tab(view, 'Terminal'));
+    expect(inputs(second)).toEqual([]);
+  });
+
+  it('Ctrl+Z never reaches the session; the first Ctrl+C or Ctrl+D does, and another within the window is swallowed', async () => {
+    const { socket, terminal } = await attached();
+    expect(fireEvent.keyDown(terminal.screen, { key: 'z', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(terminal.screen, { key: 'c', ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(terminal.screen, { key: 'c', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(terminal.screen, { key: 'd', ctrlKey: true })).toBe(false);
+    expect(terminal.keys).toEqual(['Ctrl+c']);
+    expect(inputs(socket)).toEqual(['\u0003']);
+    expect(socket.closedByClient).toBe(false);
+  });
+
+  it('a Ctrl+C after the window has passed reaches the session again', async () => {
+    const { socket, terminal } = await attached();
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    fireEvent.keyDown(terminal.screen, { key: 'd', ctrlKey: true });
+    now.mockReturnValue(1_000_000 + DETACH_WINDOW_MS + 1);
+    fireEvent.keyDown(terminal.screen, { key: 'd', ctrlKey: true });
+    now.mockRestore();
+    expect(inputs(socket)).toEqual(['\u0004', '\u0004']);
+  });
+
+  it('closed before it ever attached: a click in the screen, or a key in it, attaches again, and that key goes nowhere', async () => {
+    const { fake } = renderAppShell();
+    const view = await openView('demo-worker');
+    const { socket, terminal } = await attach(view, fake);
+    act(() => socket.serverClose(1006));
+    expect(statusBadge(view).textContent).toBe('Detached');
+    expect(notice(view)?.textContent).toMatch(/Click it, or press a key in it, to attach again/);
+    fireEvent.click(view.querySelector('.attach-terminal')!);
+    await waitFor(() => expect(fake.sockets).toHaveLength(2));
+    act(() => fake.last.serverClose(1006));
+    const again = terminals.at(-1)!;
+    expect(again).not.toBe(terminal);
+    expect(fireEvent.keyDown(again.screen, { key: 'a' })).toBe(false);
+    expect(again.keys).toEqual([]);
+    await waitFor(() => expect(fake.sockets).toHaveLength(3));
+  });
+
+  it('after a failed exit, a click or a key in the screen attaches nothing', async () => {
+    const { fake, view, socket, terminal } = await attached();
+    act(() => socket.receive({ type: 'exit', code: 1 }));
+    fireEvent.click(view.querySelector('.attach-terminal')!);
+    fireEvent.keyDown(terminal.screen, { key: 'a' });
+    await settle();
+    expect(fake.sockets).toHaveLength(1);
   });
 });
 

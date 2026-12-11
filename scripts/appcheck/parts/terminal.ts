@@ -236,6 +236,31 @@ const part: Part = {
       t.expect(!(await page.evaluate(RING)), 'the focus ring has gone', await page.evaluate(`getComputedStyle(${SCREEN}).boxShadow`));
     });
 
+    await t.step('a dropped connection reconnects by itself, shows Reconnecting…, and leaves the keyboard where it was (W206)', async () => {
+      server.clearRecords();
+      server.dropAttaches();
+      await page.waitFor('Reconnecting…', `${attachStatus} === 'reconnecting'`, 2000);
+      t.expectEqual(await page.evaluate(`${VIEW}.querySelector('.attach-status .badge').textContent`), 'Reconnecting…', 'the badge');
+      t.expect(!(await page.evaluate(`!!${VIEW}.querySelector('.attach-notice')`)), 'no Detached notice');
+      await t.shot('reconnecting');
+      await page.waitFor('the reconnect', `${attachStatus} === 'attached'`, 5000);
+      t.expectEqual(server.records.attaches.map((each) => [each.name, each.restart ?? false]), [[NAMES.prompting, false]], 'one attach, never a restart');
+      t.expect(await page.evaluate(`document.activeElement?.getAttribute('role') === 'tab'`), 'focus stays on the Terminal tab', await page.evaluate(focused));
+    });
+
+    await t.step('Ctrl+Z and a second Ctrl+C never reach the session; the first Ctrl+C does (W206)', async () => {
+      await page.click('the screen', SCREEN);
+      await page.settle(100);
+      server.clearRecords();
+      await page.key('z', { ctrl: true });
+      await page.key('c', { ctrl: true });
+      await page.key('c', { ctrl: true });
+      await page.settle(100);
+      t.expectEqual(keys(), [`${NAMES.prompting}: ${q('\u0003')}`], 'only the first Ctrl+C');
+      t.expectEqual(await page.evaluate(attachStatus), 'attached', 'still attached');
+      await page.key('F6');
+    });
+
     await t.step('a paste on the Terminal tab goes to the terminal, which takes the keyboard (W151)', async () => {
       server.clearRecords();
       // A paste event as the browser fires one for ⌘V, on what has focus: the Terminal tab, after F6.

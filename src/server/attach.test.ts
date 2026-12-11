@@ -375,6 +375,8 @@ async function apiKeyOf(port: number): Promise<string> {
 async function expectRefused(client: Client, code = WS_CLOSE_POLICY): Promise<string> {
   const message = await client.next();
   if (message.type !== 'error') throw new Error(`expected an error, got ${message.type}`);
+  // A refusal for now only says so, for a reconnecting Terminal tab (W206); any other doesn't.
+  expect(message.retry).toBe(code === WS_CLOSE_TRY_AGAIN ? true : undefined);
   expect((await client.closed).code).toBe(code);
   return message.error;
 }
@@ -496,7 +498,7 @@ describe('the attach socket', () => {
       const { server, spawner } = await start({ indexer: fakeIndexer(null) });
       const client = await ready(server.port);
       send(client, { type: 'open', sessionId: BG_ID, cols: 80, rows: 24 });
-      expect(await expectRefused(client)).toMatch(/hasn't listed the sessions yet/);
+      expect(await expectRefused(client, WS_CLOSE_TRY_AGAIN)).toMatch(/hasn't listed the sessions yet/);
       expect(spawner.spawn).not.toHaveBeenCalled();
     });
 
