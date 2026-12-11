@@ -22,7 +22,6 @@ import {
   clearWaitNote,
   clearWaitReason,
   checkSpinOff,
-  clearAndContinue,
   continuationTitle,
   folderDiffers,
   handoffTitle,
@@ -44,6 +43,7 @@ import { Button } from './Button.js';
 import { SessionConfirm, useSessionActions } from './SessionActions.js';
 import { ScrollBox, useOverflowing } from './ScrollBox.js';
 import { Timestamp } from './Timestamp.js';
+import { useClearAndContinue } from '../useClearAndContinue.js';
 import '../supervisor.css';
 import './SpinOffCards.css';
 
@@ -126,7 +126,8 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
   const api = useContext(ApiContext);
   const ids = { heading: useId(), text: useId(), notes: useId(), wait: useId() };
   const [busy, setBusy] = useState(false);
-  const [clearing, setClearing] = useState(false);
+  // Clear and continue's one path, shared with the Conversation tab's card and the Terminal tab's bar (W217).
+  const { clearing, run: runClear } = useClearAndContinue(onCleared);
   const endButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<string>();
   // A prompt longer than its box says so, as the supervisor's cards do: it's the session's text, and
@@ -151,17 +152,11 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
   };
 
   const clear = async () => {
-    if (busy || clearing || !api) return;
-    setClearing(true);
+    if (busy || clearing) return;
     setError(undefined);
-    const outcome = await clearAndContinue(api, session.sessionId, spinOff.key);
-    setClearing(false);
-    if (outcome.kind === 'failed') {
-      // Start stays on the card: it starts a new session in the folder instead.
-      setError(clearFailedNote(outcome.error));
-      return;
-    }
-    onCleared?.(session.sessionId, spinOff.key, from);
+    const outcome = await runClear(session.sessionId, spinOff.key, from);
+    // Start stays on the card: it starts a new session in the folder instead.
+    if (outcome?.kind === 'failed') setError(clearFailedNote(outcome.error));
   };
 
   const handoff = isHandoffProposal(session, spinOff);

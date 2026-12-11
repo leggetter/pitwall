@@ -118,3 +118,24 @@
     outline-offset: 2px;
   }
 }
+
+/*
+ * Clear context and resume (W217 option B): "Handed off" in meta type, then the primary sm button, first
+ * among the bar's buttons. Its reason, while it's off, is a meta line under the bar.
+ */
+.attach-handoff {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pw-space-2);
+}
+
+.attach-handoff-label,
+.attach-handoff-note {
+  color: var(--pw-text-subtle);
+  font-size: var(--pw-text-s);
+  line-height: var(--pw-leading-s);
+}
+
+.attach-handoff-note {
+  margin: 0 0 var(--pw-space-2);
+}

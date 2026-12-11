@@ -20,7 +20,7 @@ import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import { SPIN_OFF_BLOCK_CLASS } from '../spinOffBlock.js';
 import { endsWithBackslash } from '../../../src/shared/handoff.js';
-import { checkSpinOff, clearAndContinue, clearedText, clearFailedNote, clearWaitNote, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
+import { checkSpinOff, clearedText, clearFailedNote, clearWaitNote, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
 import { typedPromptNotes } from '../supervisor.js';
 import type { SessionSummary } from '../../../src/shared/protocol.js';
 import { Alert } from './Alert.js';
@@ -28,6 +28,7 @@ import { ExactText, hiddenNote, lengthNote } from './ApprovalCards.js';
 import { Button } from './Button.js';
 import { ScrollBox, useOverflowing } from './ScrollBox.js';
 import { WorkerCardNote, type CheckedSpinOff } from './SpinOffCards.js';
+import { useClearAndContinue } from '../useClearAndContinue.js';
 import '../supervisor.css';
 import './SpinOffCards.css';
 
@@ -57,7 +58,8 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
   const api = useContext(ApiContext);
   const ids = { heading: useId(), notes: useId(), wait: useId() };
   const [busy, setBusy] = useState(false);
-  const [clearing, setClearing] = useState(false);
+  // Clear and continue's one path, shared with Needs you's card and the Terminal tab's bar (W217).
+  const { clearing, run: runClear } = useClearAndContinue(onCleared);
   const [cleared, setCleared] = useState(false);
   const [error, setError] = useState<string>();
   const [box, setBox] = useState<HTMLElement | null>(null);
@@ -84,17 +86,11 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
   };
 
   const clear = async () => {
-    if (busy || clearing || !api) return;
-    setClearing(true);
+    if (busy || clearing) return;
     setError(undefined);
-    const outcome = await clearAndContinue(api, session.sessionId, spinOff.key);
-    setClearing(false);
-    if (outcome.kind === 'failed') {
-      setError(clearFailedNote(outcome.error));
-      return;
-    }
-    setCleared(true);
-    onCleared?.(session.sessionId, spinOff.key, from);
+    const outcome = await runClear(session.sessionId, spinOff.key, from);
+    if (outcome?.kind === 'failed') setError(clearFailedNote(outcome.error));
+    else if (outcome?.kind === 'cleared') setCleared(true);
   };
 
   const startedName = settled?.how === 'started' ? (settled.name === undefined ? 'a new session' : plainText(settled.name)) : undefined;

@@ -19,7 +19,9 @@ import { descriptionOf } from '../test/tooltips.js';
 import { BACKGROUND_TAB_KEY } from '../backgroundTab.js';
 import { TOKEN_STORAGE_KEY } from '../token.js';
 import { AppShell } from './AppShell.js';
-import { AGENT_VIEW_TEXT, DETACH_WINDOW_MS, isAgentViewTitle, LINE_EDIT_KEYS, NEW_LINE, pasteGoesToTerminal, type TerminalHandle } from './Terminal.js';
+import { usesCommandKey } from './KeyCaps.js';
+import { clearAndContinuePath, type SpinOff } from '../../../src/shared/protocol.js';
+import { AGENT_VIEW_TEXT, DETACH_WINDOW_MS, isAgentViewTitle, isClearKey, LINE_EDIT_KEYS, NEW_LINE, pasteGoesToTerminal, type TerminalHandle } from './Terminal.js';
 
 // Made-up sessions only. xterm.js is replaced by FakeTerminal, through the
 // module the view loads it from, and ResizeObserver by one the tests trigger.
@@ -164,10 +166,10 @@ const emptyPages = vi.fn<FetchLike>(async (url) => {
   return new Response(JSON.stringify(page), { status: 200 });
 });
 
-function renderAppShell(first: IndexSnapshot = snap(), withAttach = true) {
+function renderAppShell(first: IndexSnapshot = snap(), withAttach = true, fetch: FetchLike = emptyPages) {
   const fake = fakeSockets();
   const env: AttachEnv = { token: TOKEN, createSocket: fake.factory, host: '127.0.0.1:4517' };
-  const api = createApiClient({ apiKey: API_KEY, fetch: emptyPages });
+  const api = createApiClient({ apiKey: API_KEY, fetch });
   const view: ConnectionView = { state: 'live', snapshot: first };
   const ui = (
     <ApiContext.Provider value={api}>
@@ -1329,5 +1331,173 @@ describe('App: attach', () => {
     expect(sent(socket)[0]).toEqual({ type: 'auth', proof: await computeProof(TOKEN, nonce(2)) });
     for (const each of fake.sockets) for (const data of each.sent) expect(data).not.toContain(TOKEN);
     for (const [url, init] of emptyPages.mock.calls) expect(`${url} ${JSON.stringify(init)}`).not.toContain(TOKEN);
+  });
+});
+
+describe("SessionView: Clear context and resume on the Terminal tab's bar after a hand-off (W217 option B)", () => {
+  const KEY = '0123456789abcdef';
+  const handoff: SpinOff = { kind: 'proposal', key: KEY, folder: '/Users/example/code/demo-app', prompt: `Continues session ${BG}.\nRead NOW.md, then start the next item.` };
+  const newWork: SpinOff = { kind: 'proposal', key: KEY, folder: '/Users/example/code/demo-app', prompt: 'Fix the flaky test in another repo.' };
+  const MOD = usesCommandKey() ? { metaKey: true } : { ctrlKey: true };
+  const ENTER = { key: 'Enter', code: 'Enter', keyCode: 13 };
+
+  /** The server: Clear and continue answers `clear`; every other request an empty conversation page. */
+  function server(clear: [number, unknown] = [200, { ok: true, sessionId: '00000000-0000-4000-8000-0000000000b2' }]) {
+    const posts: string[] = [];
+    const fetch = vi.fn<FetchLike>(async (url, init) => {
+      if (init?.method === 'POST') {
+        posts.push(url);
+        if (url === clearAndContinuePath(BG)) return new Response(JSON.stringify(clear[1]), { status: clear[0] });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return emptyPages(url, init);
+    });
+    return { fetch, posts };
+  }
+
+  async function attached(overrides: Partial<SessionSummary>, srv = server()) {
+    const { fake } = renderAppShell(snap([background({ state: 'done', status: 'idle', clearVerdict: 'ok', ...overrides })]), true, srv.fetch);
+    const view = await openView('demo-worker');
+    const { socket, terminal } = await attach(view, fake);
+    await ready(socket);
+    act(() => socket.receive({ type: 'attached' }));
+    return { view, socket, terminal, from: socket.sent.length, srv };
+  }
+
+  const bar = (view: HTMLElement) => view.querySelector<HTMLElement>('.attach-bar')!;
+  const button = (view: HTMLElement) => within(bar(view)).queryByRole('button', { name: 'Clear context and resume' });
+  const inputs = (socket: FakeSocket, from: number) => sent(socket).slice(from).filter((message) => message.type === 'input');
+
+  it('isClearKey(): ⌘ ↵ on Apple platforms, Ctrl ↵ elsewhere, with no other modifier and not while composing', () => {
+    const key = (init: KeyboardEventInit) => new KeyboardEvent('keydown', { key: 'Enter', ...init });
+    expect(isClearKey(key({ metaKey: true }), true)).toBe(true);
+    expect(isClearKey(key({ ctrlKey: true }), true)).toBe(false);
+    expect(isClearKey(key({ ctrlKey: true }), false)).toBe(true);
+    expect(isClearKey(key({ metaKey: true }), false)).toBe(false);
+    for (const init of [{}, { metaKey: true, shiftKey: true }, { metaKey: true, altKey: true }, { metaKey: true, ctrlKey: true }, { metaKey: true, isComposing: true }]) expect(isClearKey(key(init), true)).toBe(false);
+    expect(isClearKey(new KeyboardEvent('keydown', { key: 'a', metaKey: true }), true)).toBe(false);
+  });
+
+  it('shows only once the session has handed off: not with no proposal, nor for new work', async () => {
+    const { view } = await attached({ spinOff: handoff });
+    expect(within(bar(view)).getByText('Handed off')).toBeTruthy();
+    expect(button(view)?.getAttribute('aria-disabled')).not.toBe('true');
+    expect(button(view)?.getAttribute('aria-keyshortcuts')).toBe(usesCommandKey() ? 'Meta+Enter' : 'Control+Enter');
+    cleanup();
+    // No proposal, new work, a hand-off already started as a new session, and a job that has gone stale.
+    for (const overrides of [{}, { spinOff: newWork }, { spinOff: { ...handoff, settled: { how: 'started' as const, at: new Date(NOW).toISOString() } } }, { spinOff: handoff, stale: true }]) {
+      const { view: other } = await attached(overrides);
+      expect(within(bar(other)).queryByText('Handed off')).toBeNull();
+      expect(button(other)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('is off, with the cards\' reason, while the job is busy, and the shortcut then does nothing', async () => {
+    const { view, socket, terminal, from, srv } = await attached({ spinOff: handoff, state: 'working', status: 'busy', clearVerdict: 'working' });
+    expect(button(view)?.getAttribute('aria-disabled')).toBe('true');
+    const note = view.querySelector<HTMLElement>('[data-clear-wait]')!;
+    expect(note.textContent).toBe('The job is working on a turn. Clear context and resume works once the job is idle or waiting on your reply.');
+    expect(button(view)?.getAttribute('aria-describedby')).toContain(note.id);
+    expect(fireEvent.keyDown(terminal.screen, { ...ENTER, ...MOD })).toBe(false);
+    await settle();
+    expect(srv.posts).toEqual([]);
+    expect(terminal.keys).toEqual([]);
+    expect(inputs(socket, from)).toEqual([]);
+  });
+
+  it("in the screen, the shortcut does nothing and never reaches the session: a reply sent with ⌘ ↵ doesn't clear the job (W217's review)", async () => {
+    const { view, socket, terminal, from, srv } = await attached({ spinOff: handoff, state: 'blocked', status: 'waiting', clearVerdict: 'ok' });
+    terminal.focus();
+    terminal.type('yes, go ahead');
+    const typed = inputs(socket, from).length;
+    expect(fireEvent.keyDown(terminal.screen, { ...ENTER, ...MOD })).toBe(false);
+    await settle();
+    expect(srv.posts).toEqual([]);
+    expect(terminal.keys).toEqual([]);
+    expect(inputs(socket, from)).toHaveLength(typed);
+    expect(button(view)).not.toBeNull();
+  });
+
+  it('on the Terminal tab, as F6 leaves it, the shortcut runs it once, held or not', async () => {
+    const { view, socket, terminal, from, srv } = await attached({ spinOff: handoff });
+    fireEvent.keyDown(terminal.screen, { key: 'F6' });
+    const terminalTab = tab(view, 'Terminal');
+    expect(document.activeElement).toBe(terminalTab);
+    expect(fireEvent.keyDown(terminalTab, { ...ENTER, ...MOD })).toBe(false);
+    expect(fireEvent.keyDown(terminalTab, { ...ENTER, ...MOD, repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(terminalTab, { ...ENTER, ...MOD })).toBe(false);
+    await settle();
+    // One clear; the other POST is AppShell dismissing the proposal from Needs you, as after a card's click.
+    expect(srv.posts.filter((url) => url === clearAndContinuePath(BG))).toHaveLength(1);
+    expect(srv.posts.filter((url) => !url.endsWith('/spin-off/settle'))).toEqual([clearAndContinuePath(BG)]);
+    expect(terminal.keys).toEqual([]);
+    expect(inputs(socket, from)).toEqual([]);
+    // The shared path: AppShell's clearedSpinOff shows the cards' toast, and the bar says it's done.
+    await waitFor(() => expect(screen.getByText('Cleared demo-worker and sent it the prompt. It carries on as the same job.')).toBeTruthy());
+    expect(within(bar(view)).getByText('Cleared and sent the prompt')).toBeTruthy();
+    expect(document.activeElement).toBe(terminalTab);
+  });
+
+  it("the tooltip says where the shortcut works", async () => {
+    const { view } = await attached({ spinOff: handoff });
+    expect(descriptionOf(button(view)!)).toContain('The shortcut works from the Terminal tab or this bar (F6 leaves the screen), not in the screen.');
+  });
+
+  it("while a Clear and continue runs from any place on the session (isSessionClearing()), the tab's own keys and pastes don't reach the session", async () => {
+    let answer: (response: Response) => void = () => {};
+    const posts: string[] = [];
+    const fetch = vi.fn<FetchLike>(async (url, init) => {
+      if (init?.method === 'POST') {
+        posts.push(url);
+        if (url === clearAndContinuePath(BG)) return new Promise<Response>((resolve) => (answer = resolve));
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return emptyPages(url, init);
+    });
+    const { view, socket, terminal, from } = await attached({ spinOff: handoff }, { fetch, posts });
+    fireEvent.click(button(view)!);
+    await settle();
+    expect(posts).toEqual([clearAndContinuePath(BG)]);
+    terminal.type('x');
+    fireEvent.keyDown(terminal.screen, ENTER);
+    terminal.paste('pasted');
+    expect(inputs(socket, from)).toEqual([]);
+    answer(new Response(JSON.stringify({ ok: true, sessionId: '00000000-0000-4000-8000-0000000000b2' }), { status: 200 }));
+    await settle();
+    // Once it's done, keys go to the session again.
+    terminal.type('y');
+    expect(inputs(socket, from)).toHaveLength(1);
+  });
+
+  it('after a click clears it, focus goes to the Terminal tab, as F6 sends it, not to the page', async () => {
+    const { view } = await attached({ spinOff: handoff });
+    const clear = button(view)!;
+    clear.focus();
+    fireEvent.click(clear);
+    await waitFor(() => expect(within(bar(view)).getByText('Cleared and sent the prompt')).toBeTruthy());
+    expect(document.activeElement).toBe(tab(view, 'Terminal'));
+  });
+
+  it('with no hand-off, the shortcut is still kept from the session', async () => {
+    const { socket, terminal, from, srv } = await attached({});
+    expect(fireEvent.keyDown(terminal.screen, { ...ENTER, ...MOD })).toBe(false);
+    await settle();
+    expect(terminal.keys).toEqual([]);
+    expect(inputs(socket, from)).toEqual([]);
+    expect(srv.posts).toEqual([]);
+    // Plain Enter still goes to the session.
+    fireEvent.keyDown(terminal.screen, ENTER);
+    expect(terminal.keys).toEqual(['Enter']);
+  });
+
+  it("a click runs the same request, and the server's refusal shows as an alert with the button still there", async () => {
+    const srv = server([409, { ok: false, error: 'The job is working on a turn.' }]);
+    const { view } = await attached({ spinOff: handoff }, srv);
+    fireEvent.click(button(view)!);
+    await settle();
+    expect(srv.posts).toEqual([clearAndContinuePath(BG)]);
+    expect(within(view).getByRole('alert').textContent).toContain('The job is working on a turn.');
+    expect(button(view)).not.toBeNull();
   });
 });

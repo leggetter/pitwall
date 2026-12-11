@@ -7,7 +7,7 @@
 // fake server plays the attach socket with a made-up screen that fills the terminal at the size it's
 // given, and records every key, resize and size it's sent.
 
-import { FOOTER_END, NAMES } from '../fixtures.js';
+import { FOOTER_END, handoffProposal, NAMES } from '../fixtures.js';
 import type { Case, Part } from '../runner.js';
 import { attachStatus, focused, inTerminal, openFinished, openFromRow, row, shownHint, terminalText, VIEW, viewName, viewTab, viewTabButton } from './_dom.js';
 
@@ -347,6 +347,51 @@ const part: Part = {
       await page.waitFor('the attach', `${attachStatus} === 'attached'`, 3000);
       t.expectEqual(server.records.attaches, [{ sessionId: server.world.byName(NAMES.finished).sessionId, name: NAMES.finished, restart: true }], 'attached once, as a restart');
       await expectFits(t, NAMES.finished, 'after the restart');
+    });
+
+    await t.step("after a hand-off the bar offers Clear context and resume: off with the cards' reason while the job works, then one click clears it, and no key reaches the session (W217 option B)", async () => {
+      const job = server.world.byName(NAMES.running);
+      const handoff = handoffProposal(job.sessionId);
+      const BAR = `${VIEW}?.querySelector('.attach-bar')`;
+      const BUTTON = `${BAR}?.querySelector('[data-clear-resume]')`;
+      const look = () =>
+        page.evaluate<{ label: string | undefined; disabled: string | null | undefined; note: string | undefined; inside: boolean; text: string | undefined }>(`(() => {
+          const b = ${BUTTON};
+          const v = ${VIEW}.getBoundingClientRect();
+          const r = b?.getBoundingClientRect();
+          return { label: ${BAR}?.querySelector('.attach-handoff-label')?.textContent, disabled: b?.getAttribute('aria-disabled'), note: ${VIEW}.querySelector('[data-clear-wait]')?.textContent, inside: !!r && r.left >= v.left && r.right <= v.right, text: b?.textContent.trim() };
+        })()`);
+      await t.fresh({ search: '?view=all' });
+      server.world.need(job.sessionId, { state: 'working', status: 'busy' });
+      server.world.spinOff(job.sessionId, handoff);
+      server.broadcast();
+      await openFromRow(t, NAMES.running);
+      await attached(NAMES.running);
+      await page.waitFor('the button', `!!${BUTTON}`);
+      const busy = await look();
+      t.expectEqual(busy.label, 'Handed off', 'the bar says it handed off');
+      t.expectEqual(busy.text, 'Clear context and resume', 'beside Clear context and resume');
+      t.expectEqual(busy.disabled, 'true', 'off while the job works on a turn');
+      t.expect(busy.note?.startsWith('The job is working on a turn.') === true, "with the cards' reason under the bar", busy.note);
+      t.expect(busy.inside, 'the button is inside the view', busy);
+      await expectFits(t, NAMES.running, 'with the hand-off on the bar');
+      await t.shot('handoff-busy');
+
+      server.world.need(job.sessionId, { state: 'done', status: 'idle' });
+      server.broadcast();
+      await page.waitFor('the button to turn on', `${BUTTON}?.getAttribute('aria-disabled') !== 'true'`);
+      t.expectEqual((await look()).note, undefined, 'no reason once the job is idle');
+      await t.shot('handoff');
+      server.clearRecords();
+      await page.click('Clear context and resume', BUTTON);
+      await page.waitFor('the clear', `document.body.textContent.includes('sent it the prompt')`);
+      t.expectEqual(server.records.clears, [{ name: NAMES.running, key: handoff.key, status: 200 }], 'the server was asked once, by the proposal’s key');
+      t.expectEqual(server.records.spawns, [], 'nothing was started');
+      t.expectEqual(keys(), [], 'no key reached the session');
+      const focusOn = await page.evaluate<string | undefined>(`(() => { const a = document.activeElement; return a ? (a.getAttribute('role') ?? a.tagName) + ':' + (a.textContent ?? '').trim().slice(0, 20) : undefined; })()`);
+      t.expect(focusOn?.startsWith('tab:Terminal') === true, 'focus goes to the Terminal tab, as F6 sends it, not to the page', focusOn);
+      server.world.spinOff(job.sessionId, undefined);
+      server.broadcast();
     });
   },
 };

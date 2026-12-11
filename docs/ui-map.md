@@ -60,6 +60,7 @@ Three columns from 1,200 px wide:
 | **Session tabs** | Conversation, Terminal, Sub-agents and Pull requests. | `.session-tabs` |
 | **Conversation tab** | The transcript, paged from the end. | `ConversationPanel` (`Conversation.tsx`) |
 | **Terminal tab** | The attached terminal, and the agent view alert (W258, `.attach-agent-view`) while Claude Code's agent view shows in it. | `SessionTerminal` (`Terminal.tsx`) |
+| **Terminal tab's hand-off** | "Handed off" and Clear context and resume on the Terminal tab's bar, with its reason under the bar while it's off (W217 option B), once the session has handed off and Clear and continue can type into it. | `.attach-handoff`, `.attach-handoff-note` (`Terminal.tsx`) |
 | **Sub-agents tab** | The session's sub-agents. | `SubagentsPanel` |
 | **Pull requests tab** | The session's pull requests. | `SessionPrsPanel` |
 | **View foot** | The message box for a live session, or Resume for an ended one. | `.session-view-foot`, `EndedFooter` |

@@ -66,7 +66,10 @@ import { Badge, type BadgeProps } from './Badge.js';
 import { Button } from './Button.js';
 import { FileLinksContext } from './FileLinks.js';
 import { InlineConfirm } from './InlineConfirm.js';
-import { KeyCaps } from './KeyCaps.js';
+import { KeyCaps, modEnter, usesCommandKey } from './KeyCaps.js';
+import { Tooltip } from './Tooltip.js';
+import { CLEAR_RESUME_LABEL, CLEAR_RESUME_TIP, CLEARED_BAR_TEXT, clearResumeWaitNote, HANDED_OFF_LABEL } from '../spinOff.js';
+import { isSessionClearing, useClearAndContinue, type OnCleared } from '../useClearAndContinue.js';
 import './Terminal.css';
 
 /** The restart confirmation: open, or busy once confirmed, until the attach has started or failed. */
@@ -278,6 +281,34 @@ export function pasteGoesToTerminal(active: Element | null, screen: HTMLElement,
   return view !== null && view.contains(active);
 }
 
+/**
+ * Clear context and resume's shortcut on the Terminal tab (W217 option B): ⌘ ↵ on Apple platforms, Ctrl ↵
+ * elsewhere, the design system's "submit" pair (modEnter()), with no other modifier and not while an input
+ * method composes. It runs Clear context and resume only with focus on the Terminal tab outside the screen,
+ * where pasteGoesToTerminal() sends a paste: the tab itself, as F6 leaves it, or the bar. In the screen it
+ * does nothing and never reaches the session, whether or not the button shows: xterm.js would send it as a
+ * plain Enter, and ⌘ ↵ is pitwall's submit key elsewhere, so a reply typed in the screen and sent with it
+ * would otherwise be replaced by /clear and the hand-off prompt (W217's review).
+ */
+export function isClearKey(event: KeyboardEvent, command = usesCommandKey()): boolean {
+  if (event.key !== 'Enter' || event.altKey || event.shiftKey || isComposing(event)) return false;
+  return command ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+/** The session has handed off and Clear and continue can type into it (canClearAndContinue()): the bar offers it. */
+export interface TerminalHandoff {
+  /** The proposal's key, which the server checks against the session's current one. */
+  key: string;
+  /** The session's name, as plain text, for the toast. */
+  from: string;
+  /** Why it's off now (clearWaitReason()), or undefined when the job is idle. */
+  wait?: string | undefined;
+  onCleared: OnCleared;
+}
+
+/** Clear context and resume's tooltip on the bar: the cards' text, and where its shortcut works (isClearKey()). */
+export const CLEAR_RESUME_BAR_TIP = `${CLEAR_RESUME_TIP} The shortcut works from the Terminal tab or this bar (F6 leaves the screen), not in the screen.`;
+
 export interface SessionTerminalProps {
   sessionId: string;
   /** The token and socket factory for the attach. The view shows the Terminal tab only when it has one. */
@@ -305,15 +336,41 @@ export interface SessionTerminalProps {
   onAsk?: (target: Element | undefined) => void;
   /** The id for the hint that says how to type to it, which the view's Terminal tab is described by (W57). */
   typeHintId?: string;
+  /** The session's own hand-off, when Clear and continue can type into it: "Handed off" and Clear context and resume on the bar (W217). */
+  handoff?: TerminalHandoff | undefined;
 }
 
-export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, onRestartChange, wait = false, canFocus, onAsk, typeHintId }: SessionTerminalProps) {
+export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, onRestartChange, wait = false, canFocus, onAsk, typeHintId, handoff }: SessionTerminalProps) {
   // The box xterm.js opens in, inside the screen's padding: what the fit addon measures, and what a
   // resize is watched on (W74).
   const container = useRef<HTMLDivElement>(null);
   // The F6 hint, which describes xterm.js's textarea, so a screen reader in the terminal hears how to leave.
   const hintId = useId();
   const ownTypeHintId = useId();
+  // Clear context and resume (W217 option B): Clear and continue's one path, the cards' too.
+  const handoffWaitId = useId();
+  const { clearing, run: runClear } = useClearAndContinue(handoff?.onCleared);
+  const [clearError, setClearError] = useState<{ key: string; text: string }>();
+  const [clearedKey, setClearedKey] = useState<string>();
+  const handoffKey = handoff?.key;
+  // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
+  const handoffWaitShown = handoff?.wait !== undefined && !clearing;
+  // After a click that clears it, the button gives way to "Cleared…": focus goes to the Terminal tab, as F6 sends it, not to the page's body.
+  const refocusAfterClear = useRef(false);
+  const clearResume = async () => {
+    if (!handoff || handoff.wait !== undefined || clearedKey === handoff.key) return;
+    const { key } = handoff;
+    setClearError(undefined);
+    const outcome = await runClear(sessionId, key, handoff.from);
+    if (outcome?.kind === 'failed') setClearError({ key, text: outcome.error });
+    else if (outcome?.kind === 'cleared') {
+      const active = document.activeElement;
+      refocusAfterClear.current = active !== null && active.closest('[data-clear-resume]') !== null;
+      setClearedKey(key);
+    }
+  };
+  const clearResumeRef = useRef(clearResume);
+  clearResumeRef.current = clearResume;
   // Whether focus is in the screen, xterm.js's textarea, for which hint the bar shows.
   const [focused, setFocused] = useState(false);
   const onAskRef = useRef(onAsk);
@@ -353,9 +410,15 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
   };
   const agentViewSetRef = useRef(showAgentView);
   agentViewSetRef.current = showAgentView;
-  /** Sends keys to the session, unless they're held after a reconnect or the agent view shows. */
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  /**
+   * Sends keys to the session, unless they're held after a reconnect, the agent view shows, or Clear and
+   * continue is typing /clear and the prompt into it from any place on the page (W217's review), which a
+   * key of yours would land in the middle of.
+   */
   const sendRef = useRef((data: string) => {
-    if (!heldRef.current && !agentViewRef.current) session.current?.input(data);
+    if (!heldRef.current && !agentViewRef.current && !isSessionClearing(sessionIdRef.current)) session.current?.input(data);
   });
   // Where the last press in the screen was, so a click that ends a drag doesn't attach again (L1).
   const pressedAt = useRef<{ x: number; y: number } | undefined>(undefined);
@@ -595,6 +658,51 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
     };
   }, []);
 
+  // ⌘ ↵ (Ctrl ↵), isClearKey(): captured on the document, ahead of the screen's own listeners and xterm.js.
+  // In the screen it does nothing and never reaches the session (W217's review: a reply sent with ⌘ ↵ must
+  // not clear the job). With focus where a paste would go to the terminal (pasteGoesToTerminal()), the
+  // Terminal tab or the bar, it runs Clear context and resume once when the bar offers it and it's on; a
+  // held key's repeats do nothing.
+  const offered = useRef(false);
+  offered.current = handoff !== undefined;
+  useEffect(() => {
+    // Where the last click was: outside the session view, a key with focus nowhere stays there, as a paste does.
+    let clickedOutside = false;
+    const onPointer = (event: PointerEvent) => {
+      const view = container.current?.closest('.session-view');
+      clickedOutside = !(event.target instanceof Node && view?.contains(event.target));
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const screen = container.current;
+      if (!screen || !isClearKey(event)) return;
+      const active = document.activeElement;
+      const inScreen = (event.target instanceof Node && screen.contains(event.target)) || (active !== null && screen.contains(active));
+      if (inScreen) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (event.defaultPrevented || !offered.current || !pasteGoesToTerminal(active, screen, clickedOutside)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) void clearResumeRef.current();
+    };
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, []);
+
+  // Once a click has cleared it, focus goes to the Terminal tab, as F6 sends it (onLeave), if it was left on the page's body.
+  useEffect(() => {
+    if (clearedKey === undefined || !refocusAfterClear.current) return;
+    refocusAfterClear.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) onLeaveRef.current?.();
+  }, [clearedKey]);
+
   // A paste while it's attached and focus isn't in the screen: to the terminal, which takes focus,
   // when pasteGoesToTerminal() says so (W151). A paste in the screen is xterm.js's own, and stops there.
   const attached = status.kind === 'attached';
@@ -659,6 +767,33 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
           </span>
         </span>
         <span className="attach-actions">
+          {handoff && (
+            <span className="attach-handoff" data-handoff={handoff.key}>
+              <span className="attach-handoff-label">{HANDED_OFF_LABEL}</span>
+              {clearedKey === handoff.key ? (
+                <span className="attach-handoff-label" role="status" data-handoff-cleared="">
+                  {CLEARED_BAR_TEXT}
+                </span>
+              ) : (
+                <Tooltip content={CLEAR_RESUME_BAR_TIP} keys={modEnter()}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon="restart"
+                    busy={clearing}
+                    busyLabel="Clearing…"
+                    disabled={handoffWaitShown}
+                    aria-describedby={handoffWaitShown ? handoffWaitId : undefined}
+                    aria-keyshortcuts={usesCommandKey() ? 'Meta+Enter' : 'Control+Enter'}
+                    data-clear-resume=""
+                    onClick={() => void clearResume()}
+                  >
+                    {CLEAR_RESUME_LABEL}
+                  </Button>
+                </Tooltip>
+              )}
+            </span>
+          )}
           {ended && (
             <Button
               ref={attachAgain}
@@ -678,6 +813,16 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
           </Button>
         </span>
       </div>
+      {handoff && handoffWaitShown && clearedKey !== handoff.key && (
+        <p className="attach-handoff-note" id={handoffWaitId} data-clear-wait="">
+          {clearResumeWaitNote(handoff.wait!)}
+        </p>
+      )}
+      {handoff && clearError !== undefined && clearError.key === handoffKey && (
+        <Alert tone="danger" role="alert" className="attach-notice attach-handoff-error">
+          {clearError.text}
+        </Alert>
+      )}
       {phase && (
         <InlineConfirm
           question={RESTART.question}

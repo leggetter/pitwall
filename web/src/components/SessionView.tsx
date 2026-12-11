@@ -98,7 +98,7 @@ import { PrNeedNote, SessionPrLinks } from './PrBadges.js';
 import { browserNavigation } from '../selection.js';
 import { withoutParams } from '../openSession.js';
 import { SpinOffBlockContext, SPIN_OFF_BLOCK_CLASS, type SpinOffBlockHost } from '../spinOffBlock.js';
-import { clearWaitReason, sessionCanContinue, SPIN_OFF_LINK_PARAM, wantsLatestSpinOff } from '../spinOff.js';
+import { canClearAndContinue, clearWaitReason, isHandoffProposal, sessionCanContinue, SPIN_OFF_LINK_PARAM, wantsLatestSpinOff } from '../spinOff.js';
 import { SpinOffBlockCard } from './SpinOffBlock.js';
 import type { CheckedSpinOff } from './SpinOffCards.js';
 import { SessionLineage, type LineageTarget } from './SessionLineage.js';
@@ -124,7 +124,7 @@ import { asideText, finishedAskedHint, finishedRecapHint, SESSION_VIEW_ID, STALE
 import { ASK_SUPERVISOR } from '../supervisor.js';
 import { StarButton } from './StarButton.js';
 import { SubagentsPanel, subagentsCount, useSubagents } from './Subagents.js';
-import { SessionTerminal, type RestartPhase } from './Terminal.js';
+import { SessionTerminal, type RestartPhase, type TerminalHandoff } from './Terminal.js';
 import { Timestamp } from './Timestamp.js';
 import { useToast } from './Toast.js';
 import { focusQuietly, Tooltip } from './Tooltip.js';
@@ -717,6 +717,13 @@ export function SessionView({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasSpinOffs, spinSessionId, spinSessionName, spinTrustedLead, spinIsWorker, spinUnconfirmedLead, spinContinuable, spinClearWait, spinJobFolder, hasCleared, proposedKey, settledHow, settledAt, settledSession, settledName]);
+  // The Terminal tab's bar offers Clear context and resume (W217 option B) on the same terms as the cards: the
+  // session's own current hand-off (isHandoffProposal()), which Clear and continue can type into
+  // (canClearAndContinue()), not one already started as a new session, and off with clearWaitReason()'s reason.
+  const terminalHandoff: TerminalHandoff | undefined =
+    hasCleared && listed && proposed?.kind === 'proposal' && isHandoffProposal(session, proposed) && canClearAndContinue(session, proposed) && settledHow !== 'started'
+      ? { key: proposed.key, from: plainText(spinSessionName), wait: spinClearWait, onCleared: (id, key, from) => spinOffsRef.current?.onCleared?.(id, key, from) }
+      : undefined;
   const conversationStatus = conversation.state.status;
   // The same link followed in this tab while the session is open (W220, ownLinks.ts): the Conversation tab, at the newest card.
   // Also when the view is shown again: a view kept hidden in another root tab (W38) ignores popstate, and the link that
@@ -1467,6 +1474,7 @@ export function SessionView({
                 canFocus={terminalMayFocus}
                 onAsk={askedInTerminal}
                 typeHintId={ids.typeHint}
+                handoff={terminalHandoff}
               />
             )}
           </div>
