@@ -1423,10 +1423,6 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
 export const TOLERATED_TOOLS: ReadonlySet<string> = new Set<string>();
 
 /**
- * Your message with pitwall's notes before it, each on a line of its own in brackets, so the
- * supervisor reads them in the same turn rather than one of their own (W115).
- */
-/**
  * What pitwall tells the supervisor before the first message of a conversation it started by itself
  * (W179), so it doesn't answer as if it remembered the one before.
  */
@@ -1438,6 +1434,10 @@ export function restartNote(restart: SupervisorRestart): string {
   return `this is a new conversation, which pitwall started because ${why}, so you don't have what was said there. If the user refers to it, say so and ask for what you need.`;
 }
 
+/**
+ * Your message with pitwall's notes before it, each on a line of its own in brackets, so the
+ * supervisor reads them in the same turn rather than one of their own (W115).
+ */
 export function withNotes(notes: readonly string[], text: string): string {
   if (notes.length === 0) return text;
   return `${notes.map((note) => `[pitwall: ${note}]`).join('\n')}\n\n${text}`;

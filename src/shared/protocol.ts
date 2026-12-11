@@ -2907,9 +2907,10 @@ export interface SupervisorRestart {
  * `About the session "<name>" (id <uuid>): ` (web/src/supervisor.ts' askAboutSession()). Each id once,
  * lower case, in order. W179 reads them to tell when a message is about a different session.
  */
+// The name is bounded so a long line of repeated openings can't make the match quadratic (W179 review).
 export function askedSessionIds(text: string): string[] {
   const ids: string[] = [];
-  for (const match of text.matchAll(/About the session "[^\n]*?" \(id ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi)) {
+  for (const match of text.matchAll(/About the session "[^\n]{0,300}?" \(id ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi)) {
     const id = match[1]!.toLowerCase();
     if (!ids.includes(id)) ids.push(id);
   }
