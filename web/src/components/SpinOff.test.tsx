@@ -387,7 +387,7 @@ describe('a spin-off proposal that reports back', () => {
     const view = renderAppShell(server, leadSnap(false));
     const note = card().querySelector('[data-worker-note]');
     expect(note?.getAttribute('data-worker-note')).toBe('not-a-lead');
-    expect(note?.textContent).toContain('Make lead and start worker makes it one');
+    expect(note?.textContent).toContain('Choose Make lead and start worker… to make it one');
     expect(leadButton()?.textContent).toBe('Make lead and start worker…');
     expect(within(card()).getByRole('button', { name: 'Start…' })).not.toBeNull();
     fireEvent.click(leadButton()!);

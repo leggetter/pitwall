@@ -1240,7 +1240,7 @@ describe('Conversation: spin-off blocks', () => {
     const entry = withBlocks(2, [fenced('Fix the export.')], [proposal(KEY, 'Fix the export.', { reportsBack: true })]);
     const view = await viewWith([entry], {}, '', { reportsBack: true });
     const button = within(view.body).getByRole('button', { name: 'Make lead and start worker…' });
-    expect(view.body.querySelector('.spin-off-block [data-worker-note]')?.textContent).toContain('makes it one and starts this as its worker');
+    expect(view.body.querySelector('.spin-off-block [data-worker-note]')?.textContent).toContain('to make it one and start this as its worker (it stays a lead if you then cancel)');
     fireEvent.click(button);
     await settle();
     expect(view.posts).toEqual([

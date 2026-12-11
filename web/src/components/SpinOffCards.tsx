@@ -88,11 +88,11 @@ export function WorkerCardNote({ session, spinOff, trustedLead, isWorker, unconf
         </>
       ) : note.kind === 'not-a-lead' && offersLead === true ? (
         <>
-          <strong>Asks to report back</strong> to {name} when done, but {name} isn’t a lead you set. {leadAndStartLabel('not-a-lead').replace('…', '')} makes it one and starts this as its worker; Start begins a plain session.
+          <strong>Asks to report back</strong> to {name} when done, but {name} isn’t a lead you set. Choose {leadAndStartLabel('not-a-lead')} to make it one and start this as its worker (it stays a lead if you then cancel), or Start for a plain session.
         </>
       ) : note.kind === 'unconfirmed-lead' && offersLead === true ? (
         <>
-          <strong>Asks to report back</strong> to {name} when done, but you haven’t confirmed {name} as a lead. {leadAndStartLabel('unconfirmed-lead').replace('…', '')} confirms it and starts this as its worker; Start begins a plain session.
+          <strong>Asks to report back</strong> to {name} when done, but you haven’t confirmed {name} as a lead. Choose {leadAndStartLabel('unconfirmed-lead')} to confirm it and start this as its worker (it stays a lead if you then cancel), or Start for a plain session.
         </>
       ) : note.kind === 'not-a-lead' ? (
         <>
