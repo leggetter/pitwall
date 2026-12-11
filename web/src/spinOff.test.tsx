@@ -1,10 +1,10 @@
 // The dismissed proposals' storage and Needs you's list of proposals (W163). Made-up sessions only.
 import { renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { SpinOff } from '../../src/shared/protocol.js';
+import type { SessionSummary, SpinOff } from '../../src/shared/protocol.js';
 import type { StorageSource } from './groupState.js';
 import type { ApiClient } from './api.js';
-import { folderDiffers, openSpinOffs, readDismissed, sessionCanContinue, useDismissedSpinOffs, SPIN_OFFS_CAP, SPIN_OFFS_KEY, spinOffCount, spinOffId } from './spinOff.js';
+import { canClearAndContinue, folderDiffers, openSpinOffs, readDismissed, sessionCanContinue, useDismissedSpinOffs, SPIN_OFFS_CAP, SPIN_OFFS_KEY, spinOffCount, spinOffId } from './spinOff.js';
 import { NO_WORK } from './work.js';
 import { group, minutesAgo, session } from './test/fixtures.js';
 
@@ -127,6 +127,22 @@ describe('sessionCanContinue', () => {
     expect(sessionCanContinue({ ...job, alive: false })).toBe(false);
     expect(sessionCanContinue({ ...job, ended: true })).toBe(false);
     expect(sessionCanContinue({ ...job, stale: true })).toBe(false);
+  });
+});
+
+// W254: a blocked job's card offers Clear and continue only when the snapshot says it waits on its reply.
+describe('canClearAndContinue', () => {
+  const ID = '44444444-4444-4444-8444-444444444444';
+  const proposal: SpinOff = { kind: 'proposal', key: 'k', folder: '/tmp', prompt: `Continues session ${ID}.\nCarry on.` };
+  const session = (overrides: Partial<SessionSummary> = {}): SessionSummary =>
+    ({ sessionId: ID, kind: 'background', shortId: 'ab1', alive: true, stale: false, state: 'done', status: 'idle', ...overrides }) as SessionSummary;
+  it('offers it for an idle job and for a job blocked on its reply', () => {
+    expect(canClearAndContinue(session(), proposal)).toBe(true);
+    expect(canClearAndContinue(session({ state: 'blocked', status: 'idle', waitsOnReply: true }), proposal)).toBe(true);
+  });
+  it('does not offer it for a blocked job the snapshot does not say waits on its reply', () => {
+    expect(canClearAndContinue(session({ state: 'blocked', status: 'idle' }), proposal)).toBe(false);
+    expect(canClearAndContinue(session({ state: 'blocked', status: 'waiting', waitingFor: 'permission prompt' }), proposal)).toBe(false);
   });
 });
 

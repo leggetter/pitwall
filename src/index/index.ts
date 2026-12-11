@@ -15,6 +15,7 @@ import { ConversationCursorError, readConversationPage, RelayAddressBook, type C
 import { createEndedScanner, type EndedScanner, type EndedSession } from './ended.js';
 import { oneLine } from './exec.js';
 import { createGroupResolver, groupLabel, type GroupResolver } from './grouping.js';
+import { listingWaitsOnReply } from '../shared/handoff.js';
 import { createJobReader, type JobNeeds, type JobReader, type JobState, type JobText } from './jobs.js';
 import { inspectCwd, matchRoot, resolveRoots, type Realpath } from './roots.js';
 import { createSubagentTracker, isSafeAgentId, type SubagentLabels, type SubagentTracker } from './subagents.js';
@@ -525,6 +526,8 @@ async function poll(
       ...(job === undefined ? {} : { job }),
       ...(restartedAtMs === undefined ? {} : { restartedAtMs }),
     });
+    // W254: a blocked job waits on its reply, not a dialog, when the listing and its state.json both say so.
+    if (summary.alive && listingWaitsOnReply(row) && state?.replyWait?.(row.sessionId) === 'reply') summary.waitsOnReply = true;
     if (row.sessionId !== listedRow.sessionId) summary.listedSessionId = listedRow.sessionId;
     // A prompt since the restart ends its wait for good, even if the transcript can't be read later.
     if (restartedAtMs !== undefined && !restartHolds(restartedAtMs, transcript)) restarts.delete(row.sessionId);
