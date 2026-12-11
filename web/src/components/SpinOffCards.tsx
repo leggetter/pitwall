@@ -18,6 +18,8 @@ import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import {
   canClearAndContinue,
+  clearWaitNote,
+  clearWaitReason,
   checkSpinOff,
   clearAndContinue,
   continuationTitle,
@@ -121,7 +123,7 @@ export function SpinOffCards({ items, onStart, onDismiss, onOpen, onCleared }: S
 
 function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: ListedSpinOff } & Omit<SpinOffCardsProps, 'items'>) {
   const api = useContext(ApiContext);
-  const ids = { heading: useId(), text: useId(), notes: useId() };
+  const ids = { heading: useId(), text: useId(), notes: useId(), wait: useId() };
   const [busy, setBusy] = useState(false);
   const [clearing, setClearing] = useState(false);
   const endButton = useRef<HTMLButtonElement>(null);
@@ -163,6 +165,10 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
 
   const handoff = isHandoffProposal(session, spinOff);
   const canClear = canClearAndContinue(session, spinOff) && onCleared !== undefined;
+  // W232: offered on a running job's own hand-off, but off, with the reason, until the job is idle.
+  const clearWait = canClear ? clearWaitReason(session) : undefined;
+  // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
+  const waitShown = clearWait !== undefined && !clearing;
   // End session on the old interactive session is offered beside Start, never done for you (W168).
   const canEnd = handoff && session.kind === 'interactive' && session.alive && session.ended !== true && !session.stale;
   const parts = spinOff.kind === 'proposal' ? visibleParts(spinOff.prompt) : [];
@@ -183,6 +189,11 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
           {canClear && folderDiffers(session.cwd, spinOff.folder) && (
             <p className="approval-note" data-folder-note>
               {SPIN_OFF_FOLDER_NOTE} It runs in <bdi className="approval-folder">{visibleString(session.cwd)}</bdi>.
+            </p>
+          )}
+          {waitShown && (
+            <p className="approval-note" id={ids.wait} data-clear-wait>
+              {clearWaitNote(clearWait)}
             </p>
           )}
           {spinOff.source === 'recap' && <p className="approval-note">{SPIN_OFF_RECAP_NOTE}</p>}
@@ -226,7 +237,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
       {canEnd && <SessionConfirm actions={endActions} session={session} onReturnFocus={() => endButton.current?.focus()} />}
       <div className="approval-actions">
         {canClear && (
-          <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy} onClick={() => void clear()}>
+          <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy || waitShown} aria-describedby={waitShown ? ids.wait : undefined} onClick={() => void clear()}>
             Clear and continue
           </Button>
         )}

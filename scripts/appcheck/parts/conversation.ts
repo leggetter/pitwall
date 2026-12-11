@@ -218,6 +218,8 @@ const part: Part = {
       // The session's current proposal is `current`; the Conversation tab shows `shown` (the block's own folder and prompt), or the made-up new-work block.
       const open = async (current: SpinOff, shown?: { folder: string; spinOff: SpinOff & { kind: 'proposal' } }) => {
         await t.fresh({ search: '?view=all' });
+        // Idle, so Clear and continue is on (W232).
+        server.world.need(id, { state: 'done', status: 'idle' });
         server.world.spinOff(id, current);
         server.world.blockMessages(id, blockMessages(undefined, shown));
         server.broadcast();

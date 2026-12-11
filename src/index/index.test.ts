@@ -1779,7 +1779,7 @@ describe("the indexer with real transcripts and job files (W69)", () => {
       await writeFile(path.join(jobsDir, shortId, 'state.json'), JSON.stringify(fields));
     };
     await job('ph000001', { sessionId: ids.placeholder, state: 'blocked', needs: 'send a prompt to start' });
-    await job('mn000002', { sessionId: ids.monitor, state: 'running' });
+    await job('mn000002', { sessionId: ids.monitor, state: 'running', tempo: 'idle', inFlight: { tasks: 1, kinds: ['monitor'] } });
     await job('as000003', { sessionId: ids.asks, state: 'blocked', needs: 'Which table goes first?' });
     await job('mm000004', { sessionId: '70000000-0000-4000-8000-0000000000ff', state: 'blocked', needs: 'Not this one?' });
 
@@ -1814,6 +1814,14 @@ describe("the indexer with real transcripts and job files (W69)", () => {
     expect(byId.get(ids.asks)?.needsYou).toEqual({ reason: 'claude-code', text: 'Which table goes first?' });
     expect(byId.get(ids.mismatched)?.needsYou).toEqual({ reason: 'blocked' });
     expect(byId.get(ids.older)?.needsYou).toEqual({ reason: 'asked' });
+    // W232: the tasks a running job still runs reach its summary; a job with none, or another session's file, has none.
+    expect(byId.get(ids.monitor)?.jobTasks).toEqual({ running: 1, kinds: ['monitor'], turnEnded: true });
+    expect(byId.get(ids.asks)?.jobTasks).toBeUndefined();
+    expect(byId.get(ids.older)?.jobTasks).toBeUndefined();
+    // W232's review: the server's rule reaches the summary as clearVerdict, for a running job only.
+    expect(byId.get(ids.monitor)?.clearVerdict).toBe('tasks');
+    expect(byId.get(ids.mismatched)?.clearVerdict).toBe('unconfirmed');
+    expect(byId.get(ids.older)?.clearVerdict).toBeUndefined();
     // Needs you first, by activity; the blocked job that asks nothing sorts as idle, last.
     expect(snapshot.groups[0]?.sessions.map((s) => s.sessionId)).toEqual([ids.older, ids.mismatched, ids.asks, ids.monitor, ids.placeholder]);
   });

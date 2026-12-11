@@ -658,6 +658,8 @@ const part: Part = {
       await t.fresh({ search: '?view=needs-you' });
       const job = server.world.byName(NAMES.running);
       const proposal = handoffProposal(job.sessionId);
+      // Idle, so Clear and continue is on (W232).
+      server.world.need(job.sessionId, { state: 'done', status: 'idle' });
       server.world.spinOff(job.sessionId, proposal);
       server.broadcast();
       await page.waitFor('the card', `!!${card}`);
@@ -676,6 +678,7 @@ const part: Part = {
       await t.fresh({ search: '?view=needs-you' });
       const job = server.world.byName(NAMES.running);
       t.allow(new RegExp(`/api/sessions/${job.sessionId}/clear-and-continue$`), 'the timeout this step asks for');
+      server.world.need(job.sessionId, { state: 'done', status: 'idle' });
       server.world.spinOff(job.sessionId, handoffProposal(job.sessionId, true));
       server.broadcast();
       await page.waitFor('the card', `!!${card}`);

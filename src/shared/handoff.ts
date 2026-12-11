@@ -3,7 +3,7 @@
 // the server and the web UI use the same rule.
 
 import { describeCodePoint, hiddenCharacter } from './hiddenText.js';
-import { SPAWN_PROMPT_MAX, type SpinOff } from './protocol.js';
+import { SPAWN_PROMPT_MAX, type ClearVerdict, type SpinOff } from './protocol.js';
 
 /** The line a hand-off's prompt starts with. */
 export const continuesLine = (sessionId: string): string => `Continues session ${sessionId}.`;
@@ -61,3 +61,46 @@ export function typedPromptProblem(prompt: string): string | undefined {
  */
 export const listingWaitsOnReply = (row: { state?: string; status?: string; waitingFor?: string }): boolean =>
   row.state === 'blocked' && row.status === 'idle' && row.waitingFor === undefined;
+
+/**
+ * What a job's `state.json` says about its tasks (W232): 'none' when `inFlight` is absent, or says no task
+ * runs and none is queued; 'some' when it counts one or more; 'unknown' when the file can't be read, is
+ * another session's, or `inFlight` has any other shape.
+ */
+export type InFlight = 'none' | 'some' | 'unknown';
+
+/** What clearVerdict() reads: the job's listing row, and what its `state.json` says. */
+export interface ClearCheck {
+  /** From `claude agents --json`. */
+  state?: string | undefined;
+  status?: string | undefined;
+  waitingFor?: string | undefined;
+  /** What a blocked job waits on, from `state.json` (readReplyWait()); only a 'reply' lets pitwall type into a blocked job. */
+  replyWait: 'reply' | 'dialog' | 'unknown';
+  inFlight: InFlight;
+}
+
+/**
+ * Whether Clear and continue may type into a running background job now (W232, W254), and if not, why: the
+ * one rule, which the server applies from fresh reads before each keystroke group and the index puts on the
+ * snapshot for the hand-off's card. An allowlist: a job done and idle, or blocked on its reply (the listing
+ * and `state.json` both say so), with no task running or queued, since a Monitor, a background shell or an
+ * artifact watch can start a turn while pitwall types. Tasks are checked first: a job whose turn has ended
+ * is still listed working while its tasks run, and they are what it waits for.
+ */
+export function clearVerdict(check: ClearCheck): ClearVerdict {
+  if (check.inFlight === 'some') return 'tasks';
+  if (check.state === 'working') return 'working';
+  if (check.state === 'done' && check.status === 'idle') return check.inFlight === 'none' ? 'ok' : 'unconfirmed';
+  if (listingWaitsOnReply(check)) {
+    // readReplyWait() says 'reply' only when nothing is in flight, so the tasks need no second look here.
+    if (check.replyWait === 'reply') return check.inFlight === 'none' ? 'ok' : 'unconfirmed';
+    return check.replyWait === 'dialog' ? 'dialog' : 'unconfirmed';
+  }
+  if (check.state === 'blocked') {
+    if (check.status === 'busy') return 'tasks';
+    if (check.status === 'waiting' || check.waitingFor !== undefined) return 'dialog';
+    return 'unconfirmed';
+  }
+  return 'not-idle';
+}

@@ -234,15 +234,19 @@ const part: Part = {
         })()`);
       t.server.clearRecords();
       const job = t.server.world.byName(NAMES.running);
+      // Idle, so Clear and continue is on (W232).
+      t.server.world.need(job.sessionId, { state: 'done', status: 'idle' });
       t.server.world.spinOff(job.sessionId, handoffProposal(job.sessionId));
       t.server.broadcast();
       await page.waitFor('the card', `!!${card}`);
       const background = await look();
+      t.expect(!(await page.evaluate<boolean>(`!!${card}.querySelector('[data-clear-wait]')`)), 'an idle job: no reason, Clear and continue on');
       t.expectEqual(background.buttons, ['Clear and continue', 'Start new session…', 'Open session', 'Dismiss'], 'Clear and continue, Start new session, Open session and Dismiss');
       t.expect(background.note.includes('Clear and continue types /clear'), 'its note says what it types', background);
       t.expect(background.left >= 0 && background.right <= t.viewport.width && !background.listScrollsSideways, 'inside the window, nothing scrolls sideways', background);
       await t.shot('handoff-job');
       t.server.world.spinOff(job.sessionId, undefined);
+      t.server.world.need(job.sessionId, { state: 'working', status: undefined });
       const talker = t.server.world.byName(NAMES.conversation);
       t.server.world.spinOff(talker.sessionId, handoffProposal(talker.sessionId));
       t.server.broadcast();
@@ -254,6 +258,49 @@ const part: Part = {
       t.expectEqual(t.server.records.clears, [], 'nothing was sent to a session');
       t.expectEqual(t.server.records.actions, [], 'and nothing was ended');
       t.server.world.spinOff(talker.sessionId, undefined);
+      t.server.broadcast();
+      await page.waitFor('the card to go', `!${card}`);
+    });
+
+    await t.step("a busy job's hand-off shows Clear and continue off, with why, until the job is idle; Start new session… stays on (W232)", async () => {
+      const card = `document.querySelector('.session-list li.spin-off-card')`;
+      const look = () =>
+        page.evaluate<{ buttons: { text: string; off: boolean; describedBy: string | null }[]; wait: string | null; waitId: string | null; left: number; right: number }>(`(() => {
+          const li = ${card};
+          const r = li.getBoundingClientRect();
+          const wait = li.querySelector('[data-clear-wait]');
+          return {
+            buttons: [...li.querySelectorAll('.approval-actions button')].map((b) => ({ text: b.textContent.trim(), off: b.getAttribute('aria-disabled') === 'true', describedBy: b.getAttribute('aria-describedby') })),
+            wait: wait ? wait.textContent : null, waitId: wait ? wait.id : null, left: r.left, right: r.right,
+          };
+        })()`);
+      t.server.clearRecords();
+      const job = t.server.world.byName(NAMES.running);
+      // The case W232 came from: listed working and busy, its turn ended, a Monitor and an artifact watch still running.
+      t.server.world.need(job.sessionId, { state: 'working', status: 'busy', jobTasks: { running: 2, kinds: ['monitor', 'artifact_watch'], turnEnded: true } });
+      t.server.world.spinOff(job.sessionId, handoffProposal(job.sessionId));
+      t.server.broadcast();
+      await page.waitFor('the card', `!!${card}?.querySelector('[data-clear-wait]')`);
+      const busy = await look();
+      const clear = busy.buttons.find((b) => b.text === 'Clear and continue');
+      const start = busy.buttons.find((b) => b.text === 'Start new session…');
+      t.expect(busy.wait?.startsWith('The job’s turn has ended, but it still runs 1 monitor and 1 artifact watch.') === true, 'the card says the turn ended and what still runs', busy);
+      t.expect(clear?.off === true && clear.describedBy === busy.waitId, 'Clear and continue is off, described by the reason', busy);
+      t.expect(start?.off === false, 'Start new session… stays on', busy);
+      t.expect(busy.left >= 0 && busy.right <= t.viewport.width, 'inside the window', busy);
+      await t.shot('handoff-job-busy');
+      // No click here: the pointer would stay over the list and show a later step's tooltip at 375 px. A click on
+      // the off button sending nothing is ClearAndContinue.test.tsx's.
+      t.expectEqual(t.server.records.clears, [], 'nothing was sent');
+      // Once the job is idle, the reason goes and Clear and continue is on.
+      t.server.world.need(job.sessionId, { state: 'done', status: 'idle', jobTasks: undefined });
+      t.server.broadcast();
+      await page.waitFor('the reason to go', `!${card}?.querySelector('[data-clear-wait]')`);
+      const idle = await look();
+      t.expect(idle.buttons.find((b) => b.text === 'Clear and continue')?.off === false, 'Clear and continue is on once the job is idle', idle);
+      t.server.world.spinOff(job.sessionId, undefined);
+      // As the world made it: working, no status.
+      t.server.world.need(job.sessionId, { state: 'working', status: undefined });
       t.server.broadcast();
       await page.waitFor('the card to go', `!${card}`);
     });

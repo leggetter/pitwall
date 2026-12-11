@@ -49,7 +49,8 @@
 import { constants } from 'node:fs';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import { PERMISSION_MODES, type JobPr, type PermissionModeName, type SavedPermission } from '../shared/protocol.js';
+import type { InFlight } from '../shared/handoff.js';
+import { PERMISSION_MODES, type JobPr, type JobTasks, type PermissionModeName, type SavedPermission } from '../shared/protocol.js';
 import { isRecord } from './guards.js';
 import { prRefOfUrl } from './prLinks.js';
 import { plainLine } from './text.js';
@@ -113,7 +114,17 @@ export interface JobState {
   needs(sessionId: string): JobNeeds;
   /** Whether the job waits on your reply or at a dialog, for the session `sessionId` (W254), as replyWaitOf() reads it. */
   replyWait?(sessionId: string): ReplyWait;
+  /** The tasks the job still runs, for the session `sessionId` (W232), as jobTasksOf() reads them. */
+  tasks?(sessionId: string): JobTasks | undefined;
+  /** Whether a task runs or is queued, for the session `sessionId` (W232), as inFlightOf() reads it. */
+  inFlight?(sessionId: string): InFlight;
 }
+
+/** The most task kinds kept, and a kind's shape: Claude Code's are short snake_case names. */
+export const JOB_KINDS_MAX = 8;
+const KIND = /^[a-z][a-z0-9_]{0,31}$/;
+/** A count above this isn't a count Claude Code would write. */
+const TASKS_MAX = 999;
 
 /**
  * What a blocked job waits on (W254, spike 025): 'reply' when its turn ended asking you something, so a
@@ -343,6 +354,32 @@ export async function readReplyWait(shortId: string, sessionId: string, options:
   return text === undefined ? 'unknown' : parseReplyWait(text, sessionId);
 }
 
+/** What Clear and continue reads from a job's `state.json` (W232): what a blocked job waits on, and its tasks. */
+export interface JobClearState {
+  replyWait: ReplyWait;
+  inFlight: InFlight;
+}
+
+/** parseReplyWait() and inFlightOf() on one read of a `state.json`'s text. Pure; never throws. */
+export function parseJobClearState(text: string, sessionId: string): JobClearState {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return { replyWait: replyWaitOf(parsed, sessionId), inFlight: inFlightOf(parsed, sessionId) };
+  } catch {
+    return { replyWait: 'unknown', inFlight: 'unknown' };
+  }
+}
+
+/**
+ * What the background job `shortId` waits on and whether a task runs, from one read of its `state.json`
+ * without a cache, as readReplyWait() reads, so each keystroke group's check sees the file as it is then
+ * (W232). Never rejects: unusable is 'unknown' for both.
+ */
+export async function readJobClearState(shortId: string, sessionId: string, options: Pick<JobReaderOptions, 'jobsDir'> = {}): Promise<JobClearState> {
+  const text = await readJobFile(options.jobsDir ?? path.join(defaultConfigDir(), 'jobs'), shortId);
+  return text === undefined ? { replyWait: 'unknown', inFlight: 'unknown' } : parseJobClearState(text, sessionId);
+}
+
 /** parseReplyWait() on a parsed file. */
 function replyWaitOf(parsed: unknown, sessionId: string): ReplyWait {
   if (!isRecord(parsed) || latestSessionIdOf(parsed) !== sessionId) return 'unknown';
@@ -367,13 +404,58 @@ function nothingInFlight(inFlight: unknown): boolean {
   return inFlight.queued === undefined || inFlight.queued === 0;
 }
 
+/**
+ * Whether a parsed `state.json` says a task runs or is queued, for the session `sessionId` (W232): 'none'
+ * when `inFlight` is absent, or its `tasks` is 0 and `queued` is absent or 0, as nothingInFlight() takes it;
+ * 'some' when either is a whole number above 0; 'unknown' for another session's file or any other shape.
+ */
+function inFlightOf(parsed: unknown, sessionId: string): InFlight {
+  if (!isRecord(parsed) || latestSessionIdOf(parsed) !== sessionId) return 'unknown';
+  if (nothingInFlight(parsed.inFlight)) return 'none';
+  if (!isRecord(parsed.inFlight)) return 'unknown';
+  const { tasks, queued } = parsed.inFlight;
+  const positive = (value: unknown): boolean => Number.isInteger(value) && (value as number) > 0;
+  const whole = (value: unknown): boolean => Number.isInteger(value) && (value as number) >= 0;
+  return whole(tasks) && (queued === undefined || whole(queued)) && (positive(tasks) || positive(queued)) ? 'some' : 'unknown';
+}
+
+/** What a `state.json`'s text says the job still runs, for the session `sessionId` (W232). Pure; never throws. */
+export function parseJobTasks(text: string, sessionId: string): JobTasks | undefined {
+  try {
+    return jobTasksOf(JSON.parse(text), sessionId);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The tasks a parsed `state.json` says run or wait, or undefined when none do or the file can't say:
+ * another session's file, no `inFlight`, or counts that aren't whole numbers in range. Kinds that aren't
+ * well-formed names are left out, so the count can be more than the kinds.
+ */
+function jobTasksOf(parsed: unknown, sessionId: string): JobTasks | undefined {
+  if (!isRecord(parsed) || latestSessionIdOf(parsed) !== sessionId || !isRecord(parsed.inFlight)) return undefined;
+  const { tasks, queued, kinds } = parsed.inFlight;
+  const count = (value: unknown): number | undefined => (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= TASKS_MAX ? (value as number) : undefined);
+  const running = count(tasks);
+  const waiting = queued === undefined ? 0 : count(queued);
+  if (running === undefined || waiting === undefined || running + waiting === 0) return undefined;
+  const names = Array.isArray(kinds) ? kinds.filter((kind): kind is string => typeof kind === 'string' && KIND.test(kind)).slice(0, JOB_KINDS_MAX) : [];
+  return {
+    running,
+    ...(waiting > 0 ? { queued: waiting } : {}),
+    kinds: names,
+    ...(parsed.tempo === 'idle' || parsed.tempo === 'blocked' ? { turnEnded: true as const } : {}),
+  };
+}
+
 /** A `state.json`'s text, parsed once: its ids, and its needs for one session at a time, kept for the next read. Never throws. */
 export function jobStateOf(text: string): JobState {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { needs: () => UNKNOWN, replyWait: () => 'unknown' };
+    return { needs: () => UNKNOWN, replyWait: () => 'unknown', tasks: () => undefined, inFlight: () => 'unknown' };
   }
   const ids = jobSessionIdsOf(parsed);
   const own = jobTextOf(parsed);
@@ -386,6 +468,8 @@ export function jobStateOf(text: string): JobState {
       return last.needs;
     },
     replyWait: (sessionId) => replyWaitOf(parsed, sessionId),
+    tasks: (sessionId) => jobTasksOf(parsed, sessionId),
+    inFlight: (sessionId) => inFlightOf(parsed, sessionId),
   };
 }
 

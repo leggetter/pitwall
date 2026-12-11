@@ -41,6 +41,7 @@ import type {
   RunRateChart,
 } from '../../src/shared/protocol.js';
 import { createHash } from 'node:crypto';
+import { clearVerdict } from '../../src/shared/handoff.js';
 import { USAGE_AMBER_PERCENT, withSupervisorFooter } from '../../src/shared/protocol.js';
 import { chartOf, DEFAULT_RUN_RATE_TARGET, levelOf, paceAt, project, WEEK_MS, type WeekReading } from '../../src/usage/runRate.js';
 import { REFUSED_TO_SUPERVISOR_NOTICE } from '../../src/index/conversation.js';
@@ -1476,11 +1477,17 @@ export class World {
   /**
    * Until the next reset, what the session needs changes (W88): a new question, a new line from Claude
    * Code, a prompt on screen or a new reason, any of which brings a session marked not needed now back
-   * to Needs you.
+   * to Needs you. A running job's clearVerdict follows its state, status and jobTasks by pitwall's own rule
+   * (W232), as if its state.json had no reply wait and the tasks the change gives.
    */
-  need(sessionId: string, change: Partial<Pick<SessionSummary, 'needsYou' | 'askedYou' | 'state' | 'status' | 'waitingFor' | 'jobPr'>>): void {
+  need(sessionId: string, change: Partial<Pick<SessionSummary, 'needsYou' | 'askedYou' | 'state' | 'status' | 'waitingFor' | 'jobPr' | 'jobTasks' | 'clearVerdict'>>): void {
     const session = this.#sessions.get(sessionId);
-    if (session) this.#sessions.set(sessionId, { ...session, ...change });
+    if (!session) return;
+    const next: SessionSummary = { ...session, ...change };
+    if (next.kind === 'background' && next.alive && !('clearVerdict' in change)) {
+      next.clearVerdict = clearVerdict({ state: next.state, status: next.status, waitingFor: next.waitingFor, replyWait: 'unknown', inFlight: next.jobTasks === undefined ? 'none' : 'some' });
+    }
+    this.#sessions.set(sessionId, next);
   }
 
   /**

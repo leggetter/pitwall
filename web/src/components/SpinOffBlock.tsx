@@ -20,7 +20,7 @@ import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import { SPIN_OFF_BLOCK_CLASS } from '../spinOffBlock.js';
 import { endsWithBackslash } from '../../../src/shared/handoff.js';
-import { checkSpinOff, clearAndContinue, clearedText, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
+import { checkSpinOff, clearAndContinue, clearedText, clearWaitNote, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
 import { typedPromptNotes } from '../supervisor.js';
 import type { SessionSummary } from '../../../src/shared/protocol.js';
 import { Alert } from './Alert.js';
@@ -44,6 +44,8 @@ export interface SpinOffBlockCardProps {
   current?: boolean | undefined;
   /** The session is a running background job (sessionCanContinue()), and the folder it runs in. */
   continuable?: boolean | undefined;
+  /** Why Clear and continue is off now (W232, clearWaitReason()), or undefined when the job is idle. */
+  clearWait?: string | undefined;
   jobFolder?: string | undefined;
   onStart: (checked: CheckedSpinOff) => void;
   onOpenSession?: ((sessionId: string) => void) | undefined;
@@ -51,9 +53,9 @@ export interface SpinOffBlockCardProps {
   onCleared?: ((sessionId: string, key: string, from: string) => void) | undefined;
 }
 
-export function SpinOffBlockCard({ session, spinOff, settled, current, continuable, jobFolder, trustedLead, isWorker, unconfirmedLead, onStart, onOpenSession, onCleared }: SpinOffBlockCardProps) {
+export function SpinOffBlockCard({ session, spinOff, settled, current, continuable, clearWait, jobFolder, trustedLead, isWorker, unconfirmedLead, onStart, onOpenSession, onCleared }: SpinOffBlockCardProps) {
   const api = useContext(ApiContext);
-  const ids = { heading: useId(), notes: useId() };
+  const ids = { heading: useId(), notes: useId(), wait: useId() };
   const [busy, setBusy] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [cleared, setCleared] = useState(false);
@@ -63,6 +65,8 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
   const from = plainText(session.name);
   const handoff = isHandoffProposal(session, spinOff);
   const canClear = handoff && current === true && continuable === true && !endsWithBackslash(spinOff.prompt) && onCleared !== undefined && settled?.how !== 'started';
+  // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
+  const waitShown = clearWait !== undefined && !clearing;
   const parts = visibleParts(spinOff.prompt);
   const notes = [overflowing ? lengthNote(spinOff.prompt) : undefined, hiddenNote(parts), ...typedPromptNotes(spinOff.prompt)].filter((note) => note !== undefined);
 
@@ -103,6 +107,11 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
       {canClear && folderDiffers(jobFolder, spinOff.folder) && (
         <p className="approval-note" data-folder-note>
           {SPIN_OFF_FOLDER_NOTE} It runs in <bdi className="approval-folder">{visibleString(jobFolder ?? '')}</bdi>.
+        </p>
+      )}
+      {canClear && waitShown && (
+        <p className="approval-note" id={ids.wait} data-clear-wait>
+          {clearWaitNote(clearWait)}
         </p>
       )}
       <WorkerCardNote session={session} spinOff={spinOff} trustedLead={trustedLead === true} isWorker={isWorker === true} unconfirmedLead={unconfirmedLead === true} />
@@ -153,7 +162,7 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
         ) : (
           <>
             {canClear && (
-              <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy} onClick={() => void clear()}>
+              <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy || waitShown} aria-describedby={waitShown ? ids.wait : undefined} onClick={() => void clear()}>
                 Clear and continue
               </Button>
             )}
