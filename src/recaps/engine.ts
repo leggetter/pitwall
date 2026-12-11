@@ -9,8 +9,10 @@
 //                   W69 reads it, SessionFacts.turnEnded; Claude Code's status when the transcript
 //                   has none) and it's been idle since activity newer than its last recap's
 //                   `throughAt`: RECAP_DEBOUNCE_MS for its first recap, RECAP_UPDATE_DEBOUNCE_MS for
-//                   an update (W132), or RECAP_DEBOUNCE_MS for an update too when it's a background
-//                   job whose state is `done` with its process alive (W162). pitwall's own sessions
+//                   an update (W132), or RECAP_DONE_DEBOUNCE_MS (30 seconds) for either when it's a
+//                   background job that has handed back, its state `done` (or `working` with its turn
+//                   marked ended) with its process alive (jobDone(), W162, W225, W257), once its previous
+//                   call is RECAP_DEBOUNCE_MS old, so at most one every 5 minutes (waitAfterTurn()). pitwall's own sessions
 //                   (the relay, recap calls) are never listed, and sub-agents aren't sessions in the snapshot
 //   for its PR      a listed session that has finished or ended, isn't stale, has a readable
 //                   transcript and owns an open PR that needs you (prOwner(), prNeedsAttention(), as
@@ -89,6 +91,7 @@ import { titleText } from '../index/transcripts.js';
 import {
   RECAP_DAILY_BUDGET,
   RECAP_DEBOUNCE_MS,
+  RECAP_DONE_DEBOUNCE_MS,
   RECAP_FIELD_MAX,
   RECAP_UPDATE_DEBOUNCE_MS,
   PLAN_TURNS_CAP,
@@ -210,6 +213,8 @@ export interface RecapEngineOptions {
   debounceMs?: number;
   /** How long a session with a recap waits after its turn ends for an update. Default RECAP_UPDATE_DEBOUNCE_MS. */
   updateDebounceMs?: number;
+  /** How long a background job that has handed back waits after its turn ends (W257). Default RECAP_DONE_DEBOUNCE_MS. */
+  doneDebounceMs?: number;
   /** Default RECAP_DAILY_BUDGET. */
   budget?: number;
   /** Default 2. */
@@ -372,6 +377,7 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
   const now = options.now ?? Date.now;
   const debounceMs = options.debounceMs ?? RECAP_DEBOUNCE_MS;
   const updateDebounceMs = options.updateDebounceMs ?? RECAP_UPDATE_DEBOUNCE_MS;
+  const doneDebounceMs = options.doneDebounceMs ?? RECAP_DONE_DEBOUNCE_MS;
   const budget = options.budget ?? RECAP_DAILY_BUDGET;
   const maxConcurrent = Math.max(1, options.maxConcurrent ?? 2);
   const timeoutMs = options.timeoutMs ?? 60_000;
@@ -529,9 +535,7 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     // A finished session gets no new activity, so a call that keeps failing would retry every
     // RETRY_AFTER_FAILURE_MS all day (#130's review): for one, a failure waits for new activity, or a refresh.
     if (failed !== undefined && failed.throughMs >= activity && (forPr || nowMs - failed.atMs < RETRY_AFTER_FAILURE_MS)) return false;
-    // A first recap 5 minutes after the turn ends; an update, which a recap stands in for meanwhile, 15 (W132),
-    // unless the job says it's done (W162): it won't take another turn until you prompt it, so 5.
-    if (nowMs - activity < (previous === undefined || jobDone(session) ? debounceMs : updateDebounceMs)) return false;
+    if (nowMs - activity < waitAfterTurn(session, previous, nowMs)) return false;
     // A finished session has no turn running, whatever its transcript's last mark says.
     return forPr || turnOver(session);
   }
@@ -563,8 +567,8 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
   /**
    * A background job that says `done` while its process is alive (W162); due() checks its turn has ended.
    * A finished job's last message often asks you to act, and the out-of-date recap can't say so
-   * (needsYouOf()), so its update shouldn't wait for the 15 minutes meant for sessions that take a
-   * turn every few minutes. So too a `working` one whose transcript marks its turn ended (W225): a
+   * (needsYouOf()), so its recap shouldn't wait for the 15 minutes meant for sessions that take a
+   * turn every few minutes, nor, since W257, the 5 (waitAfterTurn()). So too a `working` one whose transcript marks its turn ended (W225): a
    * plugin's monitor keeps a job `working` after its turn (spike 007, finding 6), and on 2026-11-27 one
    * that had handed off with a question open waited 15 minutes for its update. A `blocked` job, and a
    * `working` one with no mark, keep the long wait.
@@ -572,6 +576,24 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
   function jobDone(session: SessionSummary): boolean {
     if (session.kind !== 'background' || !session.alive) return false;
     return session.state === 'done' || (session.state === 'working' && facts.get(session.sessionId)?.turnEnded === true);
+  }
+
+  /**
+   * How long `session` must be idle after its turn ends before it's due. A first recap 5 minutes after
+   * the turn ends; an update, which a recap stands in for meanwhile, 15 (W132). A background job that
+   * has handed back (jobDone(), W162, W225) takes no turn until you answer, so batching its turns buys
+   * nothing: 30 seconds, first recap or update (W257), and its row's "Turn ended" (W249) gives way to
+   * what the recap says. Only once its previous call is RECAP_DEBOUNCE_MS old, though, else the 5
+   * minutes: so it's due 30 seconds after the turn ends or 5 minutes after the previous call, whichever
+   * is later, and never later than 5 minutes after the turn ends, as before. A job that keeps waking
+   * itself (a background task's result, a monitor's event) and handing back is recapped at most once
+   * every 5 minutes, as one that woke every 6 minutes already was.
+   */
+  function waitAfterTurn(session: SessionSummary, previous: SessionRecap | undefined, nowMs: number): number {
+    if (jobDone(session)) {
+      return previous === undefined || nowMs - parseMs(previous.at) >= debounceMs ? doneDebounceMs : debounceMs;
+    }
+    return previous === undefined ? debounceMs : updateDebounceMs;
   }
 
   /** The turn has ended: by the transcript's mark, or, when it has none, by Claude Code's status. */

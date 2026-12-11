@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionFacts } from '../index/index.js';
 import type { RecapSourceReader, RecapSources } from '../index/recapSources.js';
-import { PLAN_TURNS_CAP, RECAP_DAILY_BUDGET, RECAP_DEBOUNCE_MS, RECAP_TURNS_CAP, RECAP_UPDATE_DEBOUNCE_MS, type ConversationEntry, type ConversationPage, type IndexSnapshot, type PullRequestList, type PullRequestSummary, type SessionRecap, type SessionSummary, type WorkChoice } from '../shared/protocol.js';
+import { PLAN_TURNS_CAP, RECAP_DAILY_BUDGET, RECAP_DEBOUNCE_MS, RECAP_DONE_DEBOUNCE_MS, RECAP_TURNS_CAP, RECAP_UPDATE_DEBOUNCE_MS, type ConversationEntry, type ConversationPage, type IndexSnapshot, type PullRequestList, type PullRequestSummary, type SessionRecap, type SessionSummary, type WorkChoice } from '../shared/protocol.js';
 import { modelRejectedMessage } from '../server/work.js';
 import { memoryBudget } from './budget.js';
 import { memoryRecapStore, type RecapStore } from './store.js';
@@ -297,7 +297,8 @@ describe('when a session is recapped', () => {
     const h = harness();
     h.start();
     const sessions = [
-      h.add('recent', { lastActivityAt: new Date(h.clock.now - RECAP_DEBOUNCE_MS + 1000).toISOString() }),
+      // Interactive: a background job that has handed back waits only RECAP_DONE_DEBOUNCE_MS (W257).
+      h.add('recent', { kind: 'interactive', state: undefined, lastActivityAt: new Date(h.clock.now - RECAP_DEBOUNCE_MS + 1000).toISOString() }),
       h.add('running-turn', {}, { turnEnded: false }),
       h.add('ended', { ended: true, finished: true, alive: false, kind: 'interactive' }),
       h.add('finished', { finished: true, alive: false }),
@@ -632,7 +633,8 @@ describe('the two waits after a turn ends (W132)', () => {
   it('answers a refresh at once, whatever the waits, so Refresh still works', async () => {
     const h = harness();
     h.start();
-    const a = h.add('a', { lastActivityAt: new Date(h.clock.now - MINUTE).toISOString() });
+    // A working job with no turn mark, idle by its status: the 5 minutes, not W257's 30 seconds.
+    const a = h.add('a', { state: 'working', lastActivityAt: new Date(h.clock.now - MINUTE).toISOString() }, {});
     await h.poll([a]);
     expect(h.calls).toHaveLength(0);
     expect(h.engine.refresh(a)).toEqual({ kind: 'queued' });
@@ -665,6 +667,7 @@ describe('a finished background job is updated after the short wait (W162)', () 
     h.pages.get('a')!.push({ kind: 'user', text: 'Go on.', at: turnEnd }, { kind: 'assistant', text: 'Done. Mark it ready before you post.', at: turnEnd });
     h.facts.set('a', { file: '/made-up/projects/a.jsonl', ...fact });
     a = { ...a, ...overrides, lastActivityAt: turnEnd };
+    // The first call was made as the turn ended, so since W257 the update waits for it to be RECAP_DEBOUNCE_MS old.
     h.clock.now += after;
     await h.poll([a]);
     return { h, a };
@@ -725,6 +728,109 @@ describe('a finished background job is updated after the short wait (W162)', () 
 
   it('makes no automatic update for a done job whose process is gone, however long the wait', async () => {
     expect(await update({ state: 'done', alive: false, pid: undefined, finished: true }, { turnEnded: true }, RECAP_UPDATE_DEBOUNCE_MS)).toBe(0);
+  });
+});
+
+describe('a background job that has handed back is recapped after 30 seconds (W257)', () => {
+  const SECOND = 1000;
+
+  it('makes a done job\'s first recap 30 seconds after its turn ends, not 29', async () => {
+    expect(RECAP_DONE_DEBOUNCE_MS).toBe(30 * SECOND);
+    const h = harness();
+    h.start();
+    const a = h.add('a', { state: 'done', lastActivityAt: new Date(h.clock.now - RECAP_DONE_DEBOUNCE_MS + SECOND).toISOString() });
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(0);
+    h.clock.now += SECOND;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it('updates it 30 seconds after you answer and it hands back again, once its previous call is 5 minutes old', async () => {
+    const h = harness();
+    h.start();
+    let a = h.add('a', { state: 'done', lastActivityAt: new Date(h.clock.now - RECAP_DONE_DEBOUNCE_MS).toISOString() });
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    await h.reply(h.calls[0], envelope(answer()));
+    // You read it and answer after 4 minutes; the job works for 2 and hands back.
+    h.clock.now += 6 * MINUTE;
+    const turnEnd = new Date(h.clock.now).toISOString();
+    h.pages.get('a')!.push({ kind: 'user', text: 'Yes, open it.', at: turnEnd }, { kind: 'assistant', text: 'Opened #43. Mark it ready before you post.', at: turnEnd });
+    a = { ...a, lastActivityAt: turnEnd };
+    h.clock.now += RECAP_DONE_DEBOUNCE_MS - SECOND;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    h.clock.now += SECOND;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1]!.input).toContain('<previous-recap>');
+  });
+
+  it('waits until its previous call is 5 minutes old, so a job that keeps waking itself is recapped no more often than before', async () => {
+    const h = harness();
+    h.start();
+    let a = h.add('a', { state: 'done', lastActivityAt: new Date(h.clock.now - RECAP_DONE_DEBOUNCE_MS).toISOString() });
+    await h.poll([a]);
+    const called = h.clock.now;
+    await h.reply(h.calls[0], envelope(answer()));
+    // A minute after the call, a background task's result wakes it, and it hands back at once.
+    h.clock.now += MINUTE;
+    const turnEnd = new Date(h.clock.now).toISOString();
+    h.pages.get('a')!.push({ kind: 'assistant', text: 'The build passed.', at: turnEnd });
+    a = { ...a, lastActivityAt: turnEnd };
+    h.clock.now += RECAP_DONE_DEBOUNCE_MS;
+    await h.poll([a]);
+    h.clock.now = called + RECAP_DEBOUNCE_MS - SECOND;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    // 5 minutes after the previous call, 4 after the turn ended: sooner than an update waits for anything else.
+    h.clock.now += SECOND;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it('makes none for a job that starts working again before the 30 seconds are up, and one 30 seconds after it hands back', async () => {
+    const h = harness();
+    h.start();
+    const end = h.clock.now;
+    let a = h.add('a', { state: 'done', lastActivityAt: new Date(end).toISOString() });
+    h.clock.now += 20 * SECOND;
+    await h.poll([a]);
+    // Its own background task wakes it: working, its turn running.
+    a = { ...a, state: 'working', status: 'busy', lastActivityAt: new Date(h.clock.now).toISOString() };
+    h.facts.set('a', { file: '/made-up/projects/a.jsonl', turnEnded: false });
+    h.clock.now += 20 * SECOND;
+    await h.poll([a]);
+    h.clock.now += 5 * MINUTE;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(0);
+    // It hands back: 30 seconds from then.
+    a = { ...a, state: 'done', status: 'idle', lastActivityAt: new Date(h.clock.now).toISOString() };
+    h.facts.set('a', { file: '/made-up/projects/a.jsonl', turnEnded: true });
+    h.clock.now += RECAP_DONE_DEBOUNCE_MS - SECOND;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(0);
+    h.clock.now += SECOND;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it('keeps the 5 minutes for an interactive session, a blocked job and a working job with no turn mark', async () => {
+    const h = harness();
+    h.start();
+    const recent = new Date(h.clock.now - RECAP_DEBOUNCE_MS + SECOND).toISOString();
+    const sessions = [
+      h.add('interactive', { kind: 'interactive', state: undefined, lastActivityAt: recent }),
+      h.add('blocked', { state: 'blocked', lastActivityAt: recent }),
+      h.add('working', { state: 'working', status: 'idle', lastActivityAt: recent }, {}),
+    ];
+    await h.poll(sessions);
+    expect(h.calls).toHaveLength(0);
+    h.clock.now += SECOND;
+    await h.poll(sessions);
+    await tick();
+    expect(h.calls).toHaveLength(2);
   });
 });
 
