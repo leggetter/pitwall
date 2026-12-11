@@ -15,7 +15,7 @@ import { ConversationCursorError, readConversationPage, RelayAddressBook, type C
 import { createEndedScanner, type EndedScanner, type EndedSession } from './ended.js';
 import { oneLine } from './exec.js';
 import { createGroupResolver, groupLabel, type GroupResolver } from './grouping.js';
-import { listingWaitsOnReply } from '../shared/handoff.js';
+import { clearVerdict } from '../shared/handoff.js';
 import { createJobReader, type JobNeeds, type JobReader, type JobState, type JobText } from './jobs.js';
 import { inspectCwd, matchRoot, resolveRoots, type Realpath } from './roots.js';
 import { createSubagentTracker, isSafeAgentId, type SubagentLabels, type SubagentTracker } from './subagents.js';
@@ -542,11 +542,19 @@ async function poll(
       ...(job === undefined ? {} : { job }),
       ...(restartedAtMs === undefined ? {} : { restartedAtMs }),
     });
-    // W254: a blocked job waits on its reply, not a dialog, when the listing and its state.json both say so.
-    if (summary.alive && listingWaitsOnReply(row) && state?.replyWait?.(row.sessionId) === 'reply') summary.waitsOnReply = true;
-    // W232: the tasks a running job still runs, so the hand-off's card can say why Clear and continue waits.
-    const tasks = summary.alive && row.kind === 'background' ? state?.tasks?.(row.sessionId) : undefined;
-    if (tasks !== undefined) summary.jobTasks = tasks;
+    // W232, W254: whether Clear and continue may type into a running job now, by the server's rule, and the
+    // tasks it still runs, so the hand-off's card can say why it waits. The server reads both again on the click.
+    if (summary.alive && row.kind === 'background') {
+      summary.clearVerdict = clearVerdict({
+        state: row.state,
+        status: row.status,
+        waitingFor: row.waitingFor,
+        replyWait: state?.replyWait?.(row.sessionId) ?? 'unknown',
+        inFlight: state?.inFlight?.(row.sessionId) ?? 'unknown',
+      });
+      const tasks = state?.tasks?.(row.sessionId);
+      if (tasks !== undefined) summary.jobTasks = tasks;
+    }
     if (row.sessionId !== listedRow.sessionId) summary.listedSessionId = listedRow.sessionId;
     // A prompt since the restart ends its wait for good, even if the transcript can't be read later.
     if (restartedAtMs !== undefined && !restartHolds(restartedAtMs, transcript)) restarts.delete(row.sessionId);

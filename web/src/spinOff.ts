@@ -239,7 +239,7 @@ export const leadStateOf = (session: Pick<SessionSummary, 'lead' | 'workerOf'> |
 /**
  * Whether the card for `session`'s proposal offers Clear and continue: it's that session's own hand-off (its
  * prompt starts with "Continues session <its id>."), and the session is a running background job. Whether
- * the button is on now is clearWaitReason()'s: a job that is working, runs a task or sits at a dialog shows
+ * the button is on now is clearWaitReason()'s, from the snapshot's clearVerdict: a job that is working, runs a task or sits at a dialog shows
  * it off, with the reason (W232). The server checks all of it again, from its own snapshot, a fresh listing
  * and the job's state.json.
  */
@@ -248,48 +248,54 @@ export function canClearAndContinue(session: SessionSummary, spinOff: SpinOff): 
 }
 
 /**
- * Why Clear and continue can't type into `session` now, or undefined when it can (W232): the server's rule,
- * from the snapshot. It types only into a job that is done and idle, or blocked on its reply, not at a dialog
- * (W254, the snapshot's waitsOnReply), and with no task running or queued (a Monitor, a background shell, an
- * artifact watch), which could start a turn while pitwall types.
+ * Why Clear and continue can't type into `session` now, or undefined when it can (W232): the snapshot's
+ * clearVerdict, the server's own rule (clearVerdict() in src/shared/handoff.ts), in words, with the tasks it
+ * still runs from jobTasks. A snapshot with no verdict is taken as one pitwall can't confirm.
  */
-export function clearWaitReason(session: Pick<SessionSummary, 'state' | 'status' | 'waitingFor' | 'waitsOnReply' | 'jobTasks'>): string | undefined {
+export function clearWaitReason(session: Pick<SessionSummary, 'state' | 'status' | 'clearVerdict' | 'jobTasks'>): string | undefined {
   const tasks = session.jobTasks;
-  if (tasks !== undefined && tasks.turnEnded === true) return `Turn ended; still running: ${jobTasksText(tasks)}.`;
-  if (session.state === 'working') return tasks === undefined ? 'The job is working.' : `The job is working; it also runs ${jobTasksText(tasks)}.`;
-  if (tasks !== undefined) return `The job still runs ${jobTasksText(tasks)}.`;
-  if (session.state === 'done' && session.status === 'idle') return undefined;
-  if (session.state === 'blocked') {
-    if (session.waitsOnReply === true) return undefined;
-    if (session.status === 'waiting' || session.waitingFor !== undefined) return 'The job is at a prompt or dialog: answer it in the job first.';
-    if (session.status === 'busy') return 'The job is waiting for you but still runs a task.';
-    return 'pitwall can’t confirm the job is at its input box, not a dialog.';
+  switch (session.clearVerdict ?? 'unconfirmed') {
+    case 'ok':
+      return undefined;
+    case 'tasks':
+      if (tasks === undefined) return session.state === 'blocked' ? 'The job is waiting for you, but it still runs a task.' : 'The job still runs a task, such as a Monitor.';
+      return tasks.turnEnded === true ? `The job’s turn has ended, but it ${jobTasksText(tasks)}.` : `The job ${jobTasksText(tasks)}.`;
+    case 'working':
+      return 'The job is working on a turn.';
+    case 'dialog':
+      return 'The job is waiting for you at a prompt or dialog, so answer it in the job first.';
+    case 'unconfirmed':
+      return 'pitwall can’t confirm that the job is idle and at its input box.';
+    case 'not-idle':
+      return `The job isn’t idle: Claude Code lists it as ${session.state ?? 'no state'} and ${session.status ?? 'no status'}.`;
   }
-  return session.state === undefined ? 'pitwall can’t tell whether the job is idle.' : `The job isn’t idle (${session.state}).`;
 }
 
 /** Under a disabled Clear and continue (W232): the reason, then what to do. */
-export const clearWaitNote = (reason: string): string => `${reason} Clear and continue works once the job is idle; Start new session… starts a separate session now.`;
+export const clearWaitNote = (reason: string): string => `${reason} Clear and continue works once the job is idle or waiting on your reply; Start new session… starts a separate session now.`;
 
 /**
- * A job's tasks in words (W232): "1 monitor, 1 artifact watch" when there is one kind per task, else the count
- * and the kinds, "3 tasks (monitor, background shell)", and any queued ones.
+ * What a job's tasks keep it doing, as the rest of a sentence that starts "The job" (W232): "still runs 1 monitor
+ * and 1 artifact watch" when there is one kind per task, else the count and the kinds, "still runs 3 tasks
+ * (monitor, background shell)", and any queued ones, "and has 2 tasks queued", or alone, "has 1 task queued".
  */
 export function jobTasksText(tasks: JobTasks): string {
   const words = (kind: string) => kind.replace(/_/g, ' ');
   const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : /(s|sh|ch|x)$/.test(noun) ? 'es' : 's'}`;
-  let text: string;
+  const and = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+  let running = '';
   if (tasks.running > 0 && tasks.kinds.length === tasks.running) {
     const counts = new Map<string, number>();
     for (const kind of tasks.kinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-    text = [...counts].map(([kind, n]) => plural(n, words(kind))).join(', ');
-  } else {
+    running = and([...counts].map(([kind, n]) => plural(n, words(kind))));
+  } else if (tasks.running > 0) {
     const kinds = [...new Set(tasks.kinds)].map(words);
-    text = tasks.running > 0 ? `${plural(tasks.running, 'task')}${kinds.length > 0 ? ` (${kinds.join(', ')})` : ''}` : '';
+    running = `${plural(tasks.running, 'task')}${kinds.length > 0 ? ` (${kinds.join(', ')})` : ''}`;
   }
   const queued = tasks.queued ?? 0;
-  if (queued > 0) text = text === '' ? `${plural(queued, 'queued task')}` : `${text}, ${queued} queued`;
-  return text;
+  const waiting = queued > 0 ? `has ${plural(queued, 'task')} queued` : '';
+  if (running === '') return waiting;
+  return waiting === '' ? `still runs ${running}` : `still runs ${running} and ${waiting}`;
 }
 
 /** Whether `session` is a running background job, the one kind Clear and continue can type into (W168). */

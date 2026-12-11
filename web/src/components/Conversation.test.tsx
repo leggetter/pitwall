@@ -1233,7 +1233,7 @@ describe('Conversation: spin-off blocks', () => {
   describe('a continuation (W217)', () => {
     const prompt = `Continues session ${SID}.\n\nRead NOW.md`;
     // Done and idle, so Clear and continue is on (W232).
-    const job: Partial<SessionSummary> = { kind: 'background', shortId: 'c7c7c7c7', alive: true, state: 'done', status: 'idle', cwd: '/home/dev/oss/demo-app' };
+    const job: Partial<SessionSummary> = { kind: 'background', shortId: 'c7c7c7c7', alive: true, state: 'done', status: 'idle', clearVerdict: 'ok', cwd: '/home/dev/oss/demo-app' };
     const handoffBlock = (key = KEY) => withBlocks(2, [fenced('x')], [proposal(key, prompt, {}, 'x')]);
     const current = (key = KEY): Partial<SessionSummary> => ({ ...job, spinOff: { kind: 'proposal', key, folder: '/home/dev/oss/demo-app', prompt } });
     const buttons = (view: { body: HTMLElement }) => [...view.body.querySelectorAll('.spin-off-block .approval-actions button')].map((b) => b.textContent?.trim());
@@ -1256,10 +1256,10 @@ describe('Conversation: spin-off blocks', () => {
     });
 
     it('while the job is busy, Clear and continue is off with why, Start new session… stays on, and a click sends nothing (W232)', async () => {
-      const view = await viewWith([handoffBlock()], { ...current(), state: 'working', status: 'busy', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } });
+      const view = await viewWith([handoffBlock()], { ...current(), state: 'working', status: 'busy', clearVerdict: 'tasks', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } });
       expect(buttons(view)).toEqual(['Clear and continue', 'Start new session…']);
       const note = view.body.querySelector('.spin-off-block [data-clear-wait]');
-      expect(note?.textContent).toMatch(/^Turn ended; still running: 1 monitor\. /);
+      expect(note?.textContent).toMatch(/^The job’s turn has ended, but it still runs 1 monitor\. /);
       const clear = within(view.body).getByRole('button', { name: /Clear and continue/ });
       expect(clear.getAttribute('aria-disabled')).toBe('true');
       expect(clear.getAttribute('aria-describedby')).toBe(note?.id);

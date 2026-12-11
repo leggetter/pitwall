@@ -1818,6 +1818,10 @@ describe("the indexer with real transcripts and job files (W69)", () => {
     expect(byId.get(ids.monitor)?.jobTasks).toEqual({ running: 1, kinds: ['monitor'], turnEnded: true });
     expect(byId.get(ids.asks)?.jobTasks).toBeUndefined();
     expect(byId.get(ids.older)?.jobTasks).toBeUndefined();
+    // W232's review: the server's rule reaches the summary as clearVerdict, for a running job only.
+    expect(byId.get(ids.monitor)?.clearVerdict).toBe('tasks');
+    expect(byId.get(ids.mismatched)?.clearVerdict).toBe('unconfirmed');
+    expect(byId.get(ids.older)?.clearVerdict).toBeUndefined();
     // Needs you first, by activity; the blocked job that asks nothing sorts as idle, last.
     expect(snapshot.groups[0]?.sessions.map((s) => s.sessionId)).toEqual([ids.older, ids.mismatched, ids.asks, ids.monitor, ids.placeholder]);
   });

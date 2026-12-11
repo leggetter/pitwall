@@ -284,7 +284,7 @@ const part: Part = {
       const busy = await look();
       const clear = busy.buttons.find((b) => b.text === 'Clear and continue');
       const start = busy.buttons.find((b) => b.text === 'Start new session…');
-      t.expect(busy.wait?.startsWith('Turn ended; still running: 1 monitor, 1 artifact watch.') === true, 'the card says the turn ended and what still runs', busy);
+      t.expect(busy.wait?.startsWith('The job’s turn has ended, but it still runs 1 monitor and 1 artifact watch.') === true, 'the card says the turn ended and what still runs', busy);
       t.expect(clear?.off === true && clear.describedBy === busy.waitId, 'Clear and continue is off, described by the reason', busy);
       t.expect(start?.off === false, 'Start new session… stays on', busy);
       t.expect(busy.left >= 0 && busy.right <= t.viewport.width, 'inside the window', busy);

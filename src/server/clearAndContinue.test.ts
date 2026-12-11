@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { AgentRow, AgentsResult } from '../index/agents.js';
 import type { ReplyWait } from '../index/jobs.js';
+import type { InFlight } from '../shared/handoff.js';
 import { clearAndContinuePath, continuedPath, type ClearAndContinueResult, type ContinuedResult, type IndexSnapshot, type SessionSummary, type SpinOff } from '../shared/protocol.js';
 import { continuesLine } from '../shared/handoff.js';
 import { CLEAR_TIMINGS, createClearAndContinue, registerClearAndContinue, typedPromptProblem, type ClearAndContinue } from './clearAndContinue.js';
@@ -45,7 +46,7 @@ interface Setup {
   listing: { value: () => AgentsResult };
 }
 
-function setup(options: { listing?: () => AgentsResult; bracketed?: boolean; script?: (pty: FakePty) => void; throwOnSpawn?: boolean; replyWait?: { value: () => ReplyWait } } = {}): Setup {
+function setup(options: { listing?: () => AgentsResult; bracketed?: boolean; script?: (pty: FakePty) => void; throwOnSpawn?: boolean; replyWait?: { value: () => ReplyWait }; inFlight?: { value: () => InFlight } } = {}): Setup {
   const ptys: FakePty[] = [];
   const spawned: Array<{ file: string; args: string[] }> = [];
   const listing = { value: options.listing ?? (() => ({ ok: true, rows: [row()] }) as AgentsResult) };
@@ -60,8 +61,10 @@ function setup(options: { listing?: () => AgentsResult; bracketed?: boolean; scr
   };
   const lineage = new LineageStore();
   // W254: never the real jobs folder; 'unknown' unless a test says what the job's state.json says.
+  // W232: no task running unless a test says one is.
   const replyWait = options.replyWait ?? { value: (): ReplyWait => 'unknown' };
-  const runner = createClearAndContinue({ spawnPty, token: 't', env: {}, agents: { list: async () => listing.value() }, lineage, replyWait: async () => replyWait.value(), timings: FAST });
+  const inFlight = options.inFlight ?? { value: (): InFlight => 'none' };
+  const runner = createClearAndContinue({ spawnPty, token: 't', env: {}, agents: { list: async () => listing.value() }, lineage, jobState: async () => ({ replyWait: replyWait.value(), inFlight: inFlight.value() }), timings: FAST });
   return { runner, ptys, spawned, lineage, listing };
 }
 
@@ -185,6 +188,45 @@ describe('the typing sequence', () => {
       expect((result as { error: string }).error).toMatch(pattern);
       expect(s.ptys).toEqual([]);
     }
+  });
+
+  // W232's review: Claude Code lists a job whose turn ended as done and idle while a Monitor still runs, and the
+  // Monitor can start a turn while pitwall types, so its state.json must say nothing is in flight.
+  describe('a done and idle job with a task in flight (W232)', () => {
+    it('refuses before any key when state.json says a task runs or is queued', async () => {
+      const s = setup({ inFlight: { value: () => 'some' } });
+      const result = await s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect((result as { error: string }).error).toMatch(/still runs a task.*Nothing was typed/);
+      expect(s.ptys).toEqual([]);
+    });
+
+    it('refuses before any key when state.json is unreadable, or its read fails', async () => {
+      for (const value of [(): InFlight => 'unknown', (): InFlight => { throw new Error('EACCES'); }]) {
+        const s = setup({ inFlight: { value } });
+        const result = await s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+        expect(result).toMatchObject({ ok: false, status: 409 });
+        expect((result as { error: string }).error).toMatch(/couldn’t confirm.*no task is running.*Nothing was typed/);
+        expect(s.ptys).toEqual([]);
+      }
+    });
+
+    it('types no Enter when a task starts between /clear and its Enter', async () => {
+      const tasks = { value: (): InFlight => 'none' };
+      const s = setup({ inFlight: tasks });
+      const run = s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+      const arm = setInterval(() => {
+        const pty = s.ptys[0];
+        if (pty === undefined) return;
+        pty.onWrite = (d) => {
+          if (d === '/clear') tasks.value = () => 'some';
+        };
+        clearInterval(arm);
+      }, 0);
+      const result = await run;
+      expect(result).toMatchObject({ ok: false, status: 409, typed: true });
+      expect(s.ptys[0]!.writes).toEqual(['/clear']);
+    });
   });
 
   describe('a job blocked on its reply (W254)', () => {

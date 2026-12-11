@@ -37,7 +37,7 @@ const proposal = (prompt: string): SpinOff => ({ kind: 'proposal', key: KEY, fol
 const NEW_JOB = { shortId: 'cc168', name: 'next-item' } as const;
 
 const asker = (kind: 'background' | 'interactive', spinOff: SpinOff): SessionSummary =>
-  session({ sessionId: ASKER_ID, name: 'export-work', cwd: DEMO, kind, ...(kind === 'background' ? { shortId: 'ab168', state: 'done' as const } : {}), spinOff });
+  session({ sessionId: ASKER_ID, name: 'export-work', cwd: DEMO, kind, ...(kind === 'background' ? { shortId: 'ab168', state: 'done' as const, clearVerdict: 'ok' as const } : {}), spinOff });
 
 const snap = (kind: 'background' | 'interactive' = 'background', spinOff: SpinOff = proposal(HANDOFF)): IndexSnapshot =>
   snapshot([group({ key: DEMO, label: 'demo-app', root: ROOT, sessions: [asker(kind, spinOff)] })], { roots: [ROOT] });
@@ -69,14 +69,15 @@ function renderAppShell(server = fakeServer(), first: IndexSnapshot = snap(), st
   const api = createApiClient({ apiKey: 'k'.repeat(43), fetch: server.fetch });
   const navigation = memoryNavigation('?view=needs-you');
   const attach: AttachEnv = { token: 'pitwall-test-token-0123456789abcdefghijklmnop', createSocket: fakeSockets().factory, host: '127.0.0.1:4517' };
-  render(
+  const tree = (snapshot: IndexSnapshot) => (
     <ApiContext.Provider value={api}>
       <AttachContext.Provider value={attach}>
-        <AppShell view={{ state: 'live', snapshot: first }} navigation={navigation} storage={storage} />
+        <AppShell view={{ state: 'live', snapshot }} navigation={navigation} storage={storage} />
       </AttachContext.Provider>
-    </ApiContext.Provider>,
+    </ApiContext.Provider>
   );
-  return { storage };
+  const view = render(tree(first));
+  return { storage, rerender: (next: IndexSnapshot) => view.rerender(tree(next)) };
 }
 
 const cards = () => [...document.querySelectorAll<HTMLElement>('li.spin-off-card')];
@@ -192,9 +193,9 @@ describe('a hand-off’s card while the job is busy (W232)', () => {
 
   it('shows Clear and continue off, says the turn ended and what still runs, and sends nothing on a click', () => {
     const server = fakeServer();
-    renderAppShell(server, busySnap({ state: 'working', status: 'busy', jobTasks: { running: 2, kinds: ['monitor', 'artifact_watch'], turnEnded: true } }));
+    renderAppShell(server, busySnap({ state: 'working', status: 'busy', clearVerdict: 'tasks', jobTasks: { running: 2, kinds: ['monitor', 'artifact_watch'], turnEnded: true } }));
     const note = card().querySelector('[data-clear-wait]');
-    expect(note?.textContent).toMatch(/^Turn ended; still running: 1 monitor, 1 artifact watch\. Clear and continue works once the job is idle; Start new session… starts a separate session now\.$/);
+    expect(note?.textContent).toBe('The job’s turn has ended, but it still runs 1 monitor and 1 artifact watch. Clear and continue works once the job is idle or waiting on your reply; Start new session… starts a separate session now.');
     expect(clearButton().getAttribute('aria-disabled')).toBe('true');
     expect(clearButton().getAttribute('aria-describedby')).toBe(note?.id);
     fireEvent.click(clearButton());
@@ -204,13 +205,35 @@ describe('a hand-off’s card while the job is busy (W232)', () => {
   });
 
   it('says why for a job at a dialog, and turns it on once the job is idle', () => {
-    renderAppShell(fakeServer(), busySnap({ state: 'blocked', status: 'waiting', waitingFor: 'permission prompt' }));
+    renderAppShell(fakeServer(), busySnap({ state: 'blocked', status: 'waiting', waitingFor: 'permission prompt', clearVerdict: 'dialog' }));
     expect(card().querySelector('[data-clear-wait]')?.textContent).toMatch(/prompt or dialog/);
     expect(clearButton().getAttribute('aria-disabled')).toBe('true');
     cleanup();
-    renderAppShell(fakeServer(), busySnap({ state: 'blocked', status: 'idle', waitsOnReply: true }));
+    renderAppShell(fakeServer(), busySnap({ state: 'blocked', status: 'idle', clearVerdict: 'ok' }));
     expect(card().querySelector('[data-clear-wait]')).toBeNull();
     expect(clearButton().getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('turns it off, saying pitwall can’t confirm, when the snapshot has no verdict', () => {
+    renderAppShell(fakeServer(), busySnap({ state: 'done', status: 'idle', clearVerdict: undefined }));
+    expect(card().querySelector('[data-clear-wait]')?.textContent).toMatch(/^pitwall can’t confirm/);
+    expect(clearButton().getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('hides the reason while a click is clearing the job, as its own /clear changes its state (W232’s review)', async () => {
+    const server = fakeServer();
+    let finish: () => void = () => {};
+    const held = vi.fn<FetchLike>(async (url, init) => {
+      if (init.method === 'POST' && url === clearAndContinuePath(ASKER_ID)) await new Promise<void>((resolve) => (finish = resolve));
+      return server.fetch(url, init);
+    });
+    const { rerender } = renderAppShell({ ...server, fetch: held }, busySnap({ state: 'done', status: 'idle', clearVerdict: 'ok' }));
+    fireEvent.click(clearButton());
+    await waitFor(() => expect(held.mock.calls.some(([url]) => url === clearAndContinuePath(ASKER_ID))).toBe(true));
+    rerender(busySnap({ state: 'working', status: 'busy', clearVerdict: 'working' }));
+    within(card()).getByRole('button', { name: /Clearing/ });
+    expect(card().querySelector('[data-clear-wait]')).toBeNull();
+    finish();
   });
 });
 

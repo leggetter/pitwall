@@ -65,6 +65,8 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
   const from = plainText(session.name);
   const handoff = isHandoffProposal(session, spinOff);
   const canClear = handoff && current === true && continuable === true && !endsWithBackslash(spinOff.prompt) && onCleared !== undefined && settled?.how !== 'started';
+  // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
+  const waitShown = clearWait !== undefined && !clearing;
   const parts = visibleParts(spinOff.prompt);
   const notes = [overflowing ? lengthNote(spinOff.prompt) : undefined, hiddenNote(parts), ...typedPromptNotes(spinOff.prompt)].filter((note) => note !== undefined);
 
@@ -107,7 +109,7 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
           {SPIN_OFF_FOLDER_NOTE} It runs in <bdi className="approval-folder">{visibleString(jobFolder ?? '')}</bdi>.
         </p>
       )}
-      {canClear && clearWait !== undefined && (
+      {canClear && waitShown && (
         <p className="approval-note" id={ids.wait} data-clear-wait>
           {clearWaitNote(clearWait)}
         </p>
@@ -160,7 +162,7 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
         ) : (
           <>
             {canClear && (
-              <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy || clearWait !== undefined} aria-describedby={clearWait === undefined ? undefined : ids.wait} onClick={() => void clear()}>
+              <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy || waitShown} aria-describedby={waitShown ? ids.wait : undefined} onClick={() => void clear()}>
                 Clear and continue
               </Button>
             )}

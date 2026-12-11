@@ -34,14 +34,19 @@
 // the listing (blocked, idle, no waitingFor: listingWaitsOnReply()) and the job's state.json, through the
 // jobs adapter (readReplyWait(): 'reply'). A permission prompt or another dialog, a running task, or a
 // file that can't be read refuses. Bracketed paste is no help here: spike 025 saw it on at a dialog too.
+//
+// A done and idle job is typed into only when its state.json says no task runs or is queued (W232's
+// review): Claude Code lists a job whose turn ended as idle while a Monitor still runs, and the Monitor can
+// start a turn while pitwall types. The rule is clearVerdict() in src/shared/handoff.ts, which the index
+// also puts on the snapshot for the hand-off's card.
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { AgentRow, AgentsSource } from '../index/agents.js';
 import { isRecord } from '../index/guards.js';
-import { readReplyWait, type ReplyWait } from '../index/jobs.js';
-import { isOwnHandoff, listingWaitsOnReply, typedPromptProblem } from '../shared/handoff.js';
+import { readJobClearState, type JobClearState } from '../index/jobs.js';
+import { clearVerdict, isOwnHandoff, listingWaitsOnReply, typedPromptProblem } from '../shared/handoff.js';
 import {
   clearAndContinuePath,
   continuedPath,
@@ -119,8 +124,11 @@ export interface ClearAndContinueOptions {
   agents: Pick<AgentsSource, 'list'>;
   /** Where the clear is recorded (W167): the same store the listing's diff writes. */
   lineage?: Pick<LineageStore, 'record'>;
-  /** What a blocked job waits on (W254), from its state.json. Default readReplyWait() on Claude Code's jobs folder. */
-  replyWait?: (shortId: string, sessionId: string) => Promise<ReplyWait>;
+  /**
+   * What a blocked job waits on (W254) and whether a task runs (W232), from one read of its state.json.
+   * Default readJobClearState() on Claude Code's jobs folder.
+   */
+  jobState?: (shortId: string, sessionId: string) => Promise<JobClearState>;
   timings?: Partial<ClearTimings>;
   /** Tests pass a fake clock and sleep. Defaults: Date.now and setTimeout. */
   now?: () => number;
@@ -138,7 +146,7 @@ export { typedPromptProblem };
 export function createClearAndContinue(options: ClearAndContinueOptions): ClearAndContinue {
   const timings: ClearTimings = { ...CLEAR_TIMINGS, ...options.timings };
   const claudeBin = options.claudeBin ?? 'claude';
-  const replyWait = options.replyWait ?? ((shortId: string, sessionId: string) => readReplyWait(shortId, sessionId));
+  const jobState = options.jobState ?? ((shortId: string, sessionId: string) => readJobClearState(shortId, sessionId));
   const now = options.now ?? Date.now;
   const baseSleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   /** A sleep that ends early on close() and then stops the run. */
@@ -168,19 +176,29 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
   };
 
   /**
-   * Why pitwall won't type into `row` now, or undefined when it may: an allowlist of state done with
-   * status idle, or blocked waiting on its reply (W254), which the job's state.json must confirm. A
-   * missing or unknown state, a turn, a dialog, a running task and a failed job all refuse.
+   * Why pitwall won't type into `row` now, or undefined when it may: clearVerdict(), from the listing row and
+   * one fresh read of the job's state.json. An allowlist: done and idle, or blocked waiting on its reply
+   * (W254), and either way no task running or queued (W232). A missing or unknown state, a turn, a dialog,
+   * a task, a file that can't be read and a failed job all refuse.
    */
   const notTypeable = async (row: AgentRow, shortId: string, sessionId: string): Promise<string | undefined> => {
-    if (row.state === 'done' && row.status === 'idle') return undefined;
-    if (listingWaitsOnReply(row)) {
-      const wait = await replyWait(shortId, sessionId).catch((): ReplyWait => 'unknown');
-      if (wait === 'reply') return undefined;
-      return wait === 'dialog' ? 'The job is waiting for you at a prompt or dialog, not its input box,' : 'The job is waiting for you, but pitwall couldn’t confirm it’s at its input box and not a dialog,';
+    const read = await jobState(shortId, sessionId).catch((): JobClearState => ({ replyWait: 'unknown', inFlight: 'unknown' }));
+    const verdict = clearVerdict({ state: row.state, status: row.status, waitingFor: row.waitingFor, ...read });
+    switch (verdict) {
+      case 'ok':
+        return undefined;
+      case 'working':
+        return 'The job is still working,';
+      case 'tasks':
+        return row.state === 'blocked' ? 'The job is waiting for you but still running a task that could start a turn,' : 'The job still runs a task, such as a Monitor, that could start a turn,';
+      case 'dialog':
+        return 'The job is waiting for you at a prompt or dialog, not its input box,';
+      case 'unconfirmed':
+        if (listingWaitsOnReply(row)) return 'The job is waiting for you, but pitwall couldn’t confirm it’s at its input box and not a dialog,';
+        return row.state === 'done' ? 'pitwall couldn’t confirm from the job’s state.json that no task is running,' : `The job is waiting for you (${row.status ?? 'no status'}),`;
+      case 'not-idle':
+        return `The job is not idle (${row.state ?? 'no state'}, ${row.status ?? 'no status'}),`;
     }
-    if (row.state === 'blocked') return row.status === 'busy' ? 'The job is waiting for you but still running a task that could start a turn,' : row.status === 'waiting' ? 'The job is waiting for you at a prompt or dialog, not its input box,' : `The job is waiting for you (${row.status ?? 'no status'}),`;
-    return row.state === 'working' ? 'The job is still working,' : `The job is not idle (${row.state ?? 'no state'}, ${row.status ?? 'no status'}),`;
   };
 
   /**

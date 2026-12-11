@@ -167,6 +167,8 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
   const canClear = canClearAndContinue(session, spinOff) && onCleared !== undefined;
   // W232: offered on a running job's own hand-off, but off, with the reason, until the job is idle.
   const clearWait = canClear ? clearWaitReason(session) : undefined;
+  // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
+  const waitShown = clearWait !== undefined && !clearing;
   // End session on the old interactive session is offered beside Start, never done for you (W168).
   const canEnd = handoff && session.kind === 'interactive' && session.alive && session.ended !== true && !session.stale;
   const parts = spinOff.kind === 'proposal' ? visibleParts(spinOff.prompt) : [];
@@ -189,7 +191,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
               {SPIN_OFF_FOLDER_NOTE} It runs in <bdi className="approval-folder">{visibleString(session.cwd)}</bdi>.
             </p>
           )}
-          {clearWait !== undefined && (
+          {waitShown && (
             <p className="approval-note" id={ids.wait} data-clear-wait>
               {clearWaitNote(clearWait)}
             </p>
@@ -235,7 +237,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
       {canEnd && <SessionConfirm actions={endActions} session={session} onReturnFocus={() => endButton.current?.focus()} />}
       <div className="approval-actions">
         {canClear && (
-          <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy || clearWait !== undefined} aria-describedby={clearWait === undefined ? undefined : ids.wait} onClick={() => void clear()}>
+          <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy || waitShown} aria-describedby={waitShown ? ids.wait : undefined} onClick={() => void clear()}>
             Clear and continue
           </Button>
         )}

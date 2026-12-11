@@ -27,6 +27,15 @@ export interface JobTasks {
   turnEnded?: true;
 }
 
+/**
+ * Whether Clear and continue may type into a running background job (W232, clearVerdict() in
+ * src/shared/handoff.ts): 'ok' when it may; otherwise why not. 'working', its turn runs; 'tasks', a task
+ * runs or is queued (a Monitor, a background shell, an artifact watch) that could start a turn while pitwall
+ * types; 'dialog', it waits at a permission prompt or another dialog, where a keystroke could answer it;
+ * 'unconfirmed', its `state.json` can't confirm the rest; 'not-idle', any other state, such as failed.
+ */
+export type ClearVerdict = 'ok' | 'working' | 'tasks' | 'dialog' | 'unconfirmed' | 'not-idle';
+
 /** A background session's lifecycle state. Interactive sessions don't have one. */
 export type BackgroundState = 'working' | 'blocked' | 'done' | 'failed' | 'stopped';
 
@@ -260,12 +269,11 @@ export interface SessionSummary {
   state?: BackgroundState;
   waitingFor?: WaitingFor;
   /**
-   * True for a running background job that is blocked on your reply, not at a dialog (W254, spike 025):
-   * the listing says blocked, idle and no waitingFor (listingWaitsOnReply()), and its `state.json` says
-   * the turn ended asking you something (readReplyWait()). Clear and continue is offered on a blocked
-   * job only then; the server reads both again before each keystroke.
+   * Whether Clear and continue may type into this running background job now, and if not, why (W232, W254):
+   * clearVerdict() in src/shared/handoff.ts, from the listing row and the job's `state.json`, the rule the
+   * server applies again, from fresh reads, before each keystroke group. Absent for any other session.
    */
-  waitsOnReply?: true;
+  clearVerdict?: ClearVerdict;
   /**
    * The tasks a running background job still runs or has queued (W232), from its `state.json`, fail-soft:
    * absent when none do or the file can't say. The hand-off's card says why Clear and continue waits with it.

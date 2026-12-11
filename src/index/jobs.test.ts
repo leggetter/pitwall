@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/p
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, DETAIL_MAX, INTENT_MAX, JOB_FILE_MAX_BYTES, jobStateOf, jobTextOf, JOB_KINDS_MAX, latestSessionIdOf, NEEDS_MAX, needsText, onlyPrOf, parseJobSessionIds, parseJobState, parseJobTasks, parseReplyWait, parseSavedPermission, prsOf, readJobSessionIds, readReplyWait, readSavedPermission } from './jobs.js';
+import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, DETAIL_MAX, INTENT_MAX, JOB_FILE_MAX_BYTES, jobStateOf, jobTextOf, JOB_KINDS_MAX, latestSessionIdOf, NEEDS_MAX, needsText, onlyPrOf, parseJobClearState, parseJobSessionIds, parseJobState, parseJobTasks, parseReplyWait, parseSavedPermission, prsOf, readJobSessionIds, readReplyWait, readSavedPermission } from './jobs.js';
 
 // Synthetic job folders, shaped like Claude Code 2.1.311's `~/.claude/jobs/<shortId>/state.json`
 // (spike 007, finding 1). Made up: never a real job's file.
@@ -75,6 +75,23 @@ describe('parseReplyWait', () => {
 });
 
 // W232: the tasks a job still runs, from inFlight and tempo, read fail-soft. Made-up values.
+describe('parseJobClearState', () => {
+  it('reads what a blocked job waits on and whether a task runs, from one parse (W232)', () => {
+    expect(parseJobClearState(state({ state: 'done', tempo: 'idle' }), SID)).toEqual({ replyWait: 'unknown', inFlight: 'none' });
+    expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: { tasks: 0, queued: 0 } }), SID).inFlight).toBe('none');
+    expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: { tasks: 1, kinds: ['monitor'] } }), SID).inFlight).toBe('some');
+    expect(parseJobClearState(state({ state: 'done', inFlight: { tasks: 0, queued: 2 } }), SID).inFlight).toBe('some');
+    expect(parseJobClearState(state({ state: 'blocked', tempo: 'blocked', needsAsk: {} }), SID)).toEqual({ replyWait: 'reply', inFlight: 'none' });
+  });
+  it('is unknown for both when the file can\'t say: unparsable, another session\'s, or an odd inFlight', () => {
+    expect(parseJobClearState('{', SID)).toEqual({ replyWait: 'unknown', inFlight: 'unknown' });
+    expect(parseJobClearState(state({ state: 'done' }), 'another-session').inFlight).toBe('unknown');
+    for (const inFlight of ['2', { tasks: -1 }, { tasks: 1.5 }, { tasks: '1' }, { tasks: 1, queued: 'x' }, []]) {
+      expect(parseJobClearState(state({ state: 'done', inFlight }), SID).inFlight).toBe('unknown');
+    }
+  });
+});
+
 describe('parseJobTasks', () => {
   it('reads the count, the kinds and whether the turn ended, as W232 saw it', () => {
     expect(parseJobTasks(state({ state: 'working', tempo: 'idle', inFlight: { tasks: 2, kinds: ['monitor', 'artifact_watch'] } }), SID)).toEqual({ running: 2, kinds: ['monitor', 'artifact_watch'], turnEnded: true });
