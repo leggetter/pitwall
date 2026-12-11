@@ -1467,6 +1467,12 @@ export class World {
     if (session) this.#sessions.set(sessionId, { ...session, cwd });
   }
 
+  /** Until the next reset, the session has this name, as after /rename (W253). */
+  rename(sessionId: string, name: string): void {
+    const session = this.#sessions.get(sessionId);
+    if (session) this.#sessions.set(sessionId, { ...session, name });
+  }
+
   /**
    * Until the next reset, what the session needs changes (W88): a new question, a new line from Claude
    * Code, a prompt on screen or a new reason, any of which brings a session marked not needed now back

@@ -20,6 +20,8 @@ const CARET = `document.querySelector(${q(`.session-list button[aria-label="Work
 const LEAD_ROW = `${row(LEAD)}?.closest('li.session')`;
 const WORKERS = `document.querySelector('.session-list ul.lead-workers')`;
 const BRIEF_IN_DIALOG = `${DIALOG}?.querySelector('.worker-brief-text')`;
+const LINKED = `${DIALOG}?.querySelector('.report-to-linked')`;
+const REFUSED = `${DIALOG}?.querySelector('.tell-worker-refused')`;
 const POINTER = `document.querySelector('.session-list [data-lead-pointer]')`;
 const MENU_BUTTON = `${VIEW}?.querySelector('button[aria-label="Session actions"]')`;
 const ITEMS = `[...(${VIEW}?.querySelectorAll('[role="menu"] [role="menuitem"]') ?? [])].map((item) => item.textContent.trim())`;
@@ -141,6 +143,7 @@ const part: Part = {
         wide: ${DIALOG}.scrollWidth > ${DIALOG}.clientWidth + 1,
       }))()`);
       t.expectEqual(step.text, briefText(LEAD), 'the server’s paragraph, as it is');
+      t.expectEqual(await page.evaluate(`${LINKED}?.textContent`), `pitwall now lists ${NAMES.running} under ${LEAD}.`, 'the link is saved, said first (W253)');
       t.expectEqual([step.copy, step.send], [false, true], 'a running background session gets Send, not Copy message (W226)');
       t.expect(step.boxed === true, 'the paragraph sits in its quiet box');
       t.expect(step.wide === false, 'nothing overflows the dialog');
@@ -170,6 +173,52 @@ const part: Part = {
       await page.click('Done', dialogButton('Done'));
       await page.waitFor('the dialog to close', `!${DIALOG}`);
       await closeView();
+    });
+
+    await t.step('Report to… takes a lead named with an emoji, and names the character it can’t use, after saying the link is saved (W253)', async () => {
+      const reportFinished = async () => {
+        await openFromRow(t, NAMES.finished);
+        await page.click('Session actions', MENU_BUTTON);
+        await page.click('Report to…', menuItem('Report to…'));
+        await page.waitFor('the dialog', `${dialogName} === 'Report to a lead'`);
+        await page.click('Report to lead', dialogButton('Report to lead'));
+        await page.waitFor('the second step', `${dialogName} === 'Tell it where to report' && !!(${BRIEF_IN_DIALOG} || ${REFUSED})`);
+      };
+      const done = async () => {
+        await page.click('Done', dialogButton('Done'));
+        await page.waitFor('the dialog to close', `!${DIALOG}`);
+        await closeView();
+      };
+      const leadId = id(LEAD);
+      const starred = `${LEAD} ⭐`;
+      server.world.rename(leadId, starred);
+      server.broadcast();
+      await reportFinished();
+      t.expectEqual(await page.evaluate(`${BRIEF_IN_DIALOG}?.textContent`), briefText(starred), 'an emoji in the lead’s name: the paragraph, as it is');
+      t.expectEqual(await page.evaluate(`${LINKED}?.textContent`), `pitwall now lists ${NAMES.finished} under ${starred}.`, 'the link is saved, with the emoji');
+      await t.shot('tell-worker-emoji-lead');
+      await done();
+
+      const colon = `${LEAD}: main`;
+      server.world.rename(leadId, colon);
+      t.allow(new RegExp(`/api/sessions/${id(NAMES.finished)}/worker-brief$`), 'the 409 for a lead’s name with “:” this step asks for');
+      server.broadcast();
+      await reportFinished();
+      const shown = await page.evaluate<Record<string, unknown>>(`(() => ({
+        linked: ${LINKED}?.textContent,
+        refused: ${REFUSED}?.textContent,
+        order: !!${LINKED} && !!${REFUSED} && !!(${LINKED}.compareDocumentPosition(${REFUSED}) & Node.DOCUMENT_POSITION_FOLLOWING),
+        brief: !!${BRIEF_IN_DIALOG},
+        send: !!${dialogButton('Send')},
+        wide: ${DIALOG}.scrollWidth > ${DIALOG}.clientWidth + 1,
+      }))()`);
+      t.expectEqual(shown.linked, `pitwall now lists ${NAMES.finished} under ${colon}.`, 'the link is saved, said first');
+      t.expect(String(shown.refused).includes('its name has “:” (U+003A)') && String(shown.refused).endsWith('Rename the lead with /rename, then run Report to… again.'), 'the refusal names “:” (U+003A) and says to /rename, then run Report to… again', String(shown.refused));
+      t.expectEqual([shown.order, shown.brief, shown.send, shown.wide], [true, false, false, false], 'confirmation above the refusal, no paragraph, no Send, nothing overflows');
+      await t.shot('tell-worker-named-character');
+      await done();
+      server.world.rename(leadId, LEAD);
+      server.broadcast();
     });
 
     await t.step('Report to… on an interactive session offers Send, which sends the paragraph through the relay', async () => {
