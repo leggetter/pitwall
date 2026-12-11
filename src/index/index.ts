@@ -15,7 +15,8 @@ import { ConversationCursorError, readConversationPage, RelayAddressBook, type C
 import { createEndedScanner, type EndedScanner, type EndedSession } from './ended.js';
 import { oneLine } from './exec.js';
 import { createGroupResolver, groupLabel, type GroupResolver } from './grouping.js';
-import { createJobReader, type JobNeeds, type JobReader, type JobState } from './jobs.js';
+import { listingWaitsOnReply } from '../shared/handoff.js';
+import { createJobReader, type JobNeeds, type JobReader, type JobState, type JobText } from './jobs.js';
 import { inspectCwd, matchRoot, resolveRoots, type Realpath } from './roots.js';
 import { createSubagentTracker, isSafeAgentId, type SubagentLabels, type SubagentTracker } from './subagents.js';
 import { buildGroups, isFinished, restartHolds, toSessionSummary, type PlacedSession } from './summaries.js';
@@ -87,6 +88,16 @@ export interface IndexerOptions {
   listing?: (result: Extract<AgentsResult, { ok: true }>) => void;
 }
 
+/** A session's own words the snapshot doesn't carry (W241), for the supervisor's search: untrusted text. */
+export interface SessionFindText {
+  /** The main transcript's first prompt. */
+  firstPrompt?: string;
+  /** A background job's first prompt, as its `state.json` keeps it across /clear. */
+  jobIntent?: string;
+  /** A background job's one-line status, from its `state.json`. */
+  jobStatus?: string;
+}
+
 export interface Indexer {
   /** The latest snapshot, or undefined before the first poll completes. */
   latest(): IndexSnapshot | undefined;
@@ -122,6 +133,18 @@ export interface Indexer {
    * page. Rejects with ConversationCursorError as conversation() does, and never for anything else.
    */
   subagentConversation(sessionId: string, agentId: string, before?: string): Promise<ConversationPage | undefined>;
+  /**
+   * A session in the latest snapshot's own words that the snapshot doesn't carry (W241), for the
+   * supervisor's search only, all untrusted: its main transcript's first prompt (the worked-in scanner's),
+   * and a background job's `intent` and `detail` (the job adapter's). Undefined for a session not
+   * listed. Optional, so a stand-in can leave it out. Never throws.
+   */
+  findText?(sessionId: string): SessionFindText | undefined;
+  /**
+   * Whether a session in the latest snapshot had transcript entries from `fromMs` to `toMs` (W241),
+   * to the worked-in scanner's ten minutes; undefined until it has been scanned. Never throws.
+   */
+  activeIn?(sessionId: string, fromMs: number, toMs: number): boolean | undefined;
   /**
    * Polls again as soon as it can: now, or straight after the poll that's running. For a change
    * pitwall made itself, such as resuming an ended session, so the snapshot shows it within a poll
@@ -232,6 +255,8 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
   let latest: IndexSnapshot | undefined;
   /** The last successful listing's rows, unfiltered (liveRows()). */
   let liveRows: readonly AgentRow[] | undefined;
+  /** Each listed background job's `intent` and `detail` (W241), by the session id it's shown under, from the latest poll. */
+  let jobTexts = new Map<string, JobText>();
   /** The session ids in `latest`: the only ones conversation() answers for. */
   let current = new Set<string>();
   /** Where the relay's messages came from, per transcript, for the conversation's 'to-pitwall' entries. */
@@ -252,8 +277,9 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
       let snapshot: IndexSnapshot;
       let facts: Map<string, SessionFacts> | undefined;
       let rows: readonly AgentRow[] | undefined;
+      let texts: Map<string, JobText> | undefined;
       try {
-        ({ snapshot, facts, rows } = await poll(options, deps, latest, restarts));
+        ({ snapshot, facts, rows, jobTexts: texts } = await poll(options, deps, latest, restarts));
       } catch (err) {
         // poll() handles every expected failure itself; this guards against bugs.
         const message = oneLine(err instanceof Error ? err.message : String(err));
@@ -275,6 +301,7 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
       }
       latest = snapshot;
       if (rows !== undefined) liveRows = rows;
+      if (texts !== undefined) jobTexts = texts;
       current = new Set(snapshot.groups.flatMap((group) => group.sessions.map((session) => session.sessionId)));
       relayBook?.retain(current);
       supervisorBook?.retain(current);
@@ -335,6 +362,28 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
         ...(supervisorBook === undefined ? {} : { supervisor: supervisorBook }),
         ...(subagents === undefined ? {} : { subagents }),
       });
+    },
+    findText(sessionId) {
+      if (!current.has(sessionId)) return undefined;
+      try {
+        const firstPrompt = deps.workedIn?.firstPrompt?.(sessionId);
+        const job = jobTexts.get(sessionId);
+        return {
+          ...(firstPrompt === undefined ? {} : { firstPrompt }),
+          ...(job?.intent === undefined ? {} : { jobIntent: job.intent }),
+          ...(job?.detail === undefined ? {} : { jobStatus: job.detail }),
+        };
+      } catch {
+        return undefined;
+      }
+    },
+    activeIn(sessionId, fromMs, toMs) {
+      if (!current.has(sessionId)) return undefined;
+      try {
+        return deps.workedIn?.activeIn?.(sessionId, fromMs, toMs);
+      } catch {
+        return undefined;
+      }
     },
     async subagents(sessionId) {
       if (!current.has(sessionId)) return undefined;
@@ -423,7 +472,7 @@ async function poll(
   deps: IndexerDeps,
   previous: IndexSnapshot | undefined,
   restarts: Map<string, number>,
-): Promise<{ snapshot: IndexSnapshot; facts?: Map<string, SessionFacts>; rows?: readonly AgentRow[] }> {
+): Promise<{ snapshot: IndexSnapshot; facts?: Map<string, SessionFacts>; rows?: readonly AgentRow[]; jobTexts?: Map<string, JobText> }> {
   const resolvedRoots = await resolveRoots(options.roots, deps.realpath);
   const result = await deps.agents.list();
   const nowMs = deps.now();
@@ -436,6 +485,7 @@ async function poll(
     return { snapshot: { generatedAt, roots: resolvedRoots, groups: previous?.groups ?? [], source } };
   }
   const facts = new Map<string, SessionFacts>();
+  const jobTexts = new Map<string, JobText>();
 
   // Every session `claude agents --all` lists, those left out below included, and those in rows
   // parseAgentRows() skipped, such as one with an unknown kind (W81): none of them has ended.
@@ -469,12 +519,15 @@ async function poll(
       })(),
     ]);
     const job = await readJob(deps, row, state);
+    if (state?.text !== undefined) jobTexts.set(row.sessionId, state.text);
     const restartedAtMs = restarts.get(row.sessionId);
     const summary = toSessionSummary(row, transcript, nowMs, {
       cwdMissing: missing,
       ...(job === undefined ? {} : { job }),
       ...(restartedAtMs === undefined ? {} : { restartedAtMs }),
     });
+    // W254: a blocked job waits on its reply, not a dialog, when the listing and its state.json both say so.
+    if (summary.alive && listingWaitsOnReply(row) && state?.replyWait?.(row.sessionId) === 'reply') summary.waitsOnReply = true;
     if (row.sessionId !== listedRow.sessionId) summary.listedSessionId = listedRow.sessionId;
     // A prompt since the restart ends its wait for good, even if the transcript can't be read later.
     if (restartedAtMs !== undefined && !restartHolds(restartedAtMs, transcript)) restarts.delete(row.sessionId);
@@ -499,7 +552,7 @@ async function poll(
 
   for (const id of facts.keys()) if (!keptIds.has(id)) facts.delete(id);
 
-  return { snapshot: { generatedAt, roots: resolvedRoots, groups: buildGroups(kept, deps.home), source: { ok: true } }, facts, rows: result.rows };
+  return { snapshot: { generatedAt, roots: resolvedRoots, groups: buildGroups(kept, deps.home), source: { ok: true } }, facts, rows: result.rows, jobTexts };
 }
 
 /** SessionFacts from a session's transcript file and what was read of it. */

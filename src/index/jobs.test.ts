@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/p
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, JOB_FILE_MAX_BYTES, NEEDS_MAX, needsText, onlyPrOf, latestSessionIdOf, parseJobState, prsOf, parseJobSessionIds, parseSavedPermission, readJobSessionIds, readSavedPermission } from './jobs.js';
+import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, DETAIL_MAX, INTENT_MAX, JOB_FILE_MAX_BYTES, jobStateOf, jobTextOf, latestSessionIdOf, NEEDS_MAX, needsText, onlyPrOf, parseJobSessionIds, parseJobState, parseReplyWait, parseSavedPermission, prsOf, readJobSessionIds, readReplyWait, readSavedPermission } from './jobs.js';
 
 // Synthetic job folders, shaped like Claude Code 2.1.311's `~/.claude/jobs/<shortId>/state.json`
 // (spike 007, finding 1). Made up: never a real job's file.
@@ -14,6 +14,65 @@ const SHORT = 'a6f62031';
 function state(fields: Record<string, unknown> = {}): string {
   return JSON.stringify({ sessionId: SID, state: 'blocked', tempo: 'blocked', detail: 'a made-up detail', ...fields });
 }
+
+// W254, spike 025: the shapes Claude Code 2.1.345 wrote for a turn that ended asking a question, a
+// permission prompt and an AskUserQuestion dialog. Made up values; only the fields replyWait() reads.
+describe('parseReplyWait', () => {
+  const ask = { needsAsk: { id: 'made-up-id', text: 'Red or blue?' } };
+  it('is reply for a turn that ended asking you something', () => {
+    expect(parseReplyWait(state(ask), SID)).toBe('reply');
+    expect(jobStateOf(state(ask)).replyWait?.(SID)).toBe('reply');
+  });
+  it('is dialog at a permission prompt or an AskUserQuestion dialog', () => {
+    expect(parseReplyWait(state({ state: 'working', needs: 'approve Bash: made-up' }), SID)).toBe('dialog');
+    expect(parseReplyWait(state({ state: 'working', block: { questions: [] }, needs: 'answer: made-up' }), SID)).toBe('dialog');
+    expect(parseReplyWait(state({ ...ask, block: { questions: [] } }), SID)).toBe('dialog');
+  });
+  it('is dialog when needs has a dialog prefix, even with the rest of a reply', () => {
+    expect(parseReplyWait(state({ ...ask, needs: 'approve Bash: made-up' }), SID)).toBe('dialog');
+    expect(parseReplyWait(state({ ...ask, needs: 'answer: made-up' }), SID)).toBe('dialog');
+    expect(parseReplyWait(state({ ...ask, needs: 'Red or blue?' }), SID)).toBe('reply');
+    expect(parseReplyWait(state({ ...ask, needs: 'approved the plan?' }), SID)).toBe('reply');
+  });
+  it('is reply only when no task is in flight or queued', () => {
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: 0 } }), SID)).toBe('reply');
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: 0, queued: 0 } }), SID)).toBe('reply');
+    expect(parseReplyWait(state({ ...ask, inFlight: null }), SID)).toBe('reply');
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: 3 } }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: 0, queued: 1 } }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: '0' } }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, inFlight: {} }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, inFlight: 'busy' }), SID)).toBe('unknown');
+  });
+  it('is unknown for anything else, another session, or a file that is not JSON', () => {
+    expect(parseReplyWait(state(), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, tempo: 'active' }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, state: 'done' }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ needsAsk: 'not an object' }), SID)).toBe('unknown');
+    expect(parseReplyWait(state(ask), '88888888-8888-4888-8888-888888888888')).toBe('unknown');
+    expect(parseReplyWait('{', SID)).toBe('unknown');
+    expect(jobStateOf('{').replyWait?.(SID)).toBe('unknown');
+  });
+  it('follows the latest session after /clear', () => {
+    const NEW = '99999999-9999-4999-8999-999999999999';
+    expect(parseReplyWait(state({ ...ask, resumeSessionId: NEW }), NEW)).toBe('reply');
+    expect(parseReplyWait(state({ ...ask, resumeSessionId: NEW }), SID)).toBe('unknown');
+  });
+  it('reads the file each time, and is unknown when it is missing', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'pitwall-test-reply-'));
+    try {
+      expect(await readReplyWait(SHORT, SID, { jobsDir: dir })).toBe('unknown');
+      await mkdir(path.join(dir, SHORT));
+      await writeFile(path.join(dir, SHORT, 'state.json'), state({ needsAsk: { id: 'x', text: 'y' } }));
+      expect(await readReplyWait(SHORT, SID, { jobsDir: dir })).toBe('reply');
+      await writeFile(path.join(dir, SHORT, 'state.json'), state({ state: 'working' }));
+      expect(await readReplyWait(SHORT, SID, { jobsDir: dir })).toBe('dialog');
+      expect(await readReplyWait('../x', SID, { jobsDir: dir })).toBe('unknown');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('parseJobState', () => {
   it("takes the job's needs line", () => {
@@ -474,5 +533,23 @@ describe('createJobReader().state() (W245)', () => {
     await writeFile(path.join(jobsDir, 'elsewhere.json'), state({ resumeSessionId: LATEST }));
     await symlink(path.join(jobsDir, 'elsewhere.json'), path.join(jobsDir, SHORT, 'state.json'));
     expect(await reader.state!(SHORT)).toBeUndefined();
+  });
+});
+
+describe('a job’s intent and status line (W241)', () => {
+  it('takes intent and detail as plain text, cut, and leaves them out when they aren’t strings', () => {
+    expect(jobTextOf({ intent: 'Reply to https://made-up.slack.com/archives/C0MADEUP1/p1765145000123456\n\u001b[31mnow', detail: ' Drafting\u202e the reply ' })).toEqual({
+      intent: 'Reply to https://made-up.slack.com/archives/C0MADEUP1/p1765145000123456 now',
+      detail: 'Drafting the reply',
+    });
+    expect(jobTextOf({ intent: 'x'.repeat(INTENT_MAX * 2), detail: 'y'.repeat(DETAIL_MAX * 2) })).toMatchObject({ intent: expect.stringMatching(new RegExp(`^.{1,${INTENT_MAX}}$`)) as unknown, detail: expect.stringMatching(new RegExp(`^.{1,${DETAIL_MAX}}$`)) as unknown });
+    expect(jobTextOf({ intent: 7, detail: null })).toBeUndefined();
+    expect(jobTextOf({ intent: '  ' })).toBeUndefined();
+    expect(jobTextOf('not a file')).toBeUndefined();
+    // On the parsed file, whatever session it names, and without making its needs unknown.
+    const state = jobStateOf(JSON.stringify({ sessionId: '11111111-1111-4111-8111-111111111111', needs: 'Say yes', intent: 'Do the thing', detail: 'Working' }));
+    expect(state.text).toEqual({ intent: 'Do the thing', detail: 'Working' });
+    expect(state.needs('11111111-1111-4111-8111-111111111111')).toMatchObject({ kind: 'needs', text: 'Say yes' });
+    expect(jobStateOf('{').text).toBeUndefined();
   });
 });

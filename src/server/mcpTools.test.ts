@@ -9,7 +9,10 @@ import { ConversationCursorError, readConversationPage } from '../index/conversa
 import { CONTEXT_LIMIT_DEFAULT, type ContextLimits, type ConversationEntry, type ConversationPage, type IndexSnapshot, type PullRequestList, type PullRequestSummary, type RunRate, type SessionRecap, type SessionSummary, type UsageSessionRow } from '../shared/protocol.js';
 import type { UsageReport } from '../usage/service.js';
 import {
+  ACTIVE_AT_SLACK_MS,
   ANSWER_MAX_CHARS,
+  linkWordOf,
+  queryWords,
   createSupervisorTools,
   decodeReadCursor,
   encodeReadCursor,
@@ -99,6 +102,8 @@ function tools(
     usageWaitMs?: number;
     lineage?: SupervisorToolSources['lineage'];
     reference?: SupervisorToolSources['reference'];
+    findText?: SupervisorToolSources['findText'];
+    activeIn?: SupervisorToolSources['activeIn'];
   } = {},
 ): Record<string, McpTool> {
   const snapshot = { ...snapshotOf(options.sessions ?? []), ...(options.contextLimits === undefined ? {} : { contextLimits: options.contextLimits }) };
@@ -113,6 +118,8 @@ function tools(
     ...(options.usageWaitMs === undefined ? {} : { usageWaitMs: options.usageWaitMs }),
     ...(options.lineage === undefined ? {} : { lineage: options.lineage }),
     ...(options.reference === undefined ? {} : { reference: options.reference }),
+    ...(options.findText === undefined ? {} : { findText: options.findText }),
+    ...(options.activeIn === undefined ? {} : { activeIn: options.activeIn }),
     ownSessionIds: () => new Set([OWN]),
     now: () => NOW,
   });
@@ -801,5 +808,128 @@ describe('pitwall_states (W178)', () => {
     expect((await call(tools({ reference: () => '# States' }).pitwall_states!)).text).toBe('# States');
     expect(await call(tools().pitwall_states!)).toMatchObject({ isError: true });
     expect(await call(tools({ reference: () => '# States' }).pitwall_states!, { x: 1 })).toMatchObject({ isError: true });
+  });
+});
+
+describe('list_sessions finds the session behind a piece of work (W241)', () => {
+  const A = 'aaaaaaaa-1111-4000-8000-000000000001';
+  const B = 'aaaaaaaa-2222-4000-8000-000000000002';
+  const C = 'cafe0123-3333-4000-8000-000000000003';
+  const SLACK = 'https://made-up.slack.com/archives/C0MADEUP1/p1765145000123456';
+  const rows = (json: Record<string, unknown>) => json.sessions as Record<string, unknown>[];
+
+  it('matches the first prompt, the latest prompt and a job’s own first prompt and status line, as untrusted text, and says which matched', async () => {
+    const made = tools({
+      sessions: [session(A, { kind: 'background' }), session(B, { lastUserPrompt: 'please rename the export button' }), session(C)],
+      findText: (id) => (id === A ? { firstPrompt: 'Read NOW.md', jobIntent: `Reply to the thread about the widget launch ${INJECTION}`, jobStatus: 'Drafting the widget reply' } : id === C ? { firstPrompt: 'Tidy the widget docs' } : undefined),
+    });
+    const intent = await call(made.list_sessions!, { query: 'thread widget' });
+    expect(rows(intent.json).map((each) => each.id)).toEqual([A]);
+    expect(rows(intent.json)[0]!.matchedIn).toEqual(['jobFirstPrompt', 'jobStatus']);
+    expect((await call(made.list_sessions!, { query: 'drafting' })).json.counts).toMatchObject({ matched: 1 });
+    expect(rows((await call(made.list_sessions!, { query: 'widget' })).json).map((each) => each.matchedIn)).toEqual([['jobFirstPrompt', 'jobStatus'], ['firstPrompt']]);
+    expect(rows((await call(made.list_sessions!, { query: 'rename export' })).json).map((each) => [each.id, each.matchedIn])).toEqual([[B, ['latestPrompt']]]);
+    // With detail, the first prompts and status line are shown, each under the name matchedIn uses, under untrusted only.
+    const detail = await call(made.list_sessions!, { query: 'drafting', detail: true });
+    expect(rows(detail.json)[0]!.untrusted).toMatchObject({ firstPrompt: 'Read NOW.md', jobFirstPrompt: expect.stringContaining(INJECTION) as unknown, jobStatus: 'Drafting the widget reply' });
+    expect(trustedStrings(detail.json).join('\n')).not.toContain(INJECTION);
+    expect(trustedStrings(detail.json).join('\n')).not.toContain('Drafting');
+  });
+
+  it('finds a Slack link pasted into a first prompt by the link, by a reply in its thread, and not by another message', async () => {
+    const made = tools({ sessions: [session(A), session(B)], findText: (id) => (id === A ? { jobIntent: `${SLACK} can you reply to this?` } : { firstPrompt: 'https://made-up.slack.com/archives/C0MADEUP1/p1765149999000001' }) });
+    const by = async (query: string) => rows((await call(made.list_sessions!, { query })).json).map((each) => each.id);
+    expect(await by(SLACK)).toEqual([A]);
+    expect(await by(`${SLACK}?thread_ts=1765145000.123456&cid=C0MADEUP1`)).toEqual([A]);
+    // A reply's own link names its thread by thread_ts.
+    expect(await by('https://made-up.slack.com/archives/C0MADEUP1/p1765146000000000?thread_ts=1765145000.123456&cid=C0MADEUP1')).toEqual([A]);
+    expect(await by('https://made-up.slack.com/archives/C0MADEUP1/p1765140000000000')).toEqual([]);
+    expect(await by(`<${SLACK}>`)).toEqual([A]);
+    // A link isn't cut with the free text: one whose thread_ts is past 200 characters keeps it.
+    const long = `${'word '.repeat(5)}https://made-up.slack.com/archives/C0MADEUP1/p1765146000000000?${'q=1&'.repeat(40)}thread_ts=1765145000.123456&cid=C0MADEUP1 ${'x'.repeat(300)}`;
+    expect(queryWords(long).find((word) => word.kind === 'link')).toMatchObject({ link: { slack: { channel: 'c0madeup1', times: ['p1765146000000000', 'p1765145000123456'] } } });
+    expect(queryWords(long).filter((word) => word.kind === 'text').map((word) => (word.kind === 'text' ? word.text : '')).join(' ').length).toBeLessThanOrEqual(200);
+  });
+
+  it('finds a GitHub link by its repo and number, and not a longer number', async () => {
+    const made = tools({ sessions: [session(A), session(B)], findText: (id) => (id === A ? { firstPrompt: 'Review made-up/repo#123 please' } : { firstPrompt: 'Review https://github.com/made-up/repo/pull/1234' }) });
+    const by = async (query: string) => rows((await call(made.list_sessions!, { query })).json).map((each) => each.id);
+    expect(await by('https://github.com/made-up/repo/pull/123')).toEqual([A]);
+    // A link to the PR's files has the same ids.
+    expect(await by('https://github.com/made-up/repo/pull/1234/files')).toEqual([B]);
+    expect(await by('https://github.com/made-up/repo/pull/12')).toEqual([]);
+    expect(await by('https://github.com/made-up/repo/pull/1234')).toEqual([B]);
+    expect(linkWordOf('not-a-link')).toBeUndefined();
+    // Not a longer repo name ending the same: bigacme/api#12 isn't acme/api#12.
+    const owners = tools({ sessions: [session(A), session(B), session(C)], findText: (id) => (id === A ? { firstPrompt: 'Review bigacme/api#12' } : id === B ? { firstPrompt: 'Review big-acme/api#12 and notgithub.com/acme/api/pull/12' } : { firstPrompt: '(acme/api#12) please' }) });
+    expect(rows((await call(owners.list_sessions!, { query: 'https://github.com/acme/api/pull/12' })).json).map((each) => each.id)).toEqual([C]);
+    expect(linkWordOf('ftp://made-up/x')).toBeUndefined();
+  });
+
+  it('looks an id up, in full or by its first 8 characters, finished ones included, and says when pitwall doesn’t list it or it’s ambiguous', async () => {
+    const LATER = 'dddddddd-4444-4000-8000-000000000004';
+    const EARLIER = 'eeeeeeee-5555-4000-8000-000000000005';
+    const line: LineageLine = { v: 1, at: new Date(NOW - 7_200_000).toISOString(), from: EARLIER, to: LATER, how: 'clear' };
+    const made = tools({
+      sessions: [session(A, { finished: true }), session(B), session(C), session(LATER, { listedSessionId: 'ffffffff-6666-4000-8000-000000000006' })],
+      lineage: { chain: (id) => (id === EARLIER ? { back: [], forward: [line] } : { back: [], forward: [] }) },
+    });
+    const full = await call(made.list_sessions!, { id: A.toUpperCase() });
+    expect(rows(full.json).map((each) => each.id)).toEqual([A]);
+    expect(full.json.idLookup).toEqual({ listed: true });
+    expect(rows((await call(made.list_sessions!, { id: 'cafe0123' })).json).map((each) => each.id)).toEqual([C]);
+    // The id claude agents lists a /clear'ed job under (W245) finds the row it is shown under.
+    expect(rows((await call(made.list_sessions!, { id: 'ffffffff' })).json).map((each) => each.id)).toEqual([LATER]);
+    const ambiguous = await call(made.list_sessions!, { id: 'aaaaaaaa' });
+    expect(ambiguous.json.idLookup).toMatchObject({ listed: true, ambiguous: true, ids: [A, B] });
+    const unknown = await call(made.list_sessions!, { id: '12345678-0000-4000-8000-000000000000' });
+    expect(unknown.json.idLookup).toMatchObject({ listed: false });
+    expect(rows(unknown.json)).toEqual([]);
+    expect((await call(made.list_sessions!, { id: EARLIER })).json.idLookup).toMatchObject({ listed: false, carriedOnBy: LATER });
+    // pitwall's own session is never listed, by id either.
+    expect((await call(made.list_sessions!, { id: OWN })).json.idLookup).toMatchObject({ listed: false });
+    expect(await call(made.list_sessions!, { id: 'abc' })).toMatchObject({ isError: true });
+    // Another filter that leaves it out says so.
+    expect((await call(made.list_sessions!, { id: B, needsYou: true })).json.idLookup).toMatchObject({ listed: true, note: expect.stringContaining('other filters') as unknown });
+  });
+
+  it('keeps the sessions active at a time, by their transcript entries, not only their newest, finished ones included', async () => {
+    const at = NOW - 2 * 86_400_000;
+    const span = { startedAt: new Date(at - 86_400_000).toISOString(), lastActivityAt: new Date(NOW - 60_000).toISOString() };
+    const asked: [string, number, number][] = [];
+    const made = tools({
+      sessions: [
+        session(A, { ...span, finished: true }),
+        session(B, span),
+        // Listed as started after the time, and its buckets have nothing in the window.
+        session(C, { startedAt: new Date(at + 3_600_000).toISOString() }),
+        session('dddddddd-4444-4000-8000-000000000004', span),
+      ],
+      activeIn: (id, from, to) => {
+        asked.push([id, from, to]);
+        return id === A ? true : id === B || id === C ? false : undefined;
+      },
+    });
+    const { json } = await call(made.list_sessions!, { activeAt: new Date(at).toISOString() });
+    expect(rows(json).map((each) => [each.id, each.activeThen])).toEqual([
+      ['dddddddd-4444-4000-8000-000000000004', 'unchecked'],
+      [A, true],
+    ]);
+    expect(json.window).toEqual({ from: new Date(at - ACTIVE_AT_SLACK_MS).toISOString(), to: new Date(at + ACTIVE_AT_SLACK_MS).toISOString() });
+    expect(asked.map(([id]) => id).sort()).toEqual([A, B, C, 'dddddddd-4444-4000-8000-000000000004']);
+    // since alone runs to now; until before since is an error, and so is activeAt with either.
+    const since = await call(made.list_sessions!, { since: new Date(at).toISOString() });
+    expect(since.json.window).toEqual({ from: new Date(at).toISOString(), to: new Date(NOW).toISOString() });
+    expect(await call(made.list_sessions!, { since: new Date(at).toISOString(), until: new Date(at - 1).toISOString() })).toMatchObject({ isError: true });
+    expect(await call(made.list_sessions!, { activeAt: new Date(at).toISOString(), since: new Date(at).toISOString() })).toMatchObject({ isError: true });
+    expect(await call(made.list_sessions!, { activeAt: 'last tuesday' })).toMatchObject({ isError: true });
+    // A resumed session: claude agents lists its resume time as startedAt, after the window, but its buckets have entries in it.
+    const resumed = tools({ sessions: [session(A, { startedAt: new Date(at + 86_400_000).toISOString(), lastActivityAt: new Date(NOW - 60_000).toISOString() })], activeIn: () => true });
+    expect(rows((await call(resumed.list_sessions!, { activeAt: new Date(at).toISOString() })).json).map((each) => [each.id, each.activeThen])).toEqual([[A, true]]);
+    // Unscanned and its newest entry before the window: left out without asking.
+    const before = tools({ sessions: [session(A, { startedAt: new Date(at - 7_200_000).toISOString(), lastActivityAt: new Date(at - 3_600_000).toISOString() })], activeIn: () => undefined });
+    expect(rows((await call(before.list_sessions!, { activeAt: new Date(at).toISOString() })).json)).toEqual([]);
+    // finished: false leaves the finished one out.
+    expect(rows((await call(made.list_sessions!, { activeAt: new Date(at).toISOString(), finished: false })).json).map((each) => each.id)).toEqual(['dddddddd-4444-4000-8000-000000000004']);
   });
 });
