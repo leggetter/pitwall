@@ -55,7 +55,7 @@ Three columns from 1,200 px wide:
 | Name | What it is | Code |
 |---|---|---|
 | **Session view** | One session, in the session pane. `PrView`, `WaitingSessionView` and `UnlistedSessionView` take its place in the same frame. | `SessionView`, `Frame`, `.session-view` |
-| **View header** | Back at narrow widths, the session's name, the star, the meta line, lineage, the followed notice (W230, `.session-view-followed`), the actions menu and Close. | `.session-view-head`, `Top`, `.session-view-meta`, `SessionActions`, `SessionLineage` |
+| **View header** | Back at narrow widths, the session's name, the star, the meta line, lineage, the followed notice (W230, `.session-view-followed`), the worktree a background job is pinned to (W238, `.session-view-pinned`), the actions menu and Close. | `.session-view-head`, `Top`, `.session-view-meta`, `SessionActions`, `SessionLineage` |
 | **Recap strip** | The session's recap: the summary, then Goal, Done, Working on, Plan, For you and Next. | `RecapStrip` |
 | **Session tabs** | Conversation, Terminal, Sub-agents and Pull requests. | `.session-tabs` |
 | **Conversation tab** | The transcript, paged from the end. | `ConversationPanel` (`Conversation.tsx`) |

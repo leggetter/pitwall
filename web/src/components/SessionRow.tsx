@@ -32,6 +32,7 @@ import { absoluteTime, clockTime, plainText } from '../format.js';
 import { prNeedText, sessionPrBadge } from '../prs.js';
 import { ENDED_RECAP_HINT, FINISHED_RECAP_HINT, finishedWaitingOnYou, forYouLabel, quietWaitingOn, recapForYou, WAITING_ON_TEXT, waitingPr } from '../recap.js';
 import { elsewhereRepos } from '../groupBy.js';
+import { worktreePinRowText } from '../worktreePin.js';
 import { canFlag, canSnooze, finishedAsked, groupLabel, handedOffNeedsYou, HANDED_OFF_NEXT_TEXT, isFlagged, isSnoozed, needsAttention, needsText, recapNeedsText, rowStatusBadge, snoozeBack } from '../sessions.js';
 import { SNOOZE_BACK_TEXT, snoozeBackPrText, snoozedText } from '../snooze.js';
 import { prNeedOf } from '../work.js';
@@ -291,6 +292,8 @@ export function SessionRow({ session, group, showGroup = false, onOpen, onStep, 
   const running = session.subagentsRunning !== undefined && session.subagentsRunning > 0 ? runningText(session.subagentsRunning) : undefined;
   // The repos it worked in under another root (W149): Main repo keeps it in its own root's tab, so the row says where else it worked.
   const elsewhere = elsewhereParts(session, group);
+  // A job pinned to a worktree it entered (W238): "in worktree docs-fix", last, as quiet as "also in".
+  const pinned = worktreePinRowText(session);
 
   const openFromRow = (event: MouseEvent<HTMLLIElement>) => {
     if (!onOpen) return;
@@ -338,7 +341,7 @@ export function SessionRow({ session, group, showGroup = false, onOpen, onStep, 
   ].filter(Boolean);
 
   // Line 2, when there's anything to say (the flag and snooze controls have a line 2 to themselves when there isn't).
-  const line2 = (workers !== undefined || label !== undefined || reported !== undefined || wants || running || aside !== undefined || waitingOn !== undefined || elsewhere !== undefined) && (
+  const line2 = (workers !== undefined || label !== undefined || reported !== undefined || wants || running || aside !== undefined || waitingOn !== undefined || elsewhere !== undefined || pinned !== undefined) && (
     <Tooltip content={wants?.hint} relation="none" onlyIfCut>
       <p className="session-what">
         {/* What gives way, with an ellipsis, before the running count does. */}
@@ -434,6 +437,16 @@ export function SessionRow({ session, group, showGroup = false, onOpen, onStep, 
                 <span className="visually-hidden">{` and ${elsewhere.more} more ${elsewhere.more === 1 ? 'repo' : 'repos'}`}</span>
               </>
             )}
+          </span>
+        )}
+        {pinned !== undefined && (
+          <span className="session-pinned">
+            {(workers !== undefined || label !== undefined || reported !== undefined || wants || aside !== undefined || waitingOn !== undefined || running !== undefined || elsewhere !== undefined) && (
+              <span className="session-what-sep" aria-hidden="true">
+                {' · '}
+              </span>
+            )}
+            <Highlight text={pinned} />
           </span>
         )}
       </p>

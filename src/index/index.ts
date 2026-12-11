@@ -569,6 +569,8 @@ async function poll(
       const tasks = state?.tasks?.(row.sessionId);
       if (tasks !== undefined) summary.jobTasks = tasks;
     }
+    // W238: a job that entered a worktree stays in it across /clear; the row and the Session view say so.
+    if (row.kind === 'background' && state?.worktree !== undefined) summary.worktreePin = { path: state.worktree.path, startedIn: state.worktree.startedIn };
     if (row.sessionId !== listedRow.sessionId) summary.listedSessionId = listedRow.sessionId;
     // A prompt since the restart ends its wait for good, even if the transcript can't be read later.
     if (restartedAtMs !== undefined && !restartHolds(restartedAtMs, transcript)) restarts.delete(row.sessionId);

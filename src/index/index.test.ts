@@ -1780,11 +1780,12 @@ describe("the indexer with real transcripts and job files (W69)", () => {
       await mkdir(path.join(jobsDir, shortId), { recursive: true });
       await writeFile(path.join(jobsDir, shortId, 'state.json'), JSON.stringify(fields));
     };
-    await job('ph000001', { sessionId: ids.placeholder, state: 'blocked', needs: 'send a prompt to start' });
+    // W238: a job that entered a worktree keeps `worktreePath` beside the `cwd` it started in; one whose two are the same isn't pinned.
+    await job('ph000001', { sessionId: ids.placeholder, state: 'blocked', needs: 'send a prompt to start', cwd, worktreePath: cwd });
     await job('mn000002', { sessionId: ids.monitor, state: 'running', tempo: 'idle', inFlight: { tasks: 1, kinds: ['monitor'] } });
     // W262: Claude Code 2.1.345's shape for a job whose turn ended with only a Monitor running.
     await job('mo000006', { sessionId: ids.monitorOnly, state: 'done', tempo: 'idle', inFlight: { tasks: 1, queued: 0, kinds: ['monitor'], drainableMonitors: 0 } });
-    await job('as000003', { sessionId: ids.asks, state: 'blocked', needs: 'Which table goes first?' });
+    await job('as000003', { sessionId: ids.asks, state: 'blocked', needs: 'Which table goes first?', cwd: root, worktreePath: path.join(cwd, '.claude', 'worktrees', 'docs-fix') });
     await job('mm000004', { sessionId: '70000000-0000-4000-8000-0000000000ff', state: 'blocked', needs: 'Not this one?' });
 
     const background = (id: string, shortId: string, overrides: Partial<AgentRow>) =>
@@ -1819,6 +1820,9 @@ describe("the indexer with real transcripts and job files (W69)", () => {
     expect(byId.get(ids.asks)?.needsYou).toEqual({ reason: 'claude-code', text: 'Which table goes first?' });
     expect(byId.get(ids.mismatched)?.needsYou).toEqual({ reason: 'blocked' });
     expect(byId.get(ids.older)?.needsYou).toEqual({ reason: 'asked' });
+    expect(byId.get(ids.asks)?.worktreePin).toEqual({ path: path.join(cwd, '.claude', 'worktrees', 'docs-fix'), startedIn: root });
+    expect(byId.get(ids.placeholder)?.worktreePin).toBeUndefined();
+    expect(byId.get(ids.older)?.worktreePin).toBeUndefined();
     // W232: the tasks a running job still runs reach its summary; a job with none, or another session's file, has none.
     expect(byId.get(ids.monitor)?.jobTasks).toEqual({ running: 1, kinds: ['monitor'], turnEnded: true });
     expect(byId.get(ids.asks)?.jobTasks).toBeUndefined();
