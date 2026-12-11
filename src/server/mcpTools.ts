@@ -102,9 +102,15 @@ export const LIST_MAX_ITEMS = 100;
 export const LIST_SLIM_MAX_CHARS = 12_000;
 /** The most text of a slim row's recap summary and Needs you line. */
 const SLIM_TEXT_MAX = 240;
-/** The most words list_sessions' query takes, and its longest text. */
+/**
+ * The most words list_sessions' query takes, the most of its free text, and the most of the whole query
+ * it reads. A link is read whole, up to QUERY_LINK_MAX, before the free text is cut, so a long Slack
+ * link keeps its `thread_ts` (review, 2026-12-11); the input cap keeps that bounded.
+ */
 const QUERY_MAX_WORDS = 8;
 const QUERY_MAX = 200;
+const QUERY_LINK_MAX = 1_000;
+const QUERY_INPUT_MAX = 2_000;
 /** activeAt's window: this long either side of the time (W241), a little more than the index's ten-minute buckets. */
 export const ACTIVE_AT_SLACK_MS = 15 * 60_000;
 /** The most of a first prompt or a job's status line a detail row shows (W241). */
@@ -453,21 +459,22 @@ export function createSupervisorTools(sources: SupervisorToolSources): McpTool[]
   }
 
   /**
-   * Whether the session was active in the window (W241): false when its first and newest entries don't
-   * span it, then the index's ten-minute buckets; 'unchecked' when the index hasn't scanned it yet.
+   * Whether the session was active in the window (W241): the index's ten-minute buckets first; when it
+   * hasn't scanned the session, false only when its newest entry is before the window, else 'unchecked'.
+   * Not its listed startedAt after the window: `claude agents` gives a resumed session's resume time,
+   * while its transcript keeps the earlier entries the buckets hold (review, 2026-12-11).
    */
   function activeIn(session: SessionSummary, window: { from: number; to: number }): boolean | 'unchecked' {
-    const first = Date.parse(session.startedAt);
-    const newest = Date.parse(session.lastActivityAt ?? session.startedAt);
-    if (Number.isFinite(first) && first > window.to) return false;
-    if (Number.isFinite(newest) && newest < window.from) return false;
     let found: boolean | undefined;
     try {
       found = sources.activeIn?.(session.sessionId, window.from, window.to);
     } catch {
       found = undefined;
     }
-    return found === undefined ? 'unchecked' : found;
+    if (found !== undefined) return found;
+    const newest = Date.parse(session.lastActivityAt ?? session.startedAt);
+    if (Number.isFinite(newest) && newest < window.from) return false;
+    return 'unchecked';
   }
 
   /**
@@ -506,8 +513,9 @@ export function createSupervisorTools(sources: SupervisorToolSources): McpTool[]
     if (why !== undefined && why !== '') untrusted.needsYou = plainField(why, LINE_MAX);
     // W241: what query also searches, so the supervisor can see why a row matched.
     const found = safeFindText(session.sessionId);
-    const firstPrompt = found?.jobIntent ?? found?.firstPrompt;
-    if (firstPrompt !== undefined) untrusted.firstPrompt = plainField(firstPrompt, FIND_TEXT_MAX);
+    // Each under the name matchedIn gives it (review, 2026-12-11).
+    if (found?.firstPrompt !== undefined) untrusted.firstPrompt = plainField(found.firstPrompt, FIND_TEXT_MAX);
+    if (found?.jobIntent !== undefined) untrusted.jobFirstPrompt = plainField(found.jobIntent, FIND_TEXT_MAX);
     if (found?.jobStatus !== undefined) untrusted.jobStatus = plainField(found.jobStatus, FIND_TEXT_MAX);
     const item: Record<string, unknown> = { id: session.sessionId, kind: session.kind, state: stateOf(session) };
     if (session.needsYou !== undefined) item.needsYou = session.needsYou.reason;
@@ -934,16 +942,26 @@ export interface LinkWord {
   github?: { repo: string; number: number };
 }
 
-/** A query's words, lowercase, at most QUERY_MAX_WORDS; a link is one word, matched by its ids. */
+/**
+ * A query's words, lowercase, at most QUERY_MAX_WORDS; a link is one word, matched by its ids. Links
+ * are taken whole (up to QUERY_LINK_MAX each); only the free text between them is cut, at QUERY_MAX.
+ */
 export function queryWords(text: string): QueryWord[] {
-  return plainLine(text, QUERY_MAX)
-    .split(/\s+/)
-    .filter((word) => word !== '')
-    .slice(0, QUERY_MAX_WORDS)
-    .map((word): QueryWord => {
-      const link = linkWordOf(word);
-      return link === undefined ? { kind: 'text', text: word.toLowerCase() } : { kind: 'link', link };
-    });
+  const words: QueryWord[] = [];
+  let textLeft = QUERY_MAX;
+  for (const word of plainLine(text, QUERY_INPUT_MAX).split(/\s+/)) {
+    if (words.length >= QUERY_MAX_WORDS) break;
+    if (word === '') continue;
+    const link = word.length <= QUERY_LINK_MAX ? linkWordOf(word) : undefined;
+    if (link !== undefined) {
+      words.push({ kind: 'link', link });
+      continue;
+    }
+    if (textLeft <= 0) continue;
+    words.push({ kind: 'text', text: word.slice(0, textLeft).toLowerCase() });
+    textLeft -= word.length + 1;
+  }
+  return words;
 }
 
 /** A Slack message's time in its link's path, `p` and 16 digits, and as `thread_ts` gives it, 10 digits, a dot and 6. */
@@ -976,11 +994,16 @@ export function linkWordOf(word: string): LinkWord | undefined {
   return word_;
 }
 
-/** Whether `text` (lowercase) holds `needle` with no letter or digit straight after it, so #12 isn't #123. */
+/**
+ * Whether `text` (lowercase) holds `needle` as a whole: no letter or digit straight after it, so #12
+ * isn't #123, and no letter, digit or hyphen straight before it, so acme/api#12 isn't bigacme/api#12 or
+ * big-acme/api#12 (a GitHub owner's name may hold a hyphen; review, 2026-12-11).
+ */
 function holds(text: string, needle: string): boolean {
   for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
+    const before = at === 0 ? '' : text.charAt(at - 1);
     const next = text.charAt(at + needle.length);
-    if (next === '' || !/[a-z0-9]/.test(next)) return true;
+    if ((before === '' || !/[a-z0-9-]/.test(before)) && (next === '' || !/[a-z0-9]/.test(next))) return true;
   }
   return false;
 }
