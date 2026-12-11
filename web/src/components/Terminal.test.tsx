@@ -1417,6 +1417,13 @@ describe("SessionView: Clear context and resume on the Terminal tab's bar after 
     expect(inputs(socket, from)).toEqual([]);
   });
 
+  it('is on for a job running only a Monitor, and says under the bar that the Monitor keeps running (W262)', async () => {
+    const { view } = await attached({ spinOff: handoff, state: 'done', status: 'busy', clearVerdict: 'ok', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } });
+    expect(button(view)?.getAttribute('aria-disabled')).toBeNull();
+    expect(view.querySelector('[data-clear-wait]')).toBeNull();
+    expect(view.querySelector('[data-clear-keeps]')?.textContent).toBe('The job’s Monitor keeps running after /clear, and its events go to the cleared session.');
+  });
+
   it('is off, with the cards\' reason, while the job is busy, and the shortcut then does nothing', async () => {
     const { view, socket, terminal, from, srv } = await attached({ spinOff: handoff, state: 'working', status: 'busy', clearVerdict: 'working' });
     expect(button(view)?.getAttribute('aria-disabled')).toBe('true');

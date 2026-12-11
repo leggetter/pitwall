@@ -79,10 +79,46 @@ describe('parseJobClearState', () => {
   it('reads what a blocked job waits on and whether a task runs, from one parse (W232)', () => {
     expect(parseJobClearState(state({ state: 'done', tempo: 'idle' }), SID)).toEqual({ replyWait: 'unknown', inFlight: 'none' });
     expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: { tasks: 0, queued: 0 } }), SID).inFlight).toBe('none');
-    expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: { tasks: 1, kinds: ['monitor'] } }), SID).inFlight).toBe('some');
+    expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: { tasks: 1, kinds: ['monitor', 'local_bash'] } }), SID).inFlight).toBe('some');
     expect(parseJobClearState(state({ state: 'done', inFlight: { tasks: 0, queued: 2 } }), SID).inFlight).toBe('some');
     expect(parseJobClearState(state({ state: 'blocked', tempo: 'blocked', needsAsk: {} }), SID)).toEqual({ replyWait: 'reply', inFlight: 'none' });
   });
+  // W262: Monitors alone, nothing queued, once the turn has ended; the shape Claude Code 2.1.345 writes.
+  it('says monitors when only Monitors run, nothing is queued and the turn has ended (W262)', () => {
+    const monitors = { tasks: 1, queued: 0, kinds: ['monitor'], drainableMonitors: 0 };
+    expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: monitors }), SID)).toEqual({ replyWait: 'unknown', inFlight: 'monitors' });
+    expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: { tasks: 2, kinds: ['monitor'], drainableMonitors: 0 } }), SID).inFlight).toBe('monitors');
+    // A dialog inside a turn is state working, tempo blocked (spike 025): a turn, never monitors (W262 review).
+    expect(parseJobClearState(state({ state: 'working', tempo: 'blocked', needs: 'approve Bash', inFlight: monitors }), SID)).toEqual({ replyWait: 'dialog', inFlight: 'monitor-turn' });
+    // Blocked on its reply with a Monitor running: the reply wait holds, and the tasks say monitors.
+    expect(parseJobClearState(state({ state: 'blocked', tempo: 'blocked', needsAsk: {}, inFlight: monitors }), SID)).toEqual({ replyWait: 'reply', inFlight: 'monitors' });
+    // A Monitor's event has started a turn.
+    expect(parseJobClearState(state({ state: 'working', tempo: 'active', inFlight: monitors }), SID).inFlight).toBe('monitor-turn');
+    expect(parseJobClearState(state({ state: 'blocked', tempo: 'active', needsAsk: {}, inFlight: monitors }), SID)).toEqual({ replyWait: 'unknown', inFlight: 'monitor-turn' });
+    expect(parseJobClearState(state({ state: 'done', tempo: null, inFlight: monitors }), SID).inFlight).toBe('unknown');
+    expect(parseJobClearState(state({ state: 'done', tempo: 'resting', inFlight: monitors }), SID).inFlight).toBe('unknown');
+  });
+
+  it('is not monitors for any other kind, a queued prompt, drainable monitors or odd kinds (W262)', () => {
+    const at = (inFlight: unknown) => parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight }), SID).inFlight;
+    expect(at({ tasks: 2, kinds: ['monitor', 'artifact_watch'], drainableMonitors: 1 })).toBe('some');
+    expect(at({ tasks: 1, queued: 1, kinds: ['monitor'] })).toBe('some');
+    expect(at({ tasks: 1, kinds: ['monitor'], drainableMonitors: 1 })).toBe('some');
+    expect(at({ tasks: 1, kinds: ['monitor'], drainableMonitors: '0' })).toBe('some');
+    expect(at({ tasks: 1, kinds: [] })).toBe('some');
+    expect(at({ tasks: 1 })).toBe('some');
+    expect(at({ tasks: 1, kinds: 'monitor' })).toBe('some');
+    expect(at({ tasks: 1, kinds: ['Monitor'] })).toBe('some');
+    expect(at({ tasks: 1, kinds: ['monitor', null] })).toBe('some');
+    // Strict (W262 review): drainableMonitors must be there at 0, no unknown key, no more kinds than tasks.
+    expect(at({ tasks: 1, kinds: ['monitor'] })).toBe('some');
+    expect(at({ tasks: 1, kinds: ['monitor'], drainableMonitors: 0, pendingEvents: 3 })).toBe('some');
+    expect(at({ tasks: 1, kinds: ['monitor', 'monitor'], drainableMonitors: 0 })).toBe('some');
+    expect(at({ tasks: 1e9, kinds: ['monitor'] })).toBe('some');
+    expect(parseReplyWait(state({ state: 'blocked', tempo: 'blocked', needsAsk: {}, inFlight: { tasks: 1, kinds: ['monitor', 'local_agent'] } }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ state: 'blocked', tempo: 'blocked', needsAsk: {}, inFlight: { tasks: 1, queued: 1, kinds: ['monitor'] } }), SID)).toBe('unknown');
+  });
+
   it('is unknown for both when the file can\'t say: unparsable, another session\'s, or an odd inFlight', () => {
     expect(parseJobClearState('{', SID)).toEqual({ replyWait: 'unknown', inFlight: 'unknown' });
     expect(parseJobClearState(state({ state: 'done' }), 'another-session').inFlight).toBe('unknown');

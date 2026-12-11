@@ -169,6 +169,17 @@ describe('the automatic Clear and continue (W217 option A)', () => {
     expect(t.runs).toHaveLength(1);
   });
 
+  // W262: the index's verdict for a job whose turn ended with only a Monitor running is ok, and the automatic
+  // continue goes on it as on any idle job; a Monitor beside another task still waits.
+  it('goes on a job listed done and busy with only a Monitor running, and waits on one with another task too (W262)', async () => {
+    const t = setup({ mode: 'auto' });
+    await t.show(session(A, { state: 'done', status: 'busy', clearVerdict: 'tasks', jobTasks: { running: 2, kinds: ['monitor', 'artifact_watch'], turnEnded: true } }));
+    await t.wait(DELAY);
+    expect(t.runs).toHaveLength(0);
+    await t.show(session(A, { state: 'done', status: 'busy', clearVerdict: 'ok', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } }));
+    expect(t.runs).toHaveLength(1);
+  });
+
   it('stops at the cap on continues in a row; a typed prompt after the grace, or a relay send pitwall recorded, resets it (L3)', async () => {
     const t = setup({ mode: 'auto', cap: 2 });
     let from = A;

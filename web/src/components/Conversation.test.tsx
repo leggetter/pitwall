@@ -1255,11 +1255,19 @@ describe('Conversation: spin-off blocks', () => {
       expect(view.body.querySelector('.spin-off-block .approval-actions')?.textContent).toBe(clearedText('demo-conversation'));
     });
 
+    it('on a job running only a Monitor, Clear and continue is on and says the Monitor keeps running (W262)', async () => {
+      const view = await viewWith([handoffBlock()], { ...current(), state: 'done', status: 'busy', clearVerdict: 'ok', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } });
+      expect(view.body.querySelector('.spin-off-block [data-clear-wait]')).toBeNull();
+      expect(view.body.querySelector('.spin-off-block [data-clear-keeps]')?.textContent).toBe('The job’s Monitor keeps running after /clear, and its events go to the cleared session.');
+      expect(within(view.body).getByRole('button', { name: /Clear and continue/ }).getAttribute('aria-disabled')).toBeNull();
+    });
+
     it('while the job is busy, Clear and continue is off with why, Start new session… stays on, and a click sends nothing (W232)', async () => {
       const view = await viewWith([handoffBlock()], { ...current(), state: 'working', status: 'busy', clearVerdict: 'tasks', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } });
       expect(buttons(view)).toEqual(['Clear and continue', 'Start new session…']);
       const note = view.body.querySelector('.spin-off-block [data-clear-wait]');
-      expect(note?.textContent).toMatch(/^The job’s turn has ended, but it still runs 1 monitor\. /);
+      // Listed working with only a Monitor: the listing is the reason, not the Monitor (W262 review).
+      expect(note?.textContent).toMatch(/^Claude Code still lists the job as working, so pitwall waits for it to settle\. /);
       // W217 (2026-12-09): Start new session… is named as a second session on the same work, not the way round the wait.
       expect(note?.textContent?.endsWith(SECOND_SESSION_NOTE)).toBe(true);
       const clear = within(view.body).getByRole('button', { name: /Clear and continue/ });

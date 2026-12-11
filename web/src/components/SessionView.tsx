@@ -99,7 +99,7 @@ import { PrNeedNote, SessionPrLinks } from './PrBadges.js';
 import { browserNavigation } from '../selection.js';
 import { withoutParams } from '../openSession.js';
 import { SpinOffBlockContext, SPIN_OFF_BLOCK_CLASS, type SpinOffBlockHost } from '../spinOffBlock.js';
-import { canClearAndContinue, clearWaitReason, isHandoffProposal, sessionCanContinue, SPIN_OFF_LINK_PARAM, wantsLatestSpinOff } from '../spinOff.js';
+import { canClearAndContinue, clearKeepsNote, clearWaitReason, isHandoffProposal, sessionCanContinue, SPIN_OFF_LINK_PARAM, wantsLatestSpinOff } from '../spinOff.js';
 import { SpinOffBlockCard } from './SpinOffBlock.js';
 import type { CheckedSpinOff } from './SpinOffCards.js';
 import { SessionLineage, type LineageTarget } from './SessionLineage.js';
@@ -686,6 +686,7 @@ export function SessionView({
   const spinContinuable = listed && sessionCanContinue(session);
   // Why Clear and continue is off now, said on the card (W232); the server checks again on the click.
   const spinClearWait = spinContinuable ? clearWaitReason(session) : undefined;
+  const spinClearKeeps = spinContinuable && spinClearWait === undefined ? clearKeepsNote(session) : undefined;
   const spinJobFolder = session.cwd;
   const proposed = session.spinOff;
   const proposedKey = proposed?.key;
@@ -709,6 +710,7 @@ export function SessionView({
           current={proposed?.kind === 'proposal' && proposedKey === block.key}
           continuable={spinContinuable}
           clearWait={spinClearWait}
+          clearKeeps={spinClearKeeps}
           jobFolder={spinJobFolder}
           onStart={(checked) => spinOffsRef.current?.onStart(checked)}
           onOpenSession={(id) => spinOffsRef.current?.onOpenSession(id)}
@@ -717,7 +719,7 @@ export function SessionView({
       ),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasSpinOffs, spinSessionId, spinSessionName, spinTrustedLead, spinIsWorker, spinUnconfirmedLead, spinContinuable, spinClearWait, spinJobFolder, hasCleared, proposedKey, settledHow, settledAt, settledSession, settledName]);
+  }, [hasSpinOffs, spinSessionId, spinSessionName, spinTrustedLead, spinIsWorker, spinUnconfirmedLead, spinContinuable, spinClearWait, spinClearKeeps, spinJobFolder, hasCleared, proposedKey, settledHow, settledAt, settledSession, settledName]);
   // The Terminal tab's bar offers Clear context and resume (W217 option B) on the same terms as the cards: the
   // session's own current hand-off (isHandoffProposal()), which Clear and continue can type into
   // (canClearAndContinue()), not one already started as a new session, and off with clearWaitReason()'s reason.
@@ -729,6 +731,7 @@ export function SessionView({
           key: proposed.key,
           from: plainText(spinSessionName),
           wait: spinClearWait,
+          keeps: spinClearKeeps,
           onCleared: (id, key, from) => spinOffsRef.current?.onCleared?.(id, key, from),
           // An `auto` thread's wait: its countdown and the switch to Ask, on the bar too (the xhigh review's L1).
           auto:
