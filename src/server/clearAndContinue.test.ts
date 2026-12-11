@@ -8,6 +8,7 @@ import type { InFlight } from '../shared/handoff.js';
 import { clearAndContinuePath, continuedPath, type ClearAndContinueResult, type ContinuedResult, type IndexSnapshot, type SessionSummary, type SpinOff } from '../shared/protocol.js';
 import { continuesLine } from '../shared/handoff.js';
 import { CLEAR_TIMINGS, createClearAndContinue, EMPTY_INPUT, readTitles, registerClearAndContinue, typedPromptProblem, type ClearAndContinue } from './clearAndContinue.js';
+import { AGENT_VIEW_TITLE_MAX, isAgentViewTitle, isWorkingTitle } from '../shared/agentView.js';
 import { LineageStore } from './lineage.js';
 import type { PtyProcess, PtySpawner } from './pty.js';
 
@@ -494,7 +495,7 @@ describe('emptying the input box first (W260)', () => {
     });
     expect(result).toMatchObject({ ok: false, status: 409 });
     expect(result).not.toHaveProperty('typed');
-    expect((result as { error: string }).error).toMatch(/still working.*Ctrl\+C and typed nothing else/);
+    expect((result as { error: string }).error).toMatch(/still working.*Ctrl\+C may have interrupted a turn that had just started.*Ctrl\+C and typed nothing else/);
     expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
     expect(s.ptys[0]!.killed.length).toBeGreaterThan(0);
   });
@@ -540,6 +541,104 @@ describe('emptying the input box first (W260)', () => {
     expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
   });
 
+  describe('the checks in the same tick as each write (W260’s review)', () => {
+    it('waits for quiet again when output arrives during the re-check before the Ctrl+C, and reads the job again', async () => {
+      let reads = 0;
+      let emittedAt = 0;
+      const ptys: FakePty[] = [];
+      const { s, times, result } = await withDraft('draft', {
+        timings: { quietMs: 40 },
+        script: (pty) => ptys.push(pty),
+        listing: () => {
+          reads += 1;
+          // The second read is the re-check before the Ctrl+C: a turn's first paint lands during it.
+          if (reads === 2) {
+            emittedAt = Date.now();
+            ptys[0]!.emit('\u001b[2K✻ Thinking…');
+          }
+          return { ok: true, rows: [row()] } as AgentsResult;
+        },
+      });
+      expect(result).toEqual({ ok: true, sessionId: NEW });
+      expect(s.ptys[0]!.writes[0]).toBe(EMPTY_INPUT);
+      expect(times[0]! - emittedAt).toBeGreaterThanOrEqual(35);
+      // Read once at the start, once when the output came, and again once it was quiet, before the Ctrl+C.
+      expect(reads).toBeGreaterThanOrEqual(3);
+    });
+
+    it('refuses before the Ctrl+C when the job’s title is a working spinner, and types nothing', async () => {
+      const { s, result } = await withDraft('draft', { script: (pty) => setTimeout(() => pty.emit('\u001b]0;◐ pitwall-test-job\u0007'), 2) });
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect((result as { error: string }).error).toMatch(/title says it is working \(◐\).*Nothing was typed/);
+      expect(s.ptys[0]!.writes).toEqual([]);
+    });
+
+    it('types no /clear when a spinner title shows after the Ctrl+C, and says the Ctrl+C may have interrupted a turn', async () => {
+      const { s, result } = await withDraft('draft', {}, (d, pty) => {
+        if (d === EMPTY_INPUT) pty.emit('\u001b]0;◑ pitwall-test-job\u001b\\');
+      });
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect(result).not.toHaveProperty('typed');
+      expect((result as { error: string }).error).toMatch(/working \(◑\).*interrupted a turn that had just started.*Ctrl\+C and typed nothing else/);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
+    });
+
+    it('types on when the title is the idle mark ✳', async () => {
+      const { result } = await withDraft('draft', { script: (pty) => setTimeout(() => pty.emit('\u001b]0;✳ pitwall-test-job\u0007'), 2) });
+      expect(result).toEqual({ ok: true, sessionId: NEW });
+    });
+  });
+
+  describe('leaving the job’s screen after ready (W260’s review)', () => {
+    it('types no /clear when the alternate screen ends after the Ctrl+C, with no title', async () => {
+      const { s, box, result } = await withDraft('draft', {}, (d, pty) => {
+        if (d === EMPTY_INPUT) pty.emit('\u001b[?1049l');
+      });
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect(result).not.toHaveProperty('typed');
+      expect((result as { error: string }).error).toMatch(/left the job’s screen.*Ctrl\+C and typed nothing else/);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
+      expect(box.sent).toEqual([]);
+    });
+
+    it('types no /clear when the detach marker arrives split across two chunks', async () => {
+      const { s, result } = await withDraft('draft', {}, (d, pty) => {
+        if (d === EMPTY_INPUT) {
+          pty.emit('Detached\u001b_cc-det');
+          pty.emit('ach-msg;still running\u001b\\');
+        }
+      });
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect((result as { error: string }).error).toMatch(/left the job’s screen/);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
+    });
+
+    it('types no Enter after /clear when the screen is left, and doesn’t say /clear went into the job', async () => {
+      // As in the home-folder fallback: a detach there shows a folder-trust prompt and sets no title.
+      const { s, result } = await withDraft('', {}, (d, pty) => {
+        if (d === '/clear') pty.emit('\u001b[?1049l');
+      });
+      expect(result).toMatchObject({ ok: false, status: 409, typed: true });
+      expect((result as { error: string }).error).toMatch(/maybe into that screen and not the job/);
+      expect((result as { error: string }).error).not.toMatch(/was typed but not run/);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear']);
+    });
+
+    it('types no prompt when the screen is left while waiting for the new session id', async () => {
+      const { s, result } = await withDraft('', {}, (d, pty) => {
+        if (d === '\r') pty.emit('\u001b[?1049l');
+      });
+      expect(result).toMatchObject({ ok: false, status: 409, typed: true });
+      expect((result as { error: string }).error).toMatch(/after \/clear and Enter were typed.*Check whether \/clear ran/);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear', '\r']);
+    });
+
+    it('ignores the alternate screen ending before the job is ready', async () => {
+      const { result } = await withDraft('draft', { script: (pty) => setTimeout(() => pty.emit('\u001b[?1049l\u001b[?1049h'), 2) });
+      expect(result).toEqual({ ok: true, sessionId: NEW });
+    });
+  });
+
   it('types neither Ctrl+C nor /clear when the job turns to a dialog before the Ctrl+C', async () => {
     let reads = 0;
     const { s, result } = await withDraft('draft', { listing: () => ({ ok: true, rows: [row(++reads > 1 ? { state: 'blocked', status: 'waiting', waitingFor: 'approve Bash' } : {})] }) as AgentsResult });
@@ -558,9 +657,32 @@ describe('readTitles()', () => {
     expect(readTitles('\u001b', ']0;t\u0007')).toEqual({ titles: ['t'], carry: '' });
   });
 
+  it('keeps a title whose ESC \\ terminator is split across two chunks (W260’s review)', () => {
+    const first = readTitles('', 'screen\u001b]0;◐ pitwall-test-job\u001b');
+    expect(first).toEqual({ titles: [], carry: '\u001b]0;◐ pitwall-test-job\u001b' });
+    expect(readTitles(first.carry, '\\more')).toEqual({ titles: ['◐ pitwall-test-job'], carry: '' });
+    expect(readTitles('', '\u001b]0;a\u001b[2Jx\u001b]')).toEqual({ titles: [], carry: '\u001b]' });
+  });
+
   it('ignores other sequences and drops an unfinished title longer than the carry limit', () => {
     expect(readTitles('', '\u001b[2J\u001b]8;;https://x\u0007link\u001b]8;;\u0007\u001b[3')).toEqual({ titles: [], carry: '' });
     expect(readTitles('', `\u001b]0;${'x'.repeat(2000)}`).carry).toBe('');
+  });
+});
+
+describe('the titles Claude Code sets (W260’s review)', () => {
+  it('reads ◐ and ◑, and any Geometric Shapes glyph, as working; ✳, none or a name as not', () => {
+    for (const title of ['◐ job', '◑ job', '◒ job', '◓', ' ◐ job']) expect(isWorkingTitle(title)).toBe(true);
+    for (const title of ['✳ job', '', 'job', 'claude agents', '✻ Thinking']) expect(isWorkingTitle(title)).toBe(false);
+  });
+
+  it('never reads a title over the cap as the agent view, so a crafted long one costs little', () => {
+    expect(isAgentViewTitle('42 awaiting input · claude agents')).toBe(true);
+    expect(isAgentViewTitle(`${' '.repeat(AGENT_VIEW_TITLE_MAX)}claude agents `)).toBe(true);
+    expect(isAgentViewTitle(`1 ${'a '.repeat(40)}· claude agents`)).toBe(false);
+    const started = Date.now();
+    expect(isAgentViewTitle(`1 ${' '.repeat(100_000)}x`)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(50);
   });
 });
 
