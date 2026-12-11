@@ -24,6 +24,11 @@
 //              W225: every PR there too (prsOf()), which the index gives the session as strong
 //              'linked' links, so a job that carries on after /clear keeps the PRs its earlier
 //              session opened: Claude Code's list is the job's, not one session's.
+//   intent     W241: the job's first prompt as Claude Code keeps it, the same across /clear, and
+//   detail     its one-line status, each a string made plain (plainLine()) and cut to INTENT_MAX and
+//              DETAIL_MAX, or left out. Only for the supervisor's search (list_sessions' query), as
+//              untrusted text, never shown or sent anywhere else; whatever else is there, or a
+//              non-string, leaves them out without making the file 'unknown'.
 //
 // And, for a resume's card only (W129, the re-review's L1), readSavedPermission(): the permission
 // mode in the job's `respawnFlags`, the flags Claude Code saved when the job started and wakes it
@@ -82,16 +87,29 @@ export interface JobReader {
   retain(shortIds: ReadonlySet<string>): void;
 }
 
+/** A job's own words in its `state.json` (W241), for the supervisor's search only: untrusted text. */
+export interface JobText {
+  /** `intent`: the job's first prompt, as Claude Code keeps it across /clear. */
+  intent?: string;
+  /** `detail`: the job's one-line status. */
+  detail?: string;
+}
+
 /** A job's `state.json`, parsed once (W245). */
 export interface JobState {
   /** `sessionId` and `resumeSessionId`, as parseJobSessionIds() takes them; undefined when `sessionId` isn't a UUID. */
   ids?: JobSessionIds;
+  /** `intent` and `detail` (W241), when either is a non-empty string. */
+  text?: JobText;
   /** What the file says the job needs, for the session `sessionId`, as parseJobState() reads it. */
   needs(sessionId: string): JobNeeds;
 }
 
 /** The longest `needs` line kept, as NeedsYou.text says. */
 export const NEEDS_MAX = 200;
+/** The most of a job's `intent` and `detail` kept for the supervisor's search (W241). */
+export const INTENT_MAX = 2_000;
+export const DETAIL_MAX = 300;
 /** A bigger `state.json` is 'unknown': Claude Code's are a few hundred bytes. */
 export const JOB_FILE_MAX_BYTES = 256 * 1024;
 /** Claude Code's line for a job that was started with no prompt, as a resumed session is. Not an ask. */
@@ -299,9 +317,11 @@ export function jobStateOf(text: string): JobState {
     return { needs: () => UNKNOWN };
   }
   const ids = jobSessionIdsOf(parsed);
+  const own = jobTextOf(parsed);
   let last: { sessionId: string; needs: JobNeeds } | undefined;
   return {
     ...(ids === undefined ? {} : { ids }),
+    ...(own === undefined ? {} : { text: own }),
     needs(sessionId) {
       if (last?.sessionId !== sessionId) last = { sessionId, needs: jobNeedsOf(parsed, sessionId) };
       return last.needs;
@@ -318,6 +338,15 @@ export function parseJobState(text: string, sessionId: string): JobNeeds {
     return UNKNOWN;
   }
   return jobNeedsOf(parsed, sessionId);
+}
+
+/** A parsed file's `intent` and `detail` (W241), plain and cut; undefined when neither is a non-empty string. */
+export function jobTextOf(parsed: unknown): JobText | undefined {
+  if (!isRecord(parsed)) return undefined;
+  const intent = typeof parsed.intent === 'string' ? plainLine(parsed.intent, INTENT_MAX) : '';
+  const detail = typeof parsed.detail === 'string' ? plainLine(parsed.detail, DETAIL_MAX) : '';
+  if (intent === '' && detail === '') return undefined;
+  return { ...(intent === '' ? {} : { intent }), ...(detail === '' ? {} : { detail }) };
 }
 
 /** parseJobState() on a parsed file. */

@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/p
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, JOB_FILE_MAX_BYTES, NEEDS_MAX, needsText, onlyPrOf, latestSessionIdOf, parseJobState, prsOf, parseJobSessionIds, parseSavedPermission, readJobSessionIds, readSavedPermission } from './jobs.js';
+import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, DETAIL_MAX, INTENT_MAX, jobStateOf, jobTextOf, JOB_FILE_MAX_BYTES, NEEDS_MAX, needsText, onlyPrOf, latestSessionIdOf, parseJobState, prsOf, parseJobSessionIds, parseSavedPermission, readJobSessionIds, readSavedPermission } from './jobs.js';
 
 // Synthetic job folders, shaped like Claude Code 2.1.311's `~/.claude/jobs/<shortId>/state.json`
 // (spike 007, finding 1). Made up: never a real job's file.
@@ -474,5 +474,23 @@ describe('createJobReader().state() (W245)', () => {
     await writeFile(path.join(jobsDir, 'elsewhere.json'), state({ resumeSessionId: LATEST }));
     await symlink(path.join(jobsDir, 'elsewhere.json'), path.join(jobsDir, SHORT, 'state.json'));
     expect(await reader.state!(SHORT)).toBeUndefined();
+  });
+});
+
+describe('a job’s intent and status line (W241)', () => {
+  it('takes intent and detail as plain text, cut, and leaves them out when they aren’t strings', () => {
+    expect(jobTextOf({ intent: 'Reply to https://made-up.slack.com/archives/C0MADEUP1/p1765145000123456\n\u001b[31mnow', detail: ' Drafting\u202e the reply ' })).toEqual({
+      intent: 'Reply to https://made-up.slack.com/archives/C0MADEUP1/p1765145000123456 now',
+      detail: 'Drafting the reply',
+    });
+    expect(jobTextOf({ intent: 'x'.repeat(INTENT_MAX * 2), detail: 'y'.repeat(DETAIL_MAX * 2) })).toMatchObject({ intent: expect.stringMatching(new RegExp(`^.{1,${INTENT_MAX}}$`)) as unknown, detail: expect.stringMatching(new RegExp(`^.{1,${DETAIL_MAX}}$`)) as unknown });
+    expect(jobTextOf({ intent: 7, detail: null })).toBeUndefined();
+    expect(jobTextOf({ intent: '  ' })).toBeUndefined();
+    expect(jobTextOf('not a file')).toBeUndefined();
+    // On the parsed file, whatever session it names, and without making its needs unknown.
+    const state = jobStateOf(JSON.stringify({ sessionId: '11111111-1111-4111-8111-111111111111', needs: 'Say yes', intent: 'Do the thing', detail: 'Working' }));
+    expect(state.text).toEqual({ intent: 'Do the thing', detail: 'Working' });
+    expect(state.needs('11111111-1111-4111-8111-111111111111')).toMatchObject({ kind: 'needs', text: 'Say yes' });
+    expect(jobStateOf('{').text).toBeUndefined();
   });
 });

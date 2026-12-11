@@ -234,7 +234,8 @@ describe('createWorkedInScanner', () => {
       const parse = vi.spyOn(JSON, 'parse');
       try {
         expect(await only(prompt(`please look at ${repo('api')}`).repeat(5) + read(path.join(repo('docs'), 'a.md'), repo('app')))).toEqual([repo('docs')]);
-        expect(parse.mock.calls.filter(([text]) => typeof text === 'string' && text.includes('"type":"user"'))).toHaveLength(0);
+        // Only the first prompt (W241), once, of the five.
+        expect(parse.mock.calls.filter(([text]) => typeof text === 'string' && text.includes('"type":"user"'))).toHaveLength(1);
       } finally {
         parse.mockRestore();
       }
@@ -860,7 +861,8 @@ describe('createWorkedInScanner', () => {
           // Each once: the two that start like one as entries, and the reordered one, which names a
           // PR URL in the main transcript, by W94's rule, which reads no link from it.
           expect(parse.mock.calls.filter(([text]) => String(text).includes('"pr-link"'))).toHaveLength(3);
-          expect(parse.mock.calls.filter(([text]) => String(text).includes('made-up'))).toHaveLength(0);
+          // Only the first prompt (W241), once, of the 50 prompts and 50 replies.
+          expect(parse.mock.calls.filter(([text]) => String(text).includes('made-up'))).toHaveLength(1);
         } finally {
           parse.mockRestore();
         }
@@ -957,7 +959,8 @@ describe('createWorkedInScanner', () => {
         expect(await links()).toEqual([{ kind: 'opened', repo: 'example/demo-app', number: 12, lastAt: time(4) }]);
         const parsed = parse.mock.calls.map(([text]) => String(text));
         expect(parsed.filter((text) => text.includes(read.id) && text.includes('"tool_result"'))).toHaveLength(0);
-        expect(parsed.filter((text) => text.includes('made-up prompt') || text.includes('made-up reply') || text.includes('/pull/9'))).toHaveLength(0);
+        // Only the first prompt (W241), once.
+        expect(parsed.filter((text) => text.includes('made-up prompt') || text.includes('made-up reply') || text.includes('/pull/9'))).toEqual([expect.stringContaining('made-up prompt')]);
         expect(parsed.filter((text) => text.includes(create.id))).toHaveLength(2);
       } finally {
         parse.mockRestore();
@@ -996,4 +999,31 @@ describe('createWorkedInScanner against a real git repo', () => {
     expect(scanner.workedIn(SESSION)).toMatchObject([{ key: api, root: code, calls: 2, changes: 1 }]);
     scanner.stop();
   }, 20_000);
+});
+
+describe('the first prompt and when a session was active (W241)', () => {
+  it('keeps the main transcript’s first prompt, past meta lines, and the ten-minute buckets its files have entries in', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'pitwall-test-w241-'));
+    try {
+      const file = path.join(dir, 'session.jsonl');
+      const meta = `${JSON.stringify({ type: 'user', isMeta: true, timestamp: new Date(AT).toISOString(), message: { content: 'Caveat: made-up meta line' } })}\n`;
+      // Entries at minute 0 and at minute 120, two hours apart; nothing between.
+      await writeFile(file, meta + prompt('https://made-up.slack.com/archives/C0MADEUP1/p1765145000123456 reply to this') + prompt('a later prompt') + call('TodoWrite', { todos: [] }, dir, 120));
+      const scanner = createWorkedInScanner({ home: dir });
+      expect(scanner.firstPrompt?.(SESSION)).toBeUndefined();
+      expect(scanner.activeIn?.(SESSION, AT, AT)).toBeUndefined();
+      scanner.track([{ sessionId: SESSION, file, startKey: dir }], [dir]);
+      await scanner.settled();
+      expect(scanner.firstPrompt?.(SESSION)).toBe('https://made-up.slack.com/archives/C0MADEUP1/p1765145000123456 reply to this');
+      expect(scanner.activeIn?.(SESSION, AT - 60_000, AT + 60_000)).toBe(true);
+      expect(scanner.activeIn?.(SESSION, AT + 120 * 60_000, AT + 121 * 60_000)).toBe(true);
+      expect(scanner.activeIn?.(SESSION, AT + 50 * 60_000, AT + 70 * 60_000)).toBe(false);
+      // A window wider than the buckets kept is checked bucket by bucket the other way round.
+      expect(scanner.activeIn?.(SESSION, 0, AT * 2)).toBe(true);
+      expect(scanner.activeIn?.('another', 0, AT * 2)).toBeUndefined();
+      scanner.stop();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
