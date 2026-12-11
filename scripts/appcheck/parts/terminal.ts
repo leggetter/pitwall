@@ -290,6 +290,28 @@ const part: Part = {
       t.expect(await page.evaluate(RING), 'the screen shows the focus ring again');
     });
 
+    await t.step("Claude Code's agent view, spotted by its title, gets no keys or pastes; Back to this session attaches again (W258)", async () => {
+      server.clearRecords();
+      // The title the agent view sets as it opens, after ← at an empty prompt (Claude Code 2.1.345), and a made-up line.
+      server.writeAttaches('\u001b]0;3 awaiting input · claude agents\u0007\r\nmade-up agent view\r\n');
+      const shown = `!!${VIEW}?.querySelector('.attach-agent-view')`;
+      await page.waitFor('the agent view notice', shown, 2000);
+      // A paste on what has focus, the screen: xterm.js's own paste, which pitwall then sends nowhere. No key presses (W64).
+      await page.evaluate(`(() => {
+        const data = new DataTransfer();
+        data.setData('text/plain', 'pasted');
+        document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      })()`);
+      await page.settle(150);
+      t.expectEqual(keys(), [], 'the paste reaches no session');
+      t.expectEqual(await page.evaluate(attachStatus), 'attached', 'still attached');
+      await t.shot('agent-view');
+      await page.click('Back to this session', `${VIEW}?.querySelector('.attach-agent-view button')`);
+      await page.waitFor('the notice gone', `!${shown}`, 2000);
+      await page.waitFor('attached again', `${attachStatus} === 'attached'`, 5000);
+      t.expectEqual(server.records.attaches.map((each) => [each.name, each.restart ?? false]), [[NAMES.prompting, false]], 'one attach, to the same session, never a restart');
+    });
+
     await t.step('j passing through attaches only the session it rests on, with no keyboard', async () => {
       await t.fresh({ search: '?view=all' });
       await openFromRow(t, NAMES.conversation);

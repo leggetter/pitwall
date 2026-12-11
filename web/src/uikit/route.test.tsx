@@ -24,6 +24,8 @@ vi.mock('@xterm/xterm', () => ({
     }
     open() {}
     onData() {}
+    // The titles the output sets, for the agent view (W258).
+    onTitleChange() {}
     write() {}
     focus() {}
     dispose() {}

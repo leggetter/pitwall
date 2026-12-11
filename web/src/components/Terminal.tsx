@@ -46,6 +46,13 @@
 // Keys that detach (W206): `claude attach` detaches on Ctrl+Z, and on a second Ctrl+C or Ctrl+D. In
 // pitwall, leaving the tab is the detach (Phil, 2026-12-10), so Ctrl+Z never reaches the session, and
 // a Ctrl+C or Ctrl+D within DETACH_WINDOW_MS of one that did is swallowed. The first still interrupts.
+//
+// Claude Code's agent view (W258): ← at an empty prompt in `claude attach` leaves the session for the
+// agent view, which lists every background session on the machine, where space replies to one, Ctrl+X
+// removes one and typing starts a new one. The Terminal tab is for one session, so while the view
+// shows, spotted by the terminal title it sets (isAgentViewTitle), no key or paste reaches it: Esc, or
+// Back to this session, attaches to this session again, as Attach again does. Claude Code has no way to
+// turn the view off for `claude attach` alone: `disableAgentView` turns off `claude attach` too.
 
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ATTACH_COMMAND, attachSocketUrl, endMessage, startReconnectingAttach, type AttachEnd, type AttachEnv, type AttachSession, type AttachStatus, type EndNotice } from '../attach.js';
@@ -96,7 +103,18 @@ export interface TerminalHandle {
   focus(): void;
   /** Whether text is selected in it, so a click that ends a drag-select doesn't attach again (W206 review, L1). */
   hasSelection?(): boolean;
+  /** The title the program sets (OSC 0 or 2), each time it sets one (W258). */
+  onTitleChange?(listener: (title: string) => void): void;
   dispose(): void;
+}
+
+/**
+ * Whether a terminal title is Claude Code's agent view's (W258): "claude agents", or "<n> awaiting
+ * input · claude agents" once it has counted (Claude Code 2.1.345, spike in PLAN.md's W258). A session's
+ * own screen sets an empty title, or none.
+ */
+export function isAgentViewTitle(title: string): boolean {
+  return /(^|·\s*)claude agents$/.test(title.trim());
 }
 
 /** xterm.js (xterm.ts), loaded on first use so the dashboard doesn't download it up front. */
@@ -195,6 +213,10 @@ function isLeaveKey(event: KeyboardEvent): boolean {
  * return for Enter with or without Shift, and that submits.
  */
 export const NEW_LINE = '\n';
+
+/** What the Terminal tab says while Claude Code's agent view shows in it (W258). */
+export const AGENT_VIEW_TEXT =
+  "Claude Code's agent view opened here. It lists every background session, so pitwall sends it no keys. Press Esc, or Back to this session, to attach to this session again.";
 
 /** RIS, a full reset, written before a reconnect's repaint (W206). */
 const RESET = new TextEncoder().encode('\u001bc');
@@ -320,9 +342,18 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
   };
   const holdRef = useRef(hold);
   holdRef.current = hold;
-  /** Sends keys to the session, unless they're held after a reconnect. */
+  // Claude Code's agent view shows in the screen (W258): no key or paste reaches it.
+  const [agentView, setAgentView] = useState(false);
+  const agentViewRef = useRef(false);
+  const showAgentView = (on: boolean) => {
+    agentViewRef.current = on;
+    setAgentView(on);
+  };
+  const agentViewSetRef = useRef(showAgentView);
+  agentViewSetRef.current = showAgentView;
+  /** Sends keys to the session, unless they're held after a reconnect or the agent view shows. */
   const sendRef = useRef((data: string) => {
-    if (!heldRef.current) session.current?.input(data);
+    if (!heldRef.current && !agentViewRef.current) session.current?.input(data);
   });
   // Where the last press in the screen was, so a click that ends a drag doesn't attach again (L1).
   const pressedAt = useRef<{ x: number; y: number } | undefined>(undefined);
@@ -380,8 +411,9 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
     setStatus({ kind: 'connecting' });
     // A new screen, which has no focus yet: the last one's went with it, with or without a blur.
     setFocused(false);
-    // A new attach was asked for: nothing to hold.
+    // A new attach was asked for: nothing to hold, and a new `claude attach` opens on the session.
     holdRef.current(false);
+    agentViewSetRef.current(false);
     // Only the first attempt waits: Attach again is asked for.
     quiet.current = attempt === 0 && waits.current;
 
@@ -399,6 +431,8 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
         onStatus: (next) => {
           if (disposed) return;
           setStatus(next);
+          // A new `claude attach` opens on the session, and an ended one shows nothing (W258).
+          agentViewSetRef.current(false);
           if (next.kind === 'reconnecting') {
             // Hold keys from here until a click or Tab after the attach (M1), and take focus off the
             // screen, to the Terminal tab as F6 does, so the next key you type can't go to it.
@@ -460,6 +494,10 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
           screenTerminal.current = created;
           // Keys before the attach has started go nowhere, as every key does then.
           created.onData((data) => sendRef.current(data));
+          // The agent view sets its title as it opens; going back to a session sets another (W258).
+          created.onTitleChange?.((title) => {
+            if (!disposed) agentViewSetRef.current(isAgentViewTitle(title));
+          });
           if (typeof ResizeObserver !== 'undefined') {
             observer = new ResizeObserver(() => {
               created.fit();
@@ -495,6 +533,13 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
       const current = statusRef.current;
       if (current.kind === 'ended' && attachesOnGesture(current.end) && !isLeaveKey(event) && isGestureKey(event)) {
         // The fallback (W206): this key attaches again, as Attach again does, and goes no further.
+        event.preventDefault();
+        event.stopPropagation();
+        reattachRef.current();
+        return;
+      }
+      if (agentViewRef.current && event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        // Out of the agent view, back to this session, by attaching again (W258). Nothing reaches the view.
         event.preventDefault();
         event.stopPropagation();
         reattachRef.current();
@@ -651,6 +696,20 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
           }}
           onCancel={onClose}
         />
+      )}
+      {agentView && status.kind === 'attached' && (
+        <Alert
+          tone="warning"
+          role="status"
+          className="attach-notice attach-agent-view"
+          actions={
+            <Button variant="outline" size="sm" icon="retry" onClick={() => reattachRef.current()}>
+              Back to this session
+            </Button>
+          }
+        >
+          {AGENT_VIEW_TEXT}
+        </Alert>
       )}
       {notice && (
         // It arrives live: an alert when it failed, a status when it ended as asked (4: Alerts and banners).
