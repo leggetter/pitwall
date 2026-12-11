@@ -133,11 +133,12 @@ describe('session helpers', () => {
     expect(badge({ kind: 'background', state: 'blocked', askedYou: asked })).toEqual({ status: 'asked', label: 'Asked you', look: 'subtle-warning' });
     expect(badge({ kind: 'background', state: 'blocked' })).toEqual({ status: 'blocked', label: 'Blocked', look: 'solid-warning' });
     expect(badge({ status: 'idle', askedYou: asked })).toEqual({ status: 'asked', label: 'Asked you', look: 'subtle-warning' });
-    // Finished: the state, not the question, which the row shows apart, as an outline badge.
-    expect(badge({ kind: 'background', state: 'done', alive: false, status: undefined, finished: true, askedYou: asked })).toEqual({
-      status: 'done',
-      label: 'Done',
-      look: 'subtle-success',
+    // Stopped: the state, not the question, which the row shows apart, as an outline badge. A job that
+    // finished done keeps its question in Needs you instead (W252), through the index's 'asked'.
+    expect(badge({ kind: 'background', state: 'stopped', alive: false, status: undefined, finished: true, askedYou: asked })).toEqual({
+      status: 'stopped',
+      label: 'Stopped',
+      look: 'subtle-neutral',
     });
     expect(badge({ kind: 'background', state: 'failed', alive: false, pid: undefined, status: undefined, finished: true, askedYou: asked })).toEqual({
       status: 'failed',

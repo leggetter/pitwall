@@ -438,6 +438,20 @@ const part: Part = {
       await t.shot('turn-ended-recaps-off');
     });
 
+    await t.step('a job that finished done keeps its question in Needs you, and its badge is Asked you, not Done (W252)', async () => {
+      await t.fresh({ search: '?view=all' });
+      const shownBadge = (name: string) => `(() => { const b = (${row(name)})?.closest('li.session')?.querySelector('.session-badges [data-status]'); return b ? { text: b.textContent, status: b.getAttribute('data-status'), attention: b.closest('li.session').dataset.attention ?? null, outlines: [...b.closest('li.session').querySelectorAll('.session-badges .badge-outline')].map((o) => o.textContent) } : null; })()`;
+      // Recaps off here, so before its question it shows Turn ended, in the Finished list, as a finished done job no recap has read.
+      await page.waitFor('All sessions', `!!document.querySelector('.session-list .finished-toggle')`, 15_000);
+      await openFinished(t);
+      await page.waitFor('its badge before', `(${badge(RECAPPED.done)}) === 'Turn ended'`);
+      server.world.need(server.world.byName(RECAPPED.done).sessionId, { needsYou: { reason: 'asked' }, askedYou: { reason: 'question', excerpt: 'Shall I merge the made-up change?' } });
+      server.broadcast();
+      await page.waitFor('its badge', `(${badge(RECAPPED.done)}) === 'Asked you'`);
+      t.expectEqual(await page.evaluate(shownBadge(RECAPPED.done)), { text: 'Asked you', status: 'asked', attention: 'true', outlines: [] }, 'Asked you, in Needs you, with no second outline Asked you');
+      await t.shot('finished-done-asked');
+    });
+
     await t.step('the latest recap failed: the app strip says so, and a session with none says none came', async () => {
       await t.fresh({ search: '?view=all', recaps: 'failing' });
       t.expect((await page.evaluate<string | null>(APP_STRIP))?.includes(RECAPS_ERROR) ?? false, 'the app strip, in pitwall’s words', await page.evaluate(APP_STRIP));

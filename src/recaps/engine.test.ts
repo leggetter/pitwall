@@ -1165,8 +1165,9 @@ describe('what the snapshot shows', () => {
       for (const state of ['working', 'blocked'] as const) expect(before.h.engine.decorate({ ...before.a, state }), state).not.toHaveProperty('needsYou');
       const mixed = await recapped({ todos: [handoff[0], { text: handoff[1]!.text, owner: 'you' }], waitingOn: 'CI' });
       expect(mixed.h.engine.decorate(mixed.a)).not.toHaveProperty('needsYou');
-      // Finished and stale sessions stay out whatever the to-dos say.
-      expect(h.engine.decorate({ ...a, finished: true })).not.toHaveProperty('needsYou');
+      // Stopped, failed and stale sessions stay out whatever the to-dos say; a job that finished done keeps its to-do for you (W252).
+      for (const state of ['stopped', 'failed'] as const) expect(h.engine.decorate({ ...a, alive: false, finished: true, state }), state).not.toHaveProperty('needsYou');
+      expect(other.h.engine.decorate({ ...other.a, alive: false, finished: true }).needsYou).toEqual({ reason: 'recap', text: 'Push the hand-off commit' });
       expect(h.engine.decorate({ ...a, stale: true })).not.toHaveProperty('needsYou');
     });
 
@@ -1262,13 +1263,16 @@ describe('what the snapshot shows', () => {
     expect(h.engine.decorate(a)).not.toHaveProperty('needsYou');
   });
 
-  it('never for a working, stale or finished session, a stale recap, or one that waits on anyone else', async () => {
+  it('never for a working, stale, stopped or failed session, a stale recap, or one that waits on anyone else', async () => {
     const { h, a } = await recapped();
     const newer = new Date(Date.parse(a.lastActivityAt!) + 1000).toISOString();
     expect(h.engine.decorate({ ...a, lastActivityAt: newer })).toMatchObject({ recap: { stale: true } });
     expect(h.engine.decorate({ ...a, lastActivityAt: newer })).not.toHaveProperty('needsYou');
     expect(h.engine.decorate({ ...a, stale: true })).not.toHaveProperty('needsYou');
-    expect(h.engine.decorate({ ...a, finished: true })).not.toHaveProperty('needsYou');
+    for (const state of ['stopped', 'failed'] as const) expect(h.engine.decorate({ ...a, alive: false, finished: true, state }), state).not.toHaveProperty('needsYou');
+    // A job that finished done keeps its recap's to-do for you (W252), but not from a stale recap.
+    expect(h.engine.decorate({ ...a, alive: false, finished: true }).needsYou).toMatchObject({ reason: 'recap' });
+    expect(h.engine.decorate({ ...a, alive: false, finished: true, lastActivityAt: newer })).not.toHaveProperty('needsYou');
     h.facts.set('a', { file: '/made-up/projects/a.jsonl', turnEnded: false });
     h.engine.observe(new Map(h.facts));
     expect(h.engine.decorate(a)).not.toHaveProperty('needsYou');

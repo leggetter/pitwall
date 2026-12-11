@@ -73,7 +73,7 @@
 // title, how many to-dos are yours and the first of them), its title from the recap, and Needs you's
 // 'recap' reason (protocol.ts NeedsYou), with that first to-do for you, when the recap is current,
 // says it's waiting on you, and no earlier reason holds; never for a working, stale or finished
-// session.
+// session, but for a job that finished `done` (W252), which keeps it.
 // Before pitwall's first recap of a session, and while the day's budget is spent, Claude Code's own
 // `away_summary` stands in for it (source 'claude-code'), which never sets Needs you.
 //
@@ -108,6 +108,7 @@ import { pitwallHome } from '../server/launch.js';
 import { modelRejectedMessage } from '../server/work.js';
 import { checkClaudeVersion, prepareRelayDir } from '../server/relay.js';
 import { recapHandoff } from './handoff.js';
+import { keepsOwnNeeds } from '../shared/needsYou.js';
 import { budgetFile, type BudgetStore } from './budget.js';
 import { runRecapCall, spawnRecapChild, type CallOutcome, type RecapSpawner } from './call.js';
 import { recapStoreDir, type RecapStore } from './store.js';
@@ -1003,7 +1004,8 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
 
   /** Needs you's 'recap' reason, when it holds and no earlier reason does (NeedsYou's order). */
   function needsYouOf(session: SessionSummary, recap: SessionRecap): NeedsYou | undefined {
-    if (recap.source !== 'pitwall' || recap.stale === true || session.stale || session.finished) return undefined;
+    // A job that finished `done` keeps its recap's to-do for you (W252, keepsOwnNeeds()); other finished sessions don't.
+    if (recap.source !== 'pitwall' || recap.stale === true || session.stale || (session.finished && !keepsOwnNeeds(session))) return undefined;
     // While its turn runs, only a step that is due whatever it waits on counts (W174): the session may be
     // about to ask you itself, so a waitingOn of 'you' alone isn't enough, as before.
     const next = working(session) ? dueNow(recap) : yourNext(recap);

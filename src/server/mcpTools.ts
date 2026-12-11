@@ -53,6 +53,7 @@
 import { ConversationCursorError, isWellFormedCursor } from '../index/conversation.js';
 import { cap, plainLine, tail } from '../index/text.js';
 import { stripInvisible } from '../shared/hiddenText.js';
+import { indexNeedsYou } from '../shared/needsYou.js';
 import { isTurnEnded } from '../shared/sessionState.js';
 import type { PrSource } from '../prs/index.js';
 import type { RecapEngine } from '../recaps/engine.js';
@@ -201,7 +202,8 @@ export function plainBlock(raw: string, max: number): { text: string; cut: boole
 /** One line of a session's state, in pitwall's words. */
 export function stateOf(session: SessionSummary): string {
   if (session.ended === true) return 'ended';
-  if (session.finished) return session.state ?? 'finished';
+  // A job that finished `done` before a recap read its last reply (W252) says so, as the page's Turn ended does.
+  if (session.finished) return isTurnEnded(session) ? 'turn ended, process exited' : session.state ?? 'finished';
   if (session.stale) return 'stale';
   if (session.status === 'waiting') return 'waiting at a prompt';
   // A running job Claude Code calls done that no recap has read since its last reply (W249), as the page's badge says.
@@ -377,7 +379,8 @@ export function createSupervisorTools(sources: SupervisorToolSources): McpTool[]
       const target = wantedPr === undefined ? undefined : prList.find((each) => each.repo.toLowerCase() === wantedPr!.repo && each.number === wantedPr!.number);
       const owner = target === undefined ? undefined : prOwner(target, all);
       const linkTo = (session: SessionSummary): PrLinkKind | undefined => (wantedPr === undefined ? undefined : prLinkTo(session, wantedPr, target));
-      const done = (session: SessionSummary) => session.finished || session.ended === true;
+      // A job that finished `done` and still needs the user (W252) is listed by default, as the page's Needs you has it.
+      const done = (session: SessionSummary) => (session.finished || session.ended === true) && !indexNeedsYou(session);
       // A PR, an id or a time asks after work that may be done, so finished sessions count unless said otherwise.
       const withFinished = args.finished ?? (wantedPr !== undefined || wantedId !== undefined || window !== undefined);
       const idHit = (session: SessionSummary) => wantedId === undefined || idMatches(session, wantedId);

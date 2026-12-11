@@ -231,6 +231,14 @@ describe('list_sessions', () => {
     expect(await call(made.read_session!, { id: 'r' })).toMatchObject({ isError: true });
   });
 
+  it('lists a job that finished done and still needs the user by default (W252), and says when no recap has read its last reply', async () => {
+    const made = tools({ sessions: [session('asked', { finished: true, alive: false, state: 'done', kind: 'background', needsYou: { reason: 'asked' } }), session('quiet', { finished: true, alive: false, state: 'done', kind: 'background' }), session('stopped', { finished: true, alive: false, state: 'stopped', kind: 'background', needsYou: { reason: 'asked' } })] });
+    expect(((await call(made.list_sessions!)).json.sessions as { id: string }[]).map((each) => each.id)).toEqual(['asked']);
+    const all = (await call(made.list_sessions!, { finished: true })).json.sessions as { id: string; state: string }[];
+    expect(all.find((each) => each.id === 'quiet')?.state).toBe('turn ended, process exited');
+    expect(all.find((each) => each.id === 'stopped')?.state).toBe('stopped');
+  });
+
   it('leaves finished and ended sessions out unless asked, and filters to those that need you', async () => {
     const made = tools({ sessions: [session('done', { finished: true, state: 'done', kind: 'background' }), session('ended', { ended: true, finished: true, alive: false }), session('needs', { needsYou: { reason: 'prompt' }, status: 'waiting', waitingFor: 'permission prompt' }), session('idle')] });
     expect(((await call(made.list_sessions!)).json.sessions as { id: string }[]).map((each) => each.id)).toEqual(['needs', 'idle']);
@@ -238,7 +246,8 @@ describe('list_sessions', () => {
     expect(all.map((each) => [each.id, each.state])).toEqual([
       ['needs', 'waiting at a prompt'],
       ['idle', 'idle'],
-      ['done', 'done'],
+      // A job that finished done that no recap has read (W252).
+      ['done', 'turn ended, process exited'],
       ['ended', 'ended'],
     ]);
     const needs = (await call(made.list_sessions!, { needsYou: true })).json.sessions as Record<string, unknown>[];
@@ -738,7 +747,7 @@ const BY_STATUS: Record<SessionStatus, Partial<SessionSummary>> = {
   'handed-off': { kind: 'background', state: 'done', finished: true, spinOff: { kind: 'proposal', key: '0123456789abcdef', folder: '/made/up', prompt: 'Read NOW.md', source: 'recap' } },
   'waiting-on': { kind: 'background', state: 'done', finished: true, recap: { waitingOn: 'CI', title: 't', forYou: 0, at: new Date(NOW).toISOString(), source: 'pitwall' } },
   'turn-ended': { kind: 'background', state: 'done', status: undefined },
-  done: { kind: 'background', state: 'done', finished: true },
+  done: { kind: 'background', state: 'done', finished: true, recap: { waitingOn: 'nothing', title: 't', forYou: 0, at: new Date(NOW).toISOString(), source: 'pitwall' } },
   stopped: { kind: 'background', state: 'stopped', finished: true, alive: false },
   'not-running': { alive: false, status: undefined },
   busy: { status: 'busy' },

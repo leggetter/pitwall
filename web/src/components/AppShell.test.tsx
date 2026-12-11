@@ -901,7 +901,7 @@ describe('session rows', () => {
     expect(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((name) => badges(name).join(', '))).toEqual([
       'Busy',
       '',
-      'Done',
+      'Turn ended', // finished done, and no recap has read it (W252)
       'Failed',
       'Stopped',
       'Not running',
@@ -1306,7 +1306,8 @@ describe('finished sessions', () => {
     expect(done.className).toContain('finished');
     expect(done.className).not.toContain('attention');
     expect(done.dataset.attention).toBeUndefined();
-    expect(badges('done-one')).toEqual(['Done', 'Asked you']);
+    // Finished done with no recap that has read it: Turn ended (W252). The fixture has no index reason, so the question stays an outline.
+    expect(badges('done-one')).toEqual(['Turn ended', 'Asked you']);
     const asked = within(done).getByText('Asked you').closest('.badge')!;
     expect(asked.className).toContain('badge-outline');
     expect(asked.hasAttribute('data-status')).toBe(false);

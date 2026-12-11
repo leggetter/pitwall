@@ -1016,7 +1016,7 @@ export const LOOKUP_ERRORS = {
  * Adds the spawn, stop, remove and resume routes. Call it after the /api/*
  * checks and before the /api/* catch-all, as ServerInternals.routes does.
  */
-export function registerActions(app: Hono, indexer: Pick<Indexer, 'latest' | 'pollSoon' | 'noteRestart' | 'liveRows'>, options: ActionOptions = {}): void {
+export function registerActions(app: Hono, indexer: Pick<Indexer, 'latest' | 'pollSoon' | 'noteRestart' | 'noteStopped' | 'liveRows'>, options: ActionOptions = {}): void {
   const run = options.run ?? runCommand;
   const claudeBin = options.claudeBin ?? 'claude';
   const timeoutMs = options.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
@@ -1113,6 +1113,8 @@ export function registerActions(app: Hono, indexer: Pick<Indexer, 'latest' | 'po
     if (result.code !== 0) {
       return answer({ ok: false, error: wholeMessage(said(result)) ?? `claude ${verb} exited with code ${result.code}.` }, 409);
     }
+    // `claude stop` leaves a done job at done (W252): the index lists it as stopped, so it leaves Needs you.
+    if (verb === 'stop') indexer.noteStopped?.(session.sessionId, (options.now ?? Date.now)());
     return answer({ ok: true }, 200);
   };
 

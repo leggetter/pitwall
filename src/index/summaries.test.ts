@@ -444,17 +444,28 @@ describe('toSessionSummary', () => {
       expect(toSessionSummary(background({ state: 'working', status: 'busy' }), quiet, NOW, { job: { kind: 'unknown' } })).not.toHaveProperty('needsYou');
     });
 
-    it('is never set on a stale or a finished session, whatever its reasons', () => {
+    it('is never set on a stale, stopped, failed or ended session, whatever its reasons', () => {
       const old: TranscriptInfo = { ...askedTurn, lastActivityAt: iso(NOW - 9 * DAY) };
       const stale = toSessionSummary(background({ status: 'waiting' }), old, NOW, { job: needs('Still there?'), restartedAtMs: NOW - 1000 });
       expect(stale.stale).toBe(true);
       expect(stale).not.toHaveProperty('needsYou');
-      const done = toSessionSummary(background({ state: 'done', pid: undefined, status: undefined }), askedTurn, NOW, { job: needs('?'), restartedAtMs: NOW - 1000 });
-      expect(done.finished).toBe(true);
-      expect(done).not.toHaveProperty('needsYou');
+      for (const state of ['stopped', 'failed'] as const) {
+        const gone = toSessionSummary(background({ state, pid: undefined, status: undefined }), askedTurn, NOW, { job: needs('?'), restartedAtMs: NOW - 1000 });
+        expect(gone.finished, state).toBe(true);
+        expect(gone, state).not.toHaveProperty('needsYou');
+      }
       const endedSession = toSessionSummary(row({ pid: undefined, status: undefined }), askedTurn, NOW, { ended: true, restartedAtMs: NOW - 1000 });
       expect(endedSession.askedYou).toEqual(asked);
       expect(endedSession).not.toHaveProperty('needsYou');
+    });
+
+    it("keeps 'asked' on a job that finished done (W252), and only that: its process ending didn't answer it", () => {
+      const done = toSessionSummary(background({ state: 'done', pid: undefined, status: undefined }), askedTurn, NOW, { job: needs('?'), restartedAtMs: NOW - 1000 });
+      expect(done.finished).toBe(true);
+      expect(done.needsYou).toEqual({ reason: 'asked' });
+      // Nothing asked: no reason, whatever the job's file or a restart said.
+      const quietDone = toSessionSummary(background({ state: 'done', pid: undefined, status: undefined }), { ...quiet, turnEnded: true }, NOW, { job: needs('?'), restartedAtMs: NOW - 1000 });
+      expect(quietDone).not.toHaveProperty('needsYou');
     });
   });
 });

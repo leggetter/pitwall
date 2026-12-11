@@ -77,7 +77,7 @@ import { SESSION_PANE_MENU_STEP, SESSION_PANE_MIN, sessionPaneLimits, sessionPan
 import { replyInConversation } from '../relay.js';
 import { finishedWaitingOnYou, WAITING_ON_TEXT, waitingPrLink } from '../recap.js';
 import { prNeedOf } from '../work.js';
-import { attachCommand, canFlag, canSnooze, isFlagged, isSnoozed, needsAttention, resumeCommand, statusBadge } from '../sessions.js';
+import { attachCommand, canFlag, canSnooze, finishedAsked, isFlagged, isSnoozed, needsAttention, resumeCommand, statusBadge } from '../sessions.js';
 import { SNOOZE_CHOICES, WAKE_ITEM } from '../snooze.js';
 import { FLAG_ITEM, UNFLAG_ITEM } from '../flags.js';
 import { PaneFillContext } from '../paneFill.js';
@@ -1211,7 +1211,7 @@ export function SessionView({
               The row's other badges, each with an info button after it, so its explanation, which is a
               hover-only tooltip in the row, is reachable here by keyboard and screen readers.
             */}
-            {session.finished && session.askedYou && (
+            {finishedAsked(session) && (
               <span className="session-view-badge">
                 <Badge look="outline">Asked you</Badge>
                 <InfoTip text={finishedAskedHint(session)} className="session-view-info" />
