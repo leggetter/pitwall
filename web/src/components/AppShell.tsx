@@ -202,7 +202,7 @@ import {
 import { useSort } from '../sort.js';
 import { isTyping, shortcutFor, useShortcutsStore, type Shortcut } from '../shortcuts.js';
 import { useStarred } from '../starred.js';
-import { newSessionDirectory, useOpenWhenListed, type StartedSession } from '../spawn.js';
+import { newSessionDirectory, prefilledTab, useOpenWhenListed, type StartedSession } from '../spawn.js';
 import { Alert, Detail } from './Alert.js';
 import { AppStrips } from './AppStrip.js';
 import { Button } from './Button.js';
@@ -2437,7 +2437,7 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
         <NewSessionDialog
           key={`pr:${prKey(prStart.pr)}:${prStart.cwd}`}
           snapshot={dialogSnapshot ?? snapshot}
-          tab={tab}
+          tab={prefilledTab(prStart.cwd, snapshot.roots, tab)}
           prefill={prPrefill(prStart.pr, prStart.cwd)}
           subtitle={prSubtitle(prStart.pr)}
           notice={prStart.cloned && <ClonedNotice repo={prStart.pr.repoLabel} cwd={prStart.cwd} hint={prStart.cloned.hint} />}
@@ -2461,7 +2461,8 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
         const asWorker = workerKind === 'worker';
         const props = {
           snapshot: dialogSnapshot ?? snapshot,
-          tab,
+          // The folder's own root, not the open tab's (W256): the block names the folder, and you read it before Start.
+          tab: prefilledTab(spinOffStart.cwd, snapshot.roots, tab),
           prefill: { cwd: spinOffStart.cwd, prompt: spinOffStart.prompt, ...(spinOffStart.name === undefined ? {} : { name: spinOffStart.name }) },
           subtitle: spinOffSubtitle(spinOffStart.from),
           onClose: () => setSpinOffStart(undefined),

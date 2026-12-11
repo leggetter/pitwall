@@ -72,9 +72,9 @@ function memory(): StorageSource & { values: Map<string, string> } {
   return Object.assign(() => storage, { values });
 }
 
-function renderAppShell(server: Server = fakeServer(), first: IndexSnapshot = snap(), storage = memory()) {
+function renderAppShell(server: Server = fakeServer(), first: IndexSnapshot = snap(), storage = memory(), search = '?view=needs-you') {
   const api = createApiClient({ apiKey: 'k'.repeat(43), fetch: server.fetch });
-  const navigation = memoryNavigation('?view=needs-you');
+  const navigation = memoryNavigation(search);
   const attach: AttachEnv = { token: 'pitwall-test-token-0123456789abcdefghijklmnop', createSocket: fakeSockets().factory, host: '127.0.0.1:4517' };
   const ui = (s: IndexSnapshot) => (
     <ApiContext.Provider value={api}>
@@ -101,6 +101,7 @@ const needsYouItem = () => [...document.querySelectorAll<HTMLAnchorElement>('a[d
 const dialog = () => screen.getByRole('dialog', { name: 'New session' });
 const field = (name: 'Name' | 'First prompt') => within(dialog()).getByRole('textbox', { name: name === 'Name' ? /^Name/ : name }) as HTMLInputElement | HTMLTextAreaElement;
 const directory = () => within(dialog()).getByRole('combobox', { name: 'Directory' }) as HTMLInputElement;
+const dialogText = () => screen.queryByRole('dialog', { name: 'New session' })?.textContent ?? '';
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -219,6 +220,28 @@ describe('a spin-off proposal in Needs you', () => {
 });
 
 // W218 piece 3: a block's `reports-back: yes` makes the started session a worker of the session that proposed it.
+describe('a spin-off proposal for a folder under another root (W256)', () => {
+  // Two roots, so the header has a tab for each (W38). The session that asked is under ROOT, and its block
+  // names a folder under OTHER. New session takes the folder's root, not the open tab's: W38's rule is about
+  // where a session is listed, and the server's spawn check takes a folder under any root.
+  const OTHER = '/Users/example/oss';
+  const BLOG = `${OTHER}/blog`;
+  const crossRoot = (): IndexSnapshot =>
+    snapshot([group({ key: DEMO, label: 'demo-app', root: ROOT, sessions: [asker({ ...PROPOSAL, folder: BLOG })] })], { roots: [ROOT, OTHER] });
+
+  it('opens New session in that folder from the open root tab, and Start session starts it there', async () => {
+    const server = fakeServer([200, { ok: true, cwd: BLOG, name: 'tidy-readme', prompt: PROMPT }]);
+    renderAppShell(server, crossRoot(), memory(), `?view=needs-you&root=${encodeURIComponent(ROOT)}`);
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    expect(directory().value).toBe(shortenHome(BLOG));
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(dialogText()).not.toContain('Use a directory under');
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)).toEqual({ url: SPAWN_PATH, body: { cwd: BLOG, name: 'tidy-readme', prompt: PROMPT } });
+  });
+});
+
 describe('a spin-off proposal that reports back', () => {
   const WORKER: SpinOff = { ...PROPOSAL, reportsBack: true };
   const CHECKED: [number, unknown] = [200, { ok: true, cwd: DOCS, name: 'tidy-readme', prompt: PROMPT, reportsBack: true }];
