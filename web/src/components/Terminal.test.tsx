@@ -1393,7 +1393,7 @@ describe("SessionView: Clear context and resume on the Terminal tab's bar after 
     }
   });
 
-  it("isn't there when the hand-off mode is off (W217), for all of pitwall or the thread; auto still asks, for now", async () => {
+  it("isn't there when the hand-off mode is off (W217), for all of pitwall or the thread; auto shows the bar too", async () => {
     const { view } = await attached({ spinOff: handoff, handoffMode: { effective: 'off' } });
     expect(within(bar(view)).queryByText('Handed off')).toBeNull();
     expect(button(view)).toBeNull();

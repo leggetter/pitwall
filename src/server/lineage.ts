@@ -309,6 +309,29 @@ export class LineageStore {
     return options.running?.(sessionId) === true && next.how !== 'clear' ? undefined : next.to;
   }
 
+  /**
+   * The sessions `sessionId` continues, nearest first, along lines pitwall saw happen only (W217 option A,
+   * the hand-off mode review's must-dos): a step back to `from` counts only when one observed line leads
+   * into the session from `from` and `from`'s sole observed successor is the session, as W218's F1 and F2
+   * read a chain forward. Never an `inferred` line, which a session that writes its job's state.json could
+   * add, so a session can't join another thread and take its hand-off mode. At most CHAIN_MAX steps.
+   */
+  observedBack(sessionId: string): string[] {
+    const { into } = this.#successorMaps();
+    const back: string[] = [];
+    const seen = new Set<string>([sessionId]);
+    for (let id = sessionId; back.length < CHAIN_MAX; ) {
+      const froms = new Set((into.get(id) ?? []).map((line) => line.from).filter((from) => this.soleSuccessorOf(from, { inferred: false }) === id));
+      if (froms.size !== 1) break;
+      const from = [...froms][0]!;
+      if (seen.has(from)) break;
+      seen.add(from);
+      back.push(from);
+      id = from;
+    }
+    return back;
+  }
+
   #successorMaps(): SuccessorMaps {
     if (this.#successors === undefined || this.#successors.version !== this.#version) {
       const next = new Map<string, Set<string>>();

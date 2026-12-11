@@ -380,6 +380,13 @@ export interface SessionSummary {
    */
   handoffMode?: SessionHandoffMode;
   /**
+   * The automatic Clear and continue (W217 option A, src/server/autoContinue.ts), set by the server: on a
+   * session whose hand-off waits to be continued automatically (`waiting`, until `at`), or was held at the
+   * cap on continues in a row (`held`); or on the session a continue moved its job to (`continued`, for an
+   * hour), so the page can say it happened with no click.
+   */
+  autoContinue?: AutoContinueNote;
+  /**
    * A lead (W218): one of your sessions that hands work to other sessions, its workers. Set when you
    * marked it with Make lead, or it has a worker pitwall lists. Ids only. Left out otherwise.
    */
@@ -3312,6 +3319,12 @@ export const HANDOFF_MODE_DEFAULT: HandoffMode = 'ask';
 export function isHandoffMode(value: unknown): value is HandoffMode {
   return typeof value === 'string' && (HANDOFF_MODES as readonly string[]).includes(value);
 }
+
+/** SessionSummary.autoContinue (W217 option A). `key` is the proposal's; `from` the session that handed off. ISO 8601 times. */
+export type AutoContinueNote =
+  | { kind: 'waiting'; key: string; at: string }
+  | { kind: 'held'; key: string; cap: number }
+  | { kind: 'continued'; from: string; at: string; inRow: number };
 
 /** A session's hand-off mode (SessionSummary.handoffMode). */
 export interface SessionHandoffMode {

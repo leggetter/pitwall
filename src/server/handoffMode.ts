@@ -1,6 +1,6 @@
 // The hand-off mode (W217): what pitwall does once a session has handed off. `ask` (option B, the
-// default) offers the Terminal tab's Clear context and resume; `auto` (option A) will run Clear and
-// continue with no click, and until it's built behaves as `ask`; `off` leaves the session's hand-off
+// default) offers the Terminal tab's Clear context and resume; `auto` (option A) runs Clear and continue
+// with no click (src/server/autoContinue.ts), and offers the bar too; `off` leaves the session's hand-off
 // card only. Phil, 2026-12-01: set for all of pitwall, and overridden per conversation thread.
 //
 //   "handoffMode": "ask"
@@ -9,7 +9,8 @@
 // and the app's override from Preferences, which the server keeps for its run, as W246's context limits.
 //
 // One thread's: a choice kept by the thread's first session id, found by walking the session's lineage
-// back (W167), so a /clear, which gives the job a new session id, keeps it. Kept across restarts in
+// back (W167) along lines pitwall saw happen only (LineageStore.observedBack()), so a /clear, which gives
+// the job a new session id, keeps it. Kept across restarts in
 //
 //   $PITWALL_HOME/handoff-modes.json, 0600: { "v": 1, "threads": { "<session id>": { "mode", "at" } } }
 //
@@ -25,9 +26,11 @@
 // All under /api/*, so the server's checks come first (server.ts): Host, then Origin, then the token or
 // the apiKey, and for POST, the apiKey and an Origin.
 //
-// Lineage lines pitwall inferred (backfill(), from a job's files) count in the walk. A
-// session that can write its job's state.json could so claim another thread's choice: harmless while
-// `auto` does nothing, and a question for option A's security review.
+// Lineage lines pitwall inferred (backfill(), from a job's files) never count in the walk (W217 option A,
+// the setting's review): a session that can write its job's state.json could otherwise join another
+// thread and take its `auto`, or have setThread() delete another thread's choice. The cost: a /clear made
+// while pitwall wasn't running, which only backfill() records, starts a thread of its own. What the page
+// shows and what the automatic continue acts on are the same walk, so the two can't disagree.
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -161,12 +164,12 @@ export class HandoffModeStore {
   }
 
   /** The thread `sessionId` belongs to: its first session id, by `lineage`'s chain back. */
-  threadOf(sessionId: string, lineage: Pick<LineageStore, 'chain'> | undefined): string {
+  threadOf(sessionId: string, lineage: Pick<LineageStore, 'observedBack'> | undefined): string {
     return this.#chainBack(sessionId, lineage).at(-1) ?? sessionId;
   }
 
   /** The choice of `sessionId`'s thread: the nearest one walking back, the session itself first. */
-  threadMode(sessionId: string, lineage: Pick<LineageStore, 'chain'> | undefined): HandoffMode | undefined {
+  threadMode(sessionId: string, lineage: Pick<LineageStore, 'observedBack'> | undefined): HandoffMode | undefined {
     if (this.#threads.size === 0) return undefined;
     for (const id of this.#chainBack(sessionId, lineage)) {
       const choice = this.#threads.get(id);
@@ -176,15 +179,16 @@ export class HandoffModeStore {
   }
 
   /** What applies to `sessionId`: its thread's choice, else all of pitwall's. */
-  effective(sessionId: string, lineage: Pick<LineageStore, 'chain'> | undefined): HandoffMode {
+  effective(sessionId: string, lineage: Pick<LineageStore, 'observedBack'> | undefined): HandoffMode {
     return this.threadMode(sessionId, lineage) ?? this.mode();
   }
 
   /**
    * Sets `sessionId`'s thread's choice, kept by the thread's first session id, or clears it with `null`.
-   * Any choice kept by another session of the same chain goes, so a thread has one.
+   * Any choice kept by another session of the same chain goes, so a thread has one. The chain is the
+   * observed one only, so a choice across an inferred link is never deleted (the review's must-do 3).
    */
-  setThread(sessionId: string, mode: HandoffMode | null, lineage: Pick<LineageStore, 'chain'> | undefined): HandoffThreadSettings {
+  setThread(sessionId: string, mode: HandoffMode | null, lineage: Pick<LineageStore, 'observedBack'> | undefined): HandoffThreadSettings {
     const chain = this.#chainBack(sessionId, lineage);
     const thread = chain.at(-1) ?? sessionId;
     let changed = false;
@@ -208,7 +212,7 @@ export class HandoffModeStore {
   }
 
   /** `snapshot` with `handoffMode`, all of pitwall's, and each session's that isn't `ask` with no choice of its own; itself when all is `ask`. */
-  decorate(snapshot: IndexSnapshot, lineage: Pick<LineageStore, 'chain'> | undefined): IndexSnapshot {
+  decorate(snapshot: IndexSnapshot, lineage: Pick<LineageStore, 'observedBack'> | undefined): IndexSnapshot {
     const global = this.mode();
     let any = false;
     const groups = snapshot.groups.map((group) => {
@@ -238,12 +242,9 @@ export class HandoffModeStore {
     return () => this.#listeners.delete(listener);
   }
 
-  /** The session itself, then each it continues, nearest first. */
-  #chainBack(sessionId: string, lineage: Pick<LineageStore, 'chain'> | undefined): string[] {
-    const ids = [sessionId];
-    if (lineage === undefined) return ids;
-    for (const link of lineage.chain(sessionId).back) ids.push(link.from);
-    return ids;
+  /** The session itself, then each it continues along observed lines, nearest first. */
+  #chainBack(sessionId: string, lineage: Pick<LineageStore, 'observedBack'> | undefined): string[] {
+    return lineage === undefined ? [sessionId] : [sessionId, ...lineage.observedBack(sessionId)];
   }
 
   #changed(): void {

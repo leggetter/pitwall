@@ -131,3 +131,28 @@ describe('HandoffModeStore (W217)', () => {
     expect(view.groups[0]!.sessions.map((s) => s.handoffMode)).toEqual([{ effective: 'auto', thread: 'auto' }, { effective: 'off' }]);
   });
 });
+
+describe('the thread walk uses observed lineage lines only (W217 option A, the review must-dos)', () => {
+  it("doesn't carry a thread's choice across an inferred line, and setThread() never deletes one across it", () => {
+    const store = new HandoffModeStore();
+    const lineage = new LineageStore();
+    store.setThread(A, 'auto', lineage);
+    lineage.record({ from: A, to: B, how: 'clear', inferred: true });
+    expect(store.effective(B, lineage)).toBe('ask');
+    expect(store.threadOf(B, lineage)).toBe(B);
+    store.setThread(B, 'off', lineage);
+    expect(store.threadMode(A, lineage)).toBe('auto');
+    expect(store.threadMode(B, lineage)).toBe('off');
+  });
+
+  it('follows an observed line, but not from a session two observed lines leave', () => {
+    const store = new HandoffModeStore();
+    const lineage = new LineageStore();
+    store.setThread(A, 'auto', lineage);
+    lineage.record({ from: A, to: B, how: 'clear' });
+    expect(store.effective(B, lineage)).toBe('auto');
+    lineage.record({ from: A, to: C, how: 'continue' });
+    expect(store.effective(B, lineage)).toBe('ask');
+    expect(store.effective(C, lineage)).toBe('ask');
+  });
+});

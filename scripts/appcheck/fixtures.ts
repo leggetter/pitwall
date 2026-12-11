@@ -1577,6 +1577,14 @@ export class World {
     this.#sessions.set(sessionId, spinOff === undefined ? rest : { ...rest, spinOff });
   }
 
+  /** Sets or clears a session's note from the automatic Clear and continue (W217 option A). */
+  autoContinue(sessionId: string, note: SessionSummary['autoContinue']): void {
+    const session = this.#sessions.get(sessionId);
+    if (!session) return;
+    const { autoContinue: _old, ...rest } = session;
+    this.#sessions.set(sessionId, note === undefined ? rest : { ...rest, autoContinue: note });
+  }
+
   /** Adds assistant messages that hold spin-off blocks (W209) at the end of the session's conversation. */
   blockMessages(sessionId: string, entries: ConversationEntry[]): void {
     this.#blockMessages.set(sessionId, entries);

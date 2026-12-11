@@ -245,6 +245,24 @@ const part: Part = {
       t.expect(background.note.includes('Clear and continue types /clear'), 'its note says what it types', background);
       t.expect(background.left >= 0 && background.right <= t.viewport.width && !background.listScrollsSideways, 'inside the window, nothing scrolls sideways', background);
       await t.shot('handoff-job');
+      // W217 option A: a hand-off held at the cap on automatic continues says so on the card.
+      const proposal = handoffProposal(job.sessionId);
+      t.server.world.autoContinue(job.sessionId, { kind: 'held', key: proposal.key, cap: 3 });
+      t.server.broadcast();
+      await page.waitFor('the cap note', `!!${card}?.querySelector('[data-auto-continue]')`);
+      const held = await page.evaluate<{ text: string; left: number; right: number }>(`(() => { const p = ${card}.querySelector('[data-auto-continue]'); const r = p.getBoundingClientRect(); return { text: p.textContent, left: r.left, right: r.right }; })()`);
+      t.expect(held.text.startsWith('Not continued automatically: pitwall has already continued this thread 3 times in a row'), 'the card says the cap held it', held);
+      t.expect(held.left >= 0 && held.right <= t.viewport.width, 'the cap note is inside the window', held);
+      await t.shot('handoff-auto-held');
+      // A continue with no click: a toast says so.
+      t.server.world.autoContinue(job.sessionId, { kind: 'continued', from: job.sessionId, at: new Date().toISOString(), inRow: 1 });
+      t.server.broadcast();
+      await page.waitFor('the automatic continue toast', `[...document.querySelectorAll('.toast-message')].some((toast) => toast.textContent.includes('automatically, with no click (1 in a row)'))`);
+      await t.shot('handoff-auto-toast');
+      // Dismissed, so it covers nothing the later steps click.
+      await page.evaluate(`[...document.querySelectorAll('.toast')].find((toast) => toast.textContent.includes('with no click'))?.querySelector('.toast-dismiss')?.click()`);
+      await page.waitFor('the toast to go', `![...document.querySelectorAll('.toast-message')].some((toast) => toast.textContent.includes('with no click'))`);
+      t.server.world.autoContinue(job.sessionId, undefined);
       t.server.world.spinOff(job.sessionId, undefined);
       t.server.world.need(job.sessionId, { state: 'working', status: undefined });
       const talker = t.server.world.byName(NAMES.conversation);

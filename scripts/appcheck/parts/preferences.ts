@@ -274,7 +274,7 @@ const part: Part = {
       await page.settle(300);
       t.expectEqual(server.records.handoffModePosts, [{ path: '/api/handoff-mode', body: { override: 'auto' }, status: 200 }], 'sent once');
       t.expectEqual(await page.evaluate(cell), ['Automatic', 'Changed for this run'], 'the changed cell says so');
-      t.expectEqual(await page.evaluate(`${row}?.querySelector('.work-row-hint')?.textContent`), 'Coming in the next piece; asks for now', "it says automatic continue isn't built yet");
+      t.expectEqual(await page.evaluate(`${row}?.querySelector('.work-row-hint')?.textContent`), 'Clears and continues with no click, at most 3 in a row', 'it says what automatic continue does');
       t.expect(!(await page.evaluate<boolean>(`${DIALOG}.querySelector('.preferences-panel:not([hidden]) .inline-alert.danger') !== null`)), 'no error');
       await page.evaluate(`${select}.scrollIntoView({ block: 'center' })`);
       await t.shot('handoff-mode');

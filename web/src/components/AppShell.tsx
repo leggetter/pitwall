@@ -165,7 +165,7 @@ import { PaneFillContext, usePaneFill } from '../paneFill.js';
 import { createSessionPaneWidthStore } from '../sessionPaneWidth.js';
 import { relayAlertText } from '../relay.js';
 import { tabAttention, tabGroups, writeStoredTab } from '../rootTabs.js';
-import { clearedText, leadStateOf, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs, WORKER_NOT_STARTED, workerStartKind, type WorkerCardNote } from '../spinOff.js';
+import { AUTO_CONTINUED_TOAST_MS, autoContinuedText, clearedText, leadStateOf, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs, WORKER_NOT_STARTED, workerStartKind, type WorkerCardNote } from '../spinOff.js';
 import {
   browserNavigation,
   findGroup,
@@ -472,6 +472,18 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   const supervisorOpen = supervisorUrl.open;
   // Every listed session, for what the supervisor sent and started (W124).
   const supervisorSessions = useMemo(() => (snapshot?.groups ?? []).flatMap((group) => group.sessions), [snapshot?.groups]);
+  // A session pitwall continued with no click (W217 option A): a toast, once per continue, for a recent one.
+  const autoToasted = useRef(new Set<string>());
+  useEffect(() => {
+    for (const session of supervisorSessions) {
+      const note = session.autoContinue;
+      if (note?.kind !== 'continued') continue;
+      const key = `auto:${session.sessionId}:${note.at}`;
+      if (autoToasted.current.has(key) || !(Date.now() - Date.parse(note.at) < AUTO_CONTINUED_TOAST_MS)) continue;
+      autoToasted.current.add(key);
+      toasts.show({ tone: 'info', key, message: autoContinuedText(session.name, note.inRow) });
+    }
+  }, [supervisorSessions, toasts]);
   // Its drafts that wait on you: each counts in Needs you's badge, in every root tab, and the page title.
   const approvals = approvalsWaiting(supervisor);
   const prsSelected = isPrsSelection(selection);

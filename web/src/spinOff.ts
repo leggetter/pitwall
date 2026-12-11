@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { endsWithBackslash, isOwnHandoff } from '../../src/shared/handoff.js';
-import { clearAndContinuePath, continuedPath, conversationSpinOffPath, SPIN_OFF_MIGRATE_MAX, SPIN_OFF_MIGRATE_PATH, spinOffPath, spinOffSettlePath, type ClearAndContinueResult, type JobTasks, type SessionGroup, type SessionSummary, type SpinOff, type SpinOffCheck } from '../../src/shared/protocol.js';
+import { clearAndContinuePath, continuedPath, conversationSpinOffPath, SPIN_OFF_MIGRATE_MAX, SPIN_OFF_MIGRATE_PATH, spinOffPath, spinOffSettlePath, type AutoContinueNote, type ClearAndContinueResult, type JobTasks, type SessionGroup, type SessionSummary, type SpinOff, type SpinOffCheck } from '../../src/shared/protocol.js';
 import type { ApiClient } from './api.js';
 import { browserStorage, type StorageSource } from './groupState.js';
 import { activityMs } from './sessions.js';
@@ -361,6 +361,25 @@ export const SPIN_OFF_RECAP_NOTE =
 export const SPIN_OFF_HANDOFF_START_NOTE = 'Start opens New session filled in with this, to start a separate session instead. End session on the old one is yours to do.';
 /** The toast once a job is cleared and has its prompt. */
 export const clearedText = (name: string) => `Cleared ${name} and sent it the prompt. It carries on as the same job.`;
+
+// --- The automatic Clear and continue (W217 option A) --------------------------------------------------
+
+const clock = (iso: string): string => {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? 'shortly' : `at ${at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+};
+
+/** The hand-off card's line for `note`, the server's AutoContinueNote, when it is about the card's proposal `key`. */
+export function autoContinueCardNote(note: AutoContinueNote | undefined, key: string): string | undefined {
+  if (note?.kind === 'waiting' && note.key === key) return `Continues automatically ${clock(note.at)}: this thread's hand-off mode is Automatic. To stop it, pick Ask under Hand-off for this thread in the Session view's actions menu.`;
+  if (note?.kind === 'held' && note.key === key) return `Not continued automatically: pitwall has already continued this thread ${note.cap} times in a row with no message from you. Clear and continue it yourself, or send it a message first.`;
+  return undefined;
+}
+
+/** The toast once pitwall has continued a session with no click. */
+export const autoContinuedText = (name: string, inRow: number) => `Cleared ${name} and sent it its hand-off automatically, with no click (${inRow} in a row). It carries on as the same job.`;
+/** How recent a continue must be for a page that has just loaded to toast it. */
+export const AUTO_CONTINUED_TOAST_MS = 10 * 60 * 1000;
 
 // --- The Terminal tab's bar (W217 option B) -----------------------------------------------------------
 
