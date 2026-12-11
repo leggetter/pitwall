@@ -81,6 +81,12 @@ export interface TranscriptInfo {
    * Undefined when the entries read have neither.
    */
   attendedAt?: string;
+  /**
+   * ISO 8601: the newest prompt typed into the session (isTypedPrompt(): `promptSource` 'typed', not a
+   * meta entry), never a relay or peer message (W217 option A: what resets the count in a row). Undefined
+   * when the entries read have none.
+   */
+  typedAt?: string;
 }
 
 /** Claude Code's own short recap of a session, an `away_summary` entry (TranscriptInfo.awaySummary). */
@@ -526,6 +532,8 @@ export interface Fields {
   lastWokenMs?: number;
   /** The newest message from pitwall's relay, in file order (TranscriptInfo.attendedAt, with lastPromptMs). */
   lastRelayMs?: number;
+  /** The newest typed prompt's timestamp, in file order (TranscriptInfo.typedAt). */
+  lastTypedMs?: number;
 }
 
 /** Applies one JSONL line. Lines that don't parse, and entry types the index doesn't use, are skipped. */
@@ -606,6 +614,7 @@ export function applyEntry(fields: Fields, entry: unknown): void {
   fields.continuedElsewhere = false;
   const typed = isTypedPrompt(entry);
   if (typed) fields.typedPrompt = true;
+  if (typed && at !== undefined && (fields.lastTypedMs === undefined || at > fields.lastTypedMs)) fields.lastTypedMs = at;
 
   if (type === 'assistant') {
     // A turn is running again, once the transcript has marked one's end. A sidechain's entries are a
@@ -1019,6 +1028,7 @@ function toInfo(state: FileState): TranscriptInfo {
   if (fields.lastWokenMs !== undefined) info.wokenAt = new Date(fields.lastWokenMs).toISOString();
   const attended = Math.max(fields.lastPromptMs ?? -Infinity, fields.lastRelayMs ?? -Infinity);
   if (Number.isFinite(attended)) info.attendedAt = new Date(attended).toISOString();
+  if (fields.lastTypedMs !== undefined) info.typedAt = new Date(fields.lastTypedMs).toISOString();
   return info;
 }
 

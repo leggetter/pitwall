@@ -74,13 +74,18 @@ interface ThreadChoice {
 
 /** The choices in `file`, newest HANDOFF_THREADS_MAX, or none when it's missing, too large, not ours or not valid. */
 export function readHandoffThreads(file: string): Map<string, ThreadChoice> {
+  return readHandoffThreadsFile(file) ?? new Map();
+}
+
+/** As readHandoffThreads(), but undefined when the file is missing, too large, not ours or not valid. */
+function readHandoffThreadsFile(file: string): Map<string, ThreadChoice> | undefined {
   const threads = new Map<string, ThreadChoice>();
   let fd: number | undefined;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd);
     const uid = process.getuid?.();
-    if (!stat.isFile() || (uid !== undefined && stat.uid !== uid) || (stat.mode & 0o022) !== 0 || stat.size > HANDOFF_THREADS_MAX_BYTES) return threads;
+    if (!stat.isFile() || (uid !== undefined && stat.uid !== uid) || (stat.mode & 0o022) !== 0 || stat.size > HANDOFF_THREADS_MAX_BYTES) return undefined;
     const buffer = Buffer.alloc(stat.size);
     let read = 0;
     while (read < buffer.length) {
@@ -89,7 +94,7 @@ export function readHandoffThreads(file: string): Map<string, ThreadChoice> {
       read += count;
     }
     const body: unknown = JSON.parse(buffer.subarray(0, read).toString('utf8'));
-    if (!isRecord(body) || body.v !== 1 || !isRecord(body.threads)) return threads;
+    if (!isRecord(body) || body.v !== 1 || !isRecord(body.threads)) return undefined;
     const entries: [string, ThreadChoice][] = [];
     for (const [id, entry] of Object.entries(body.threads)) {
       if (!isSessionUuid(id) || !isRecord(entry) || !isHandoffMode(entry.mode) || typeof entry.at !== 'number' || !Number.isFinite(entry.at)) continue;
@@ -99,6 +104,7 @@ export function readHandoffThreads(file: string): Map<string, ThreadChoice> {
     for (const [id, choice] of entries.slice(-HANDOFF_THREADS_MAX)) threads.set(id, choice);
   } catch {
     // Missing, unreadable or not JSON: no choices.
+    return undefined;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -113,6 +119,8 @@ export interface HandoffModeStoreOptions {
   /** pitwall's home. Without one, thread choices are held in memory only. */
   home?: string;
   now?: () => number;
+  /** When this run started, from which the config file's `auto` applies (W217 option A's review, M1). Default: now. */
+  startedAt?: number;
 }
 
 export type HandoffUpdateResult<T> = { ok: true; settings: T } | { ok: false; error: string };
@@ -124,7 +132,9 @@ export class HandoffModeStore {
   readonly #file: string | undefined;
   readonly #now: () => number;
   #override: HandoffMode | undefined;
-  readonly #threads: Map<string, ThreadChoice>;
+  #threads: Map<string, ThreadChoice>;
+  /** Since when all of pitwall's `auto` applies: this run's start, or when the override last made it `auto` (W217 option A's review, M1). */
+  #globalAutoAt: number;
   readonly #listeners = new Set<() => void>();
   #version = 0;
 
@@ -135,6 +145,36 @@ export class HandoffModeStore {
     this.#file = this.#home === undefined ? undefined : path.join(this.#home, HANDOFF_THREADS_FILE);
     this.#now = options.now ?? Date.now;
     this.#threads = this.#file === undefined ? new Map() : readHandoffThreads(this.#file);
+    this.#globalAutoAt = options.startedAt ?? Date.now();
+  }
+
+  /**
+   * Reads the threads' choices again from the file, so a choice another pitwall on the same home made
+   * counts (W217 option A's review, M3). Kept as they are when the file is missing or not valid.
+   */
+  reload(): void {
+    if (this.#file === undefined) return;
+    const read = readHandoffThreadsFile(this.#file);
+    if (read === undefined) return;
+    const same = read.size === this.#threads.size && [...read].every(([id, choice]) => {
+      const mine = this.#threads.get(id);
+      return mine !== undefined && mine.mode === choice.mode && mine.at === choice.at;
+    });
+    if (same) return;
+    this.#threads = read;
+    this.#changed();
+  }
+
+  /**
+   * For an automatic continue (W217 option A's review, M1): undefined unless `auto` applies to
+   * `sessionId`; -Infinity when it's the thread's own choice, so any hand-off pending in it counts,
+   * since choosing `auto` for one thread while its hand-off waits is a deliberate choice for it; else
+   * the time all of pitwall's `auto` began to apply, so only a hand-off newer than that is acted on.
+   */
+  autoSince(sessionId: string, lineage: Pick<LineageStore, 'observedBack'> | undefined): number | undefined {
+    const thread = this.threadMode(sessionId, lineage);
+    if (thread !== undefined) return thread === 'auto' ? -Infinity : undefined;
+    return this.mode() === 'auto' ? this.#globalAutoAt : undefined;
   }
 
   /** All of pitwall's: the override, else the config file's, else `ask`. */
@@ -159,7 +199,10 @@ export class HandoffModeStore {
     if (next !== null && !isHandoffMode(next)) return { ok: false, error: `"override" ${MODE_PROBLEM}, or null.` };
     const before = this.mode();
     this.#override = next ?? undefined;
-    if (this.mode() !== before) this.#changed();
+    if (this.mode() !== before) {
+      if (this.mode() === 'auto') this.#globalAutoAt = this.#now();
+      this.#changed();
+    }
     return { ok: true, settings: this.settings() };
   }
 

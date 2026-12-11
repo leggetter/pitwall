@@ -721,11 +721,27 @@ export function SessionView({
   // The Terminal tab's bar offers Clear context and resume (W217 option B) on the same terms as the cards: the
   // session's own current hand-off (isHandoffProposal()), which Clear and continue can type into
   // (canClearAndContinue()), not one already started as a new session, and off with clearWaitReason()'s reason.
-  // The hand-off mode (W217): `off`, for all of pitwall or this thread, leaves the cards only; `auto` asks until option A is built.
+  // The hand-off mode (W217): `off`, for all of pitwall or this thread, leaves the cards only; `auto` shows the bar too, with its countdown.
   const handoffMode = handoffModeOf(session);
   const terminalHandoff: TerminalHandoff | undefined =
     handoffMode !== 'off' && hasCleared && listed && proposed?.kind === 'proposal' && isHandoffProposal(session, proposed) && canClearAndContinue(session, proposed) && settledHow !== 'started'
-      ? { key: proposed.key, from: plainText(spinSessionName), wait: spinClearWait, onCleared: (id, key, from) => spinOffsRef.current?.onCleared?.(id, key, from) }
+      ? {
+          key: proposed.key,
+          from: plainText(spinSessionName),
+          wait: spinClearWait,
+          onCleared: (id, key, from) => spinOffsRef.current?.onCleared?.(id, key, from),
+          // An `auto` thread's wait: its countdown and the switch to Ask, on the bar too (the xhigh review's L1).
+          auto:
+            api !== undefined && session.autoContinue?.kind === 'waiting' && session.autoContinue.key === proposed.key
+              ? {
+                  at: session.autoContinue.at,
+                  onAsk: () =>
+                    void saveThreadHandoffMode(api, session.sessionId, 'ask').then((outcome) => {
+                      if (!outcome.ok) toast({ tone: 'error', message: outcome.error });
+                    }),
+                }
+              : undefined,
+        }
       : undefined;
   const conversationStatus = conversation.state.status;
   // The same link followed in this tab while the session is open (W220, ownLinks.ts): the Conversation tab, at the newest card.

@@ -472,18 +472,27 @@ export async function startServerWithInternals(
   });
   // The automatic Clear and continue (W217 option A): on the server, so it works with no page open. It
   // reads the routes' snapshots and the mode through observed lineage only, and runs the click's runner.
+  // Never a recap-quoted hand-off (the review's H1), so it takes no recap check.
   const autoContinue = new AutoContinue({
     snapshots,
     modes: handoffModes,
     lineage,
     runner: clearAndContinue,
     log: diagnostics,
-    ...(recaps === undefined ? {} : { recapHandoff: (session) => recaps.handoffOf(session) }),
     ...(options.pitwallHome === undefined ? {} : { home: options.pitwallHome }),
     ...(internals.autoContinue ?? {}),
   });
   // The snapshot clients get: with each session's AutoContinueNote, for the cards and the toast.
   const clientSnapshots = createAutoContinueView(snapshots, autoContinue);
+  // The relay, for the page's messages and a flag's: a message it sends starts the session's count of
+  // automatic continues in a row again, as the server recorded it, not as the transcript names a sender (L3).
+  const recordedRelay: Pick<typeof relay, 'send'> = {
+    send: async (target, text) => {
+      const outcome = await relay.send(target, text);
+      if (outcome.status === 'delivered') autoContinue.relayed(target.sessionId);
+      return outcome;
+    },
+  };
   const reads = createReadLimit(MAX_CONVERSATION_READS);
   // A lead's name in a worker's paragraph must be no other live session's (W218 piece 2, the review's F4):
   // every row of the last listing with a pid but the relay's, as the relay's name check reads it (the fix check's N3).
@@ -503,7 +512,7 @@ export async function startServerWithInternals(
       ...internals.end,
       slots: commandSlots,
     });
-    registerRelay(app, indexer, relay, {
+    registerRelay(app, indexer, recordedRelay, {
       workerText:
         internals.relayWorkerText ??
         ((id) => {
@@ -513,7 +522,7 @@ export async function startServerWithInternals(
       leadOf: (id) => leads.reportTarget(id),
     });
     registerRecaps(app, indexer, recaps);
-    registerFlags(app, { snapshots: flagged, store: flags, relay, recaps });
+    registerFlags(app, { snapshots: flagged, store: flags, relay: recordedRelay, recaps });
     registerSnoozes(app, { snapshots: snoozed, store: snoozes });
     registerLeads(app, { snapshots, store: leads, spawned, live: liveNames });
     registerSpinOffs(app, { snapshots, conversation: (id, before) => indexer.conversation(id, before), reads });

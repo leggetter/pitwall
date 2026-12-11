@@ -18,9 +18,17 @@ export type OnCleared = (sessionId: string, key: string, from: string) => void;
 // Requests in flight, per session id, from every place on the page.
 const inFlightBySession = new Map<string, number>();
 
-/** Whether any place on the page is clearing `sessionId` now: read in the same tick as a key, before React renders. */
+// Sessions the server is clearing with no click (W217 option A, the review's L1): its `running` note, from the snapshot.
+let serverClearing: ReadonlySet<string> = new Set();
+
+/** The sessions whose job an automatic continue is typing into now (AutoContinueNote `running`), from each snapshot. */
+export function setServerClearing(sessionIds: Iterable<string>): void {
+  serverClearing = new Set(sessionIds);
+}
+
+/** Whether any place on the page, or the server's automatic continue, is clearing `sessionId` now: read in the same tick as a key, before React renders. */
 export function isSessionClearing(sessionId: string): boolean {
-  return (inFlightBySession.get(sessionId) ?? 0) > 0;
+  return (inFlightBySession.get(sessionId) ?? 0) > 0 || serverClearing.has(sessionId);
 }
 
 function track(sessionId: string, delta: 1 | -1): void {

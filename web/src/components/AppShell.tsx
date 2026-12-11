@@ -164,8 +164,9 @@ import { pendingLink, prPrefill, withPendingLinks, type PendingLinks } from '../
 import { PaneFillContext, usePaneFill } from '../paneFill.js';
 import { createSessionPaneWidthStore } from '../sessionPaneWidth.js';
 import { relayAlertText } from '../relay.js';
+import { setServerClearing } from '../useClearAndContinue.js';
 import { tabAttention, tabGroups, writeStoredTab } from '../rootTabs.js';
-import { AUTO_CONTINUED_TOAST_MS, autoContinuedText, clearedText, leadStateOf, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs, WORKER_NOT_STARTED, workerStartKind, type WorkerCardNote } from '../spinOff.js';
+import { AUTO_CONTINUED_TOAST_MS, autoContinuedText, autoFailedText, clearedText, leadStateOf, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs, WORKER_NOT_STARTED, workerStartKind, type WorkerCardNote } from '../spinOff.js';
 import {
   browserNavigation,
   findGroup,
@@ -475,8 +476,18 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   // A session pitwall continued with no click (W217 option A): a toast, once per continue, for a recent one.
   const autoToasted = useRef(new Set<string>());
   useEffect(() => {
+    // The Terminal tab holds its keys while the server types into a job (the review's L1).
+    setServerClearing(supervisorSessions.filter((session) => session.autoContinue?.kind === 'running').map((session) => session.sessionId));
     for (const session of supervisorSessions) {
       const note = session.autoContinue;
+      if (note?.kind === 'failed') {
+        // A failed run (L2): a warning, once per failure, keyed by the job's short id it's shown on.
+        const key = `auto-failed:${session.shortId ?? session.sessionId}:${note.at}`;
+        if (autoToasted.current.has(key) || !(Date.now() - Date.parse(note.at) < AUTO_CONTINUED_TOAST_MS)) continue;
+        autoToasted.current.add(key);
+        toasts.show({ tone: 'error', key, message: autoFailedText(session.name) });
+        continue;
+      }
       if (note?.kind !== 'continued') continue;
       const key = `auto:${session.sessionId}:${note.at}`;
       if (autoToasted.current.has(key) || !(Date.now() - Date.parse(note.at) < AUTO_CONTINUED_TOAST_MS)) continue;

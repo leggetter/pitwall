@@ -439,6 +439,11 @@ export interface SessionSummary {
    */
   attendedAt?: string;
   /**
+   * ISO 8601: the newest prompt typed into it (`promptSource` 'typed'), never a relay or peer message
+   * (W217 option A: a typed prompt resets the count of automatic continues in a row). Left out when none.
+   */
+  typedAt?: string;
+  /**
    * How many tokens of context the session's newest call carried (W133): what the model read, from
    * the cache or not, on its last main-chain call, from the transcript's usage records. Every call
    * sends all of it again, so a big one costs on every turn. Absent when the transcript or its usage
@@ -3309,8 +3314,8 @@ export interface ContextLimitUpdate {
 
 /**
  * What pitwall does once a session has handed off (W217): `ask`, the Terminal tab's Clear context and
- * resume button (option B, the default); `auto`, Clear and continue with no click (option A, not built
- * yet: it behaves as `ask`); `off`, the session's hand-off card only.
+ * resume button (option B, the default); `auto`, Clear and continue with no click (option A,
+ * src/server/autoContinue.ts); `off`, the session's hand-off card only.
  */
 export const HANDOFF_MODES = ['ask', 'auto', 'off'] as const;
 export type HandoffMode = (typeof HANDOFF_MODES)[number];
@@ -3323,7 +3328,14 @@ export function isHandoffMode(value: unknown): value is HandoffMode {
 /** SessionSummary.autoContinue (W217 option A). `key` is the proposal's; `from` the session that handed off. ISO 8601 times. */
 export type AutoContinueNote =
   | { kind: 'waiting'; key: string; at: string }
-  | { kind: 'held'; key: string; cap: number }
+  /** Held at the cap on continues in a row (`cap`), or, with `perDay`, at the daily limit across all threads (`cap` is that limit). */
+  | { kind: 'held'; key: string; cap: number; perDay?: true }
+  /** Mode `auto`, but the proposal is a recap-quoted one (W210), which only a click continues. */
+  | { kind: 'manual'; key: string }
+  /** An automatic continue is typing into this job now: the page holds the Terminal tab's keys. */
+  | { kind: 'running'; from: string }
+  /** An automatic continue into this job failed (keyed by the job's short id, so it shows after a /clear); not retried. */
+  | { kind: 'failed'; from: string; at: string }
   | { kind: 'continued'; from: string; at: string; inRow: number };
 
 /** A session's hand-off mode (SessionSummary.handoffMode). */

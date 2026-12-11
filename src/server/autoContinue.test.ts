@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { continuesLine } from '../shared/handoff.js';
 import type { HandoffMode, IndexSnapshot, SessionSummary, SpinOff } from '../shared/protocol.js';
-import { AUTO_CONTINUE_GRACE_MS, AUTO_CONTINUES_FILE, AutoContinue, readAutoContinues } from './autoContinue.js';
+import { AUTO_CONTINUE_GRACE_MS, AUTO_CONTINUE_LOCK_FILE, AUTO_CONTINUES_FILE, AutoContinue, readAutoContinues } from './autoContinue.js';
 import type { ClearAndContinue, ClearOutcome } from './clearAndContinue.js';
 import type { AutoLine } from './diagnostics.js';
 import { HandoffModeStore } from './handoffMode.js';
@@ -41,7 +41,7 @@ afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-function setup(options: { mode?: HandoffMode; cap?: number; home?: string; outcome?: (n: number) => ClearOutcome; recapHandoff?: (s: SessionSummary) => SpinOff | undefined } = {}) {
+function setup(options: { startedAt?: number; pid?: number; dailyLimit?: number; mode?: HandoffMode; cap?: number; home?: string; outcome?: (n: number) => ClearOutcome; recapHandoff?: (s: SessionSummary) => SpinOff | undefined } = {}) {
   let now = 1_000_000;
   let sessions: SessionSummary[] = [];
   const listeners = new Set<(snapshot: IndexSnapshot) => void>();
@@ -53,7 +53,7 @@ function setup(options: { mode?: HandoffMode; cap?: number; home?: string; outco
     },
   };
   const lineage = new LineageStore();
-  const modes = new HandoffModeStore(options.mode === undefined ? {} : { config: options.mode });
+  const modes = new HandoffModeStore({ ...(options.mode === undefined ? {} : { config: options.mode }), ...(options.home === undefined ? {} : { home: options.home }), now: () => now, startedAt: options.startedAt ?? 0 });
   const runs: Array<{ sessionId: string; prompt: string }> = [];
   const log: Array<Omit<AutoLine, 'v' | 'at' | 'kind'>> = [];
   const runner: Pick<ClearAndContinue, 'run'> = {
@@ -71,7 +71,8 @@ function setup(options: { mode?: HandoffMode; cap?: number; home?: string; outco
     delayMs: DELAY,
     ...(options.cap === undefined ? {} : { cap: options.cap }),
     ...(options.home === undefined ? {} : { home: options.home }),
-    ...(options.recapHandoff === undefined ? {} : { recapHandoff: options.recapHandoff }),
+    ...(options.pid === undefined ? {} : { pid: options.pid }),
+    ...(options.dailyLimit === undefined ? {} : { dailyLimit: options.dailyLimit }),
     now: () => now,
   });
   return {
@@ -144,20 +145,15 @@ describe('the automatic Clear and continue (W217 option A)', () => {
     ]);
   });
 
-  it('never types a recap-quoted hand-off that is no longer at the newest message', async () => {
-    const recap: SpinOff = { kind: 'proposal', key: KEY, folder: '/tmp', prompt: 'Read /tmp/NOW.md', source: 'recap' };
-    let current: SpinOff | undefined = recap;
-    const t = setup({ mode: 'auto', recapHandoff: () => current });
-    current = undefined;
-    await t.show(session(A, {}, recap));
+  it('never types a recap-quoted hand-off with no click (H1), and its card says why', async () => {
+    // The review's probe: a quote the recap picked from the session's own message, still current.
+    const recap: SpinOff = { kind: 'proposal', key: KEY, folder: '/tmp', prompt: 'npm publish --access public', source: 'recap' };
+    const t = setup({ mode: 'auto' });
+    await t.show(session(A, { handoffMode: { effective: 'auto' } }, recap));
+    await t.wait(DELAY);
     await t.wait(DELAY);
     expect(t.runs).toHaveLength(0);
-    expect(t.log).toEqual([{ sessionId: A, key: KEY, outcome: 'skipped', reason: 'recap-changed' }]);
-    // The same quote, still the newest message's, goes.
-    const u = setup({ mode: 'auto', recapHandoff: () => recap });
-    await u.show(session(A, {}, recap));
-    await u.wait(DELAY);
-    expect(u.runs).toEqual([{ sessionId: A, prompt: 'Read /tmp/NOW.md' }]);
+    expect(t.trigger.decorate(t.snapshot()).groups[0]!.sessions[0]!.autoContinue).toEqual({ kind: 'manual', key: KEY });
   });
 
   it("waits while clearVerdict isn't ok, logging it once, and goes once it is", async () => {
@@ -171,7 +167,7 @@ describe('the automatic Clear and continue (W217 option A)', () => {
     expect(t.runs).toHaveLength(1);
   });
 
-  it('stops at the cap on continues in a row, and a message from a person resets it', async () => {
+  it('stops at the cap on continues in a row; a typed prompt after the grace, or a relay send pitwall recorded, resets it (L3)', async () => {
     const t = setup({ mode: 'auto', cap: 2 });
     let from = A;
     for (let i = 0; i < 2; i += 1) {
@@ -181,16 +177,153 @@ describe('the automatic Clear and continue (W217 option A)', () => {
       from = NEXT[i]!;
     }
     expect(t.runs).toHaveLength(2);
-    // The continue's own typed prompt, within the grace, doesn't reset it.
-    await t.show(session(from, { attendedAt: new Date(t.now()).toISOString() }));
+    // The continue's own typed prompt, within the grace, doesn't reset it, nor does a message that only
+    // names its sender like the relay, later (attendedAt without typedAt).
+    const later = new Date(t.now() + AUTO_CONTINUE_GRACE_MS * 2).toISOString();
+    await t.show(session(from, { typedAt: new Date(t.now()).toISOString(), attendedAt: later }));
     await t.wait(DELAY);
     expect(t.runs).toHaveLength(2);
     expect(t.log.at(-1)).toEqual({ sessionId: from, key: KEY, outcome: 'skipped', reason: 'cap', inRow: 2 });
     expect(t.trigger.decorate(t.snapshot()).groups[0]!.sessions[0]!.autoContinue).toEqual({ kind: 'held', key: KEY, cap: 2 });
-    // A person's message later, then a new hand-off: it goes again.
-    await t.show(session(from, { attendedAt: new Date(t.now() + AUTO_CONTINUE_GRACE_MS * 2).toISOString() }, own(from, KEY2)));
+    // A prompt typed later, then a new hand-off: it goes again.
+    await t.show(session(from, { typedAt: later }, own(from, KEY2)));
     await t.wait(DELAY);
     expect(t.runs).toHaveLength(3);
+  });
+
+  it('a relay send pitwall recorded resets the count in a row', async () => {
+    const t = setup({ mode: 'auto', cap: 1 });
+    await t.show(session(A));
+    await t.wait(DELAY);
+    t.lineage.record({ from: A, to: NEXT[0]!, how: 'clear' });
+    await t.wait(1000);
+    t.trigger.relayed(NEXT[0]!);
+    await t.show(session(NEXT[0]!));
+    await t.wait(DELAY);
+    expect(t.runs.map((run) => run.sessionId)).toEqual([A, NEXT[0]]);
+  });
+
+  it('stops at the daily limit across all threads, and the card says so', async () => {
+    const t = setup({ mode: 'auto', dailyLimit: 2 });
+    await t.show(session(A), session(B, { shortId: 'bbbb2222' }), session(C, { shortId: 'cccc3333' }));
+    await t.wait(DELAY);
+    expect(t.runs).toHaveLength(2);
+    expect(t.log.at(-1)).toEqual({ sessionId: C, key: KEY, outcome: 'skipped', reason: 'daily' });
+    expect(t.trigger.decorate(t.snapshot()).groups[0]!.sessions[2]!.autoContinue).toEqual({ kind: 'held', key: KEY, cap: 2, perDay: true });
+  });
+
+  it("acts only on a hand-off newer than the moment auto applied (M1)", async () => {
+    // pitwall starts with auto in the config: a hand-off from before the start is left alone.
+    const old = { lastActivityAt: new Date(500_000).toISOString() };
+    const t = setup({ mode: 'auto', startedAt: 900_000 });
+    await t.show(session(A, old));
+    await t.wait(DELAY * 2);
+    expect(t.runs).toHaveLength(0);
+    expect(t.log).toEqual([{ sessionId: A, key: KEY, outcome: 'skipped', reason: 'old' }]);
+    // A newer one goes.
+    await t.show(session(A, old), session(B, { shortId: 'bbbb2222', lastActivityAt: new Date(t.now()).toISOString() }));
+    await t.wait(DELAY);
+    expect(t.runs.map((run) => run.sessionId)).toEqual([B]);
+
+    // The pitwall-wide override switched to auto: the hand-offs already there stay untouched.
+    const u = setup({ mode: 'ask' });
+    const before = { lastActivityAt: new Date(u.now() - 1000).toISOString() };
+    u.modes.update({ override: 'auto' });
+    await u.show(session(A, before));
+    await u.wait(DELAY * 2);
+    expect(u.runs).toHaveLength(0);
+
+    // One thread switched to auto while its hand-off waits: a choice for that thread, so it continues after the delay.
+    u.modes.setThread(A, 'auto', u.lineage);
+    await u.show(session(A, before));
+    expect(u.runs).toHaveLength(0);
+    await u.wait(DELAY);
+    expect(u.runs.map((run) => run.sessionId)).toEqual([A]);
+  });
+
+  it('acts on the newest snapshot: never a proposal clicked, or gone, while another ran (M2)', async () => {
+    // The review's probe: S1's run is slow; meanwhile S2 is clicked and its proposal goes.
+    let release: () => void = () => {};
+    const runs: string[] = [];
+    let sessions: SessionSummary[] = [session(A), session(B, { shortId: 'bbbb2222' })];
+    let now = 1_000_000;
+    const trigger = new AutoContinue({
+      snapshots: { latest: () => ({ groups: [{ sessions }] }) as unknown as IndexSnapshot },
+      modes: new HandoffModeStore({ config: 'auto', startedAt: 0 }),
+      lineage: new LineageStore(),
+      runner: {
+        run: async (job) => {
+          runs.push(job.sessionId);
+          if (job.sessionId === A) await new Promise<void>((resolve) => (release = resolve));
+          return { ok: true, sessionId: NEXT[runs.length - 1]! };
+        },
+      },
+      delayMs: DELAY,
+      now: () => now,
+    });
+    await trigger.check();
+    now += DELAY;
+    const first = trigger.check();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // While A's run is in flight, the page holds A's job's keys.
+    expect(trigger.decorate({ groups: [{ sessions }] } as unknown as IndexSnapshot).groups[0]!.sessions[0]!.autoContinue).toEqual({ kind: 'running', from: A });
+    trigger.clicked(B);
+    sessions = [session(A), session(B, { shortId: 'bbbb2222' }, null)];
+    release();
+    await first;
+    expect(runs).toEqual([A]);
+  });
+
+  it('runs in one pitwall per home: a lock with its pid, taken over once that pid is gone (M3)', async () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'pitwall-auto-'));
+    homes.push(home);
+    const t = setup({ mode: 'auto', home });
+    // A second pitwall, a live process other than this one.
+    const u = setup({ mode: 'auto', home, pid: process.ppid });
+    await t.show(session(A));
+    await u.show(session(A));
+    expect(t.trigger.holdsLock()).toBe(true);
+    expect(u.trigger.holdsLock()).toBe(false);
+    expect(readFileSync(path.join(home, AUTO_CONTINUE_LOCK_FILE), 'utf8')).toBe(`${process.pid}\n`);
+    await t.wait(DELAY);
+    await u.wait(DELAY);
+    expect(t.runs).toHaveLength(1);
+    expect(u.runs).toHaveLength(0);
+    t.trigger.close();
+    expect(u.trigger.holdsLock()).toBe(true);
+    // A lock whose pid is gone is stale.
+    u.trigger.close();
+    writeFileSync(path.join(home, AUTO_CONTINUE_LOCK_FILE), '999999\n', { mode: 0o600 });
+    const v = setup({ mode: 'auto', home });
+    expect(v.trigger.holdsLock()).toBe(true);
+    v.trigger.close();
+  });
+
+  it('reads the other pitwall\'s marks and thread choices again before it acts (M3)', async () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'pitwall-auto-'));
+    homes.push(home);
+    const t = setup({ mode: 'auto', home });
+    const u = setup({ mode: 'auto', home, pid: process.ppid });
+    await t.show(session(A), session(B, { shortId: 'bbbb2222' }));
+    await u.show(session(A), session(B, { shortId: 'bbbb2222' }));
+    // In the other pitwall: a click on A, and B's thread switched to Ask.
+    u.trigger.clicked(A);
+    new HandoffModeStore({ home }).setThread(B, 'ask', undefined);
+    await t.wait(DELAY);
+    expect(t.runs).toHaveLength(0);
+    t.trigger.close();
+  });
+
+  it('shows a failed run on the job by its short id, after a /clear too, and never retries that session (L2, L4)', async () => {
+    const t = setup({ mode: 'auto', outcome: () => ({ ok: false, status: 502, error: 'typed /clear only', typed: true }) });
+    await t.show(session(A));
+    await t.wait(DELAY);
+    expect(t.runs).toHaveLength(1);
+    // The job's new session, after the /clear pitwall typed: same short id.
+    await t.show(session(NEXT[0]!, {}, null), session(A, { shortId: 'other123' }, own(A, KEY2)));
+    expect(t.trigger.decorate(t.snapshot()).groups[0]!.sessions[0]!.autoContinue).toMatchObject({ kind: 'failed', from: A });
+    await t.wait(DELAY * 2);
+    expect(t.runs).toHaveLength(1);
   });
 
   it('leaves a proposal a person clicked to the click', async () => {

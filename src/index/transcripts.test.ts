@@ -1272,6 +1272,8 @@ describe('readNewestEntries', () => {
         lastUserPrompt: 'the last prompt',
         lastPromptMs: Date.parse(prompt.timestamp as string),
         attendedAt: new Date(Date.parse(prompt.timestamp as string)).toISOString(),
+        // A typed prompt (W217 option A's review, L3): what resets the count of automatic continues in a row.
+        typedAt: new Date(Date.parse(prompt.timestamp as string)).toISOString(),
         askedYou: { reason: 'question', excerpt: 'Shall I go on?' },
         assistantEnding: 'Shall I go on?',
         aiTitle: 'A title',

@@ -156,3 +156,37 @@ describe('the thread walk uses observed lineage lines only (W217 option A, the r
     expect(store.effective(C, lineage)).toBe('ask');
   });
 });
+
+describe('what the automatic continue reads (W217 option A, the xhigh review)', () => {
+  it("says since when auto applies: the run's start or the override's switch for all of pitwall, any time for a thread's own choice (M1)", () => {
+    let now = 5_000;
+    const store = new HandoffModeStore({ config: 'auto', startedAt: 1_000, now: () => now });
+    expect(store.autoSince(A, undefined)).toBe(1_000);
+    store.update({ override: 'ask' });
+    expect(store.autoSince(A, undefined)).toBeUndefined();
+    now = 9_000;
+    store.update({ override: 'auto' });
+    expect(store.autoSince(A, undefined)).toBe(9_000);
+    store.setThread(B, 'auto', undefined);
+    expect(store.autoSince(B, undefined)).toBe(-Infinity);
+    store.setThread(B, 'off', undefined);
+    expect(store.autoSince(B, undefined)).toBeUndefined();
+  });
+
+  it("reads another pitwall's thread choices again, and keeps its own when the file isn't valid (M3)", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pitwall-handoff-'));
+    homes.push(dir);
+    const mine = new HandoffModeStore({ home: dir });
+    mine.setThread(A, 'auto', undefined);
+    new HandoffModeStore({ home: dir }).setThread(A, 'ask', undefined);
+    expect(mine.threadMode(A, undefined)).toBe('auto');
+    let told = 0;
+    mine.subscribe(() => (told += 1));
+    mine.reload();
+    expect(mine.threadMode(A, undefined)).toBe('ask');
+    expect(told).toBe(1);
+    writeFileSync(join(dir, HANDOFF_THREADS_FILE), 'not json', { mode: 0o600 });
+    mine.reload();
+    expect(mine.threadMode(A, undefined)).toBe('ask');
+  });
+});
