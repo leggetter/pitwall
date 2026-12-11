@@ -701,6 +701,25 @@ const part: Part = {
       await t.shot('also-in-other-root');
     });
 
+    await t.step('a job pinned to a worktree it entered says so: "in worktree docs-fix" on its row, and where it started in its view (W238)', async () => {
+      await t.fresh({ search: '?view=all' });
+      const sessionId = await page.evaluate<string>(`${row(NAMES.running2)}.dataset.openSession`);
+      t.server.world.pinToWorktree(sessionId, `${DEMO_APP}/.claude/worktrees/docs-fix`, CODE);
+      t.server.broadcast();
+      const pinned = `${row(NAMES.running2)}?.closest('li.session')?.querySelector('.session-pinned')`;
+      await page.waitFor('the row to say it', `!!${pinned}`);
+      t.expectEqual((await page.evaluate<string | null>(`${pinned}?.textContent ?? null`))?.replace(/^ · /, '') ?? null, 'in worktree docs-fix', 'its line 2 ends "in worktree docs-fix"');
+      const box = await page.evaluate<{ fits: boolean; inside: boolean }>(
+        `(() => { const li = ${row(NAMES.running2)}?.closest('li.session'); const what = li?.querySelector('.session-what'); const el = ${pinned}; if (!li || !what || !el) return { fits: false, inside: false }; const w = what.getBoundingClientRect(), e = el.getBoundingClientRect(); return { fits: li.scrollWidth <= li.clientWidth + 1, inside: e.right <= w.right + 1 }; })()`,
+      );
+      t.expect(box.fits && box.inside, 'line 2 fits its row, the worktree inside it', box);
+      await t.shot('worktree-pin-row');
+      await openFromRow(t, NAMES.running2);
+      const note = await page.evaluate<string | null>(`${VIEW}?.querySelector('.session-view-pinned')?.textContent ?? null`);
+      t.expect(note?.startsWith('In worktree docs-fix, started in ~/code. ') === true, 'its view says where it is and where it started, then why it matters', note);
+      await t.shot('worktree-pin-view');
+    });
+
     await t.step('in forced colours, as a Windows contrast theme sets them, turning a filter on or off moves nothing either', async () => {
       await t.fresh({ search: '?view=all', forcedColors: true });
       t.expect(await page.evaluate(`matchMedia('(forced-colors: active)').matches`), 'forced colours are on');
