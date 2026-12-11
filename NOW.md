@@ -64,7 +64,7 @@ Still to do:
 | W241 (the supervisor finds the session behind a piece of work) | Planned (Phil, 2026-12-09, prioritized); `PLAN.md`. Replaces #390, which named private details; W194, also in #390, was done by W245 |
 | W254 (Clear and continue works when the job waits for your reply) | Planned (Phil, 2026-12-11); `PLAN.md`. A check on `pitwall-test-*` jobs first, then a security review at xhigh |
 | W255 (a wait on a PR's author ends when they push or reply) | Planned (Phil, 2026-12-11); `PLAN.md`. W243's gap: someone else's PR outside the three searches, and new commits not in the key |
-| W256 (New session with a folder already filled in opens under that folder's root) | Built (2026-12-11), in review on `w256-prefilled-folder-root`; `PLAN.md`. A spin-off or PR Start for a folder under another root no longer needs a tab switch |
+| W256 (New session with a folder already filled in opens under that folder's root) | Built (2026-12-11), in review in [#415](https://github.com/leggetter/pitwall/pull/415); `PLAN.md`. A spin-off or PR Start for a folder under another root no longer needs a tab switch |
 | W240 (publish pitwall to npm, so `npx @leggetter/pitwall` runs it) | Planned (Phil, 2026-12-08); the lead took it over from session b17dc138 (Phil, 2026-12-09); `PLAN.md` |
 | W227 (the hand-off nudge says continue with fresh context, not start a new session) | Merged into `main` in [#380](https://github.com/leggetter/pitwall/pull/380) (2026-12-01); live on 4518 |
 | W229 (the startup line about kept recaps from an older format) | Merged into `main` in [#377](https://github.com/leggetter/pitwall/pull/377) (2026-12-01); 4518 logs the new line |
