@@ -7,10 +7,10 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { leadBriefPath, relayPath, SPAWN_PATH, workerBriefPath, workerStartedPath, type IndexSnapshot, type PullRequestList } from '../../../src/shared/protocol.js';
+import { LEAD_ROLE_BRIEF, leadBriefPath, relayPath, SPAWN_PATH, workerBriefPath, workerStartedPath, type IndexSnapshot, type PullRequestList } from '../../../src/shared/protocol.js';
 import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import type { StorageSource } from '../groupState.js';
-import { BRIEF_LABEL, BRIEF_WITHOUT, CONFIRM_LEAD, LEADS_STORAGE_KEY, MAKE_LEAD, NOT_A_LEAD, NOT_A_WORKER, REPORT_TO, reportedLinkLabel, START_WORKER } from '../leads.js';
+import { BRIEF_LABEL, BRIEF_WITHOUT, CONFIRM_LEAD, ROLE_PICK_LEAD, roleLeadGone, LEADS_STORAGE_KEY, MAKE_LEAD, NOT_A_LEAD, NOT_A_WORKER, REPORT_TO, reportedLinkLabel, START_WORKER } from '../leads.js';
 import { memoryNavigation } from '../selection.js';
 import { createShortcutsStore, ShortcutsStoreContext } from '../shortcuts.js';
 import { group, minutesAgo, NOW, pr, prLink, prList, session, snapshot } from '../test/fixtures.js';
@@ -68,14 +68,21 @@ function renderAppShell(search: string, options: { fetch?: Mock<FetchLike>; stor
   const store = options.storage ?? memory();
   const api = createApiClient({ apiKey: 'pitwall-test-key', fetch });
   const shortcuts = createShortcutsStore({ storage: memory().source, events: { addEventListener: () => {} } });
-  const result = render(
+  const navigation = memoryNavigation(search);
+  const tree = (current: IndexSnapshot) => (
     <ApiContext.Provider value={api}>
       <ShortcutsStoreContext.Provider value={shortcuts}>
-        <AppShell view={{ state: 'live', snapshot: options.snapshot ?? snap(), ...(options.prs ? { prs: options.prs } : {}) }} navigation={memoryNavigation(search)} storage={store.source} />
+        <AppShell view={{ state: 'live', snapshot: current, ...(options.prs ? { prs: options.prs } : {}) }} navigation={navigation} storage={store.source} />
       </ShortcutsStoreContext.Provider>
-    </ApiContext.Provider>,
+    </ApiContext.Provider>
   );
-  return { ...result, fetch, store };
+  const result = render(tree(options.snapshot ?? snap()));
+  /** A new snapshot, as the server's next one. */
+  const update = async (next: IndexSnapshot) => {
+    result.rerender(tree(next));
+    await settle();
+  };
+  return { ...result, fetch, store, update };
 }
 
 const settle = () => act(async () => {});
@@ -546,3 +553,99 @@ describe("the security review's F2 and F3 (W218 piece 2)", () => {
     expect(toastMessages()).toEqual([]);
   });
 });
+
+// W261: New session's Role control: Session, Lead, or Worker of a lead you set.
+describe('New session’s Role (W261)', () => {
+  const PROMPT = 'A made-up task';
+
+  /** New session from the header, with the prompt typed. */
+  async function openNewSession(fetch: Mock<FetchLike>) {
+    renderAppShell(`?repo=${ROOT}/app`, { fetch });
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New session' });
+    fireEvent.change(within(dialog).getByLabelText('First prompt'), { target: { value: PROMPT } });
+    return dialog;
+  }
+  const role = (dialog: HTMLElement, name: string) => fireEvent.click(within(within(dialog).getByRole('group', { name: 'Role' })).getByRole('radio', { name: new RegExp(`^${name}`) }));
+  const spawnBody = (fetch: Mock<FetchLike>) => posts(fetch).find(([url]) => url === SPAWN_PATH)?.[1] as Record<string, unknown> | undefined;
+
+  it('opens on Session, the request as before, with no role or lead', async () => {
+    const fetch = briefServer();
+    const dialog = await openNewSession(fetch);
+    expect((within(within(dialog).getByRole('group', { name: 'Role' })).getByRole('radio', { name: /^Session/ }) as HTMLInputElement).checked).toBe(true);
+    // The directory picker keeps the focus it opens with.
+    expect(document.activeElement?.getAttribute('role')).toBe('combobox');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(spawnBody(fetch)).toBeDefined());
+    expect(spawnBody(fetch)).not.toHaveProperty('role');
+    expect(spawnBody(fetch)).not.toHaveProperty('lead');
+    expect(posts(fetch).some(([url]) => String(url).endsWith('/worker-started'))).toBe(false);
+  });
+
+  it('Lead shows the lead’s paragraph and sends role: lead, never the text', async () => {
+    const fetch = briefServer();
+    const dialog = await openNewSession(fetch);
+    role(dialog, 'Lead');
+    const notice = dialog.querySelector('[data-lead-brief]')!;
+    expect(notice.textContent).toContain(BRIEF_LABEL);
+    expect(notice.querySelector('.worker-brief-text')?.textContent).toBe(LEAD_ROLE_BRIEF);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(spawnBody(fetch)).toBeDefined());
+    expect(spawnBody(fetch)).toMatchObject({ prompt: PROMPT, role: 'lead' });
+    expect(spawnBody(fetch)).not.toHaveProperty('lead');
+    expect(JSON.stringify(spawnBody(fetch))).not.toContain('You are a lead');
+    expect(posts(fetch).some(([url]) => String(url).endsWith('/worker-started'))).toBe(false);
+  });
+
+  it('Worker of lists the leads you set, refuses Start with none picked, and sends Start a worker…’s request for the one picked', async () => {
+    const fetch = briefServer();
+    const dialog = await openNewSession(fetch);
+    role(dialog, 'Worker of');
+    const select = within(dialog).getByLabelText('Reports to') as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual(['Choose a lead', 'design (app)', 'planner (docs)']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe(ROLE_PICK_LEAD));
+    expect(spawnBody(fetch)).toBeUndefined();
+    fireEvent.change(select, { target: { value: id(1) } });
+    await waitFor(() => expect(dialog.querySelector('[data-worker-brief="ok"]')).not.toBeNull());
+    expect(gets(fetch)).toContain(leadBriefPath(id(1)));
+    expect(dialog.textContent).toContain('For: design');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(spawnBody(fetch)).toBeDefined());
+    expect(spawnBody(fetch)).toMatchObject({ prompt: PROMPT, lead: id(1), leadName: 'design' });
+    expect(spawnBody(fetch)).not.toHaveProperty('role');
+    await waitFor(() => expect(posts(fetch).find(([url]) => url === workerStartedPath(id(1)))).toEqual([workerStartedPath(id(1)), { shortId: 'a1b2c3d4' }]));
+  });
+
+  it('Start a worker… opens with Worker of its lead chosen', async () => {
+    const fetch = briefServer();
+    renderAppShell(`?repo=${ROOT}/app&session=${id(1)}`, { fetch });
+    await settle();
+    choose(START_WORKER);
+    const dialog = await screen.findByRole('dialog', { name: 'New session' });
+    expect((within(within(dialog).getByRole('group', { name: 'Role' })).getByRole('radio', { name: /^Worker of/ }) as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByLabelText('Reports to') as HTMLSelectElement).value).toBe(id(1));
+    expect(dialog.querySelector('[data-session-role="worker"] [data-worker-rule]')).not.toBeNull();
+  });
+
+  it('refuses a picked lead that isn’t a lead you set any more, by name, starting nothing', async () => {
+    const fetch = briefServer();
+    const view = renderAppShell(`?repo=${ROOT}/app`, { fetch });
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New session' });
+    fireEvent.change(within(dialog).getByLabelText('First prompt'), { target: { value: PROMPT } });
+    role(dialog, 'Worker of');
+    fireEvent.change(within(dialog).getByLabelText('Reports to'), { target: { value: id(5) } });
+    await waitFor(() => expect(dialog.querySelector('[data-worker-brief="ok"]')).not.toBeNull());
+    // planner stops being a lead while the dialog is open.
+    const base = snap();
+    await view.update({ ...base, groups: base.groups.map((g) => ({ ...g, sessions: g.sessions.map((s) => (s.sessionId === id(5) ? { ...s, lead: undefined } : s)) })) });
+    expect((within(dialog).getByLabelText('Reports to') as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('planner (not a lead any more)');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe(roleLeadGone('planner')));
+    expect(spawnBody(fetch)).toBeUndefined();
+  });
+});
+

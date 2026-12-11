@@ -1542,6 +1542,8 @@ export class World {
     const lead = this.#sessions.get(leadId);
     if (!lead) return;
     this.#sessions.set(leadId, { ...lead, lead: { workers: [...workerIds], ...(marked ? { marked: true as const } : {}), ...(trusted ? { trusted: true as const } : {}) } });
+    // A started session is listed from its own entry (W261's Lead): it takes the mark too.
+    this.#spawned = this.#spawned.map((each) => (each.summary.sessionId === leadId ? { ...each, summary: this.#sessions.get(leadId)! } : each));
     for (const id of workerIds) {
       const worker = this.#sessions.get(id);
       if (worker) this.#sessions.set(id, { ...worker, workerOf: { lead: leadId, how: 'reported' } });

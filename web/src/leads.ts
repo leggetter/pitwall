@@ -329,3 +329,39 @@ export const BRIEF_WITHOUT = 'The worker starts without it.';
 export const REPORTED = 'reported';
 /** The row's link's name: what it opens. */
 export const reportedLinkLabel = (time: string) => `reported ${time}: open its conversation`;
+
+/** New session's Role (W261): a session on its own, a lead, or a worker of a lead you set. */
+export type SessionRole = 'session' | 'lead' | 'worker';
+
+/** The Role control's legend and options, each with its line. */
+export const ROLE_LEGEND = 'Role';
+export const ROLE_OPTIONS: readonly { value: SessionRole; label: string; description: string }[] = [
+  { value: 'session', label: 'Session', description: 'On its own, with no lead or workers.' },
+  { value: 'lead', label: 'Lead', description: 'Keeps the plan and hands work to other sessions, its workers.' },
+  { value: 'worker', label: 'Worker of', description: 'Works for a lead you set, and reports back to it.' },
+];
+
+/** A lead Worker of can pick: a lead you set (`lead.trusted`), with where it is. */
+export interface LeadPick {
+  id: string;
+  name: string;
+  where: string;
+}
+
+/** Worker of's leads: the same ones Report to… lists, every listed lead you set, by name. */
+export function leadPicks(every: Iterable<Listed>): LeadPick[] {
+  return leadChoices(every, '').map(({ session, group }) => ({ id: session.sessionId, name: session.name, where: groupLabel(group) }));
+}
+
+/** Worker of's lead list's label, and its first option while none is picked. */
+export const ROLE_LEAD_LABEL = 'Reports to';
+export const ROLE_LEAD_NONE = 'Choose a lead';
+/** Worker of's lead list, after the name of a picked lead that isn't a lead you set any more. */
+export const ROLE_LEAD_GONE = 'not a lead any more';
+/** Worker of with no lead you set to list. */
+export const ROLE_NO_LEADS = 'There’s no lead you set to pick. Choose Make lead on a session first, or start this one as a Lead.';
+/** Start, with Worker of and no lead picked. */
+export const ROLE_PICK_LEAD = 'Choose the lead this worker reports to, or choose Session.';
+/** Start, with Worker of and a lead that isn't a lead you set any more. */
+export const roleLeadGone = (name: string) => `${name} isn’t a lead you set any more, so nothing started. Choose another lead, or Session.`;
+

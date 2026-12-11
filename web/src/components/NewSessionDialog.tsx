@@ -185,6 +185,12 @@ export interface NewSessionDialogProps {
   lead?: { id: string; name: string } | undefined;
   /** Why Start session waits, such as Start a worker…'s paragraph still loading: it's off until this is undefined. */
   waiting?: string | undefined;
+  /** New session's Role, Lead (W261): sent as the request's `role`, so the server adds its lead paragraph and marks the job a lead. */
+  role?: 'lead' | undefined;
+  /** New session's Role control (W261, StartWorkerDialog.tsx), after Name: a session's role, and what it adds to the first prompt. */
+  roleField?: ReactNode;
+  /** Why Start session refuses, said when it's pressed, such as a Worker of lead that isn't a lead any more (W261). */
+  blocked?: string | undefined;
 }
 
 /**
@@ -227,7 +233,7 @@ function directoryAnnouncement(listing: Listing, truncated: boolean, listed: num
   return truncated ? `${count} Not every directory is listed.` : count;
 }
 
-export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, noDirectory = false, subtitle, notice, lead, waiting }: NewSessionDialogProps) {
+export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, noDirectory = false, subtitle, notice, lead, waiting, role, blocked, roleField }: NewSessionDialogProps) {
   const api = useContext(ApiContext);
   const ids = { dir: useId(), name: useId(), profile: useId(), model: useId(), customModel: useId(), effort: useId(), subagents: useId(), prompt: useId() };
   const alive = useRef(true);
@@ -488,6 +494,10 @@ export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, n
       document.getElementById(target)?.focus();
       return;
     }
+    if (blocked !== undefined) {
+      setFailure({ kind: 'failed', error: blocked });
+      return;
+    }
     if (!api) {
       setFailure({ kind: 'failed', error: "Sessions can't be started from here." });
       return;
@@ -512,6 +522,7 @@ export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, n
       request.lead = lead.id;
       request.leadName = lead.name;
     }
+    if (role === 'lead') request.role = 'lead';
     await send(request);
   };
 
@@ -692,6 +703,8 @@ export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, n
           </p>
         )}
       </div>
+
+      {roleField}
 
       {/* Only once the profiles have loaded: before that, or if they never do, none is sent (W155). */}
       {pickedProfile !== undefined && (

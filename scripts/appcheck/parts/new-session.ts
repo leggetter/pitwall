@@ -219,6 +219,39 @@ const part: Part = {
       await t.shot('started');
     });
 
+    await t.step('Role: Session first, Lead shows the lead’s paragraph and starts a lead, Worker of with no lead says so (W261)', async () => {
+      await t.fresh({ search: '?view=all' });
+      await openDialog(t, 'New session');
+      const ROLE = `${DIALOG}?.querySelector('.session-role')`;
+      const radio = (label: string) => `[...(${ROLE}?.querySelectorAll('input[type="radio"]') ?? [])].find((el) => el.labels?.[0]?.textContent.trim().startsWith(${q(label)}))`;
+      const roles = await page.evaluate<Array<[string, boolean]>>(`[...${ROLE}.querySelectorAll('input[type="radio"]')].map((el) => [el.labels[0].textContent.trim(), el.checked])`);
+      t.expectEqual(roles.map(([label]) => label.split(/(?<=[a-z])(?=[A-Z])/)[0]), ['Session', 'Lead', 'Worker of'], 'Role offers Session, Lead and Worker of');
+      t.expectEqual(roles.map(([, checked]) => checked), [true, false, false], 'Session is chosen');
+      t.expectEqual(await page.evaluate(`${ROLE}.querySelector('legend')?.textContent`), 'Role', 'named Role');
+      t.expect(await page.evaluate(`document.activeElement === ${DIRECTORY}`), 'focus is still on Directory', await page.evaluate(focused));
+      const after = await page.evaluate<boolean>(`!!(${field('Name')}.compareDocumentPosition(${ROLE}) & Node.DOCUMENT_POSITION_FOLLOWING)`);
+      t.expect(after, 'after Name');
+      await page.click('Worker of', radio('Worker of'));
+      await page.waitFor('Worker of', `${ROLE}?.dataset.sessionRole === 'worker'`);
+      t.expect((await page.evaluate<string>(`${ROLE}.textContent`)).includes('There’s no lead you set to pick.'), 'with no lead you set, it says so');
+      await t.shot('role-worker-none');
+      await page.click('Lead', radio('Lead'));
+      await page.waitFor('the lead’s paragraph', `!!${DIALOG}?.querySelector('[data-lead-brief] .worker-brief-text')`);
+      t.expect((await page.evaluate<string>(`${DIALOG}.querySelector('[data-lead-brief] .worker-brief-text').textContent`)).startsWith('You are a lead:'), 'the paragraph the server adds after the prompt');
+      const overflow = await page.evaluate<boolean>(`${ROLE}.scrollWidth > ${ROLE}.clientWidth + 1`);
+      t.expect(!overflow, 'nothing overflows sideways');
+      await t.shot('role-lead');
+      t.expectEqual(await chooseDirectory(t, DIRECTORY, DEMO_APP), shortPath(DEMO_APP), 'a directory chosen');
+      await page.click('First prompt', PROMPT);
+      await page.type(FIRST_PROMPT);
+      const before = server.records.spawns.length;
+      await page.click('Start session', dialogButton('Start session'));
+      await page.waitFor('the dialog to close', `!${DIALOG}`);
+      t.expectEqual(server.records.spawns.slice(before).map((spawn) => spawn.role), ['lead'], 'the request asked for a lead, and named no lead of its own');
+      t.expectEqual(server.records.spawns.slice(before).map((spawn) => spawn.lead), [undefined], 'and no lead to work for');
+      await page.waitFor('its row to say Lead once listed', `[...document.querySelectorAll('.session-list .session-lead-badge')].some((el) => el.textContent === 'Lead')`, 8000);
+    });
+
     await t.step('Profile: a pick fills Model, Effort and Sub-agents, a change to any shows Customized, and the line names its skill (W155)', async () => {
       await t.fresh({ search: `?repo=${DEMO_APP}` });
       await openDialog(t, 'New session');

@@ -2262,6 +2262,21 @@ mark.match {
 }
 
 /*
+ * New session's Role (W261): the radio tiles, then for Worker of the lead to report to, the rule and the
+ * paragraph, or for Lead the lead's paragraph, a field's gap apart, as the dialog's fields are.
+ */
+.session-role {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pw-space-3);
+  min-width: 0;
+}
+
+.session-role > .field-hint {
+  margin: 0;
+}
+
+/*
  * The paragraph a worker is given about its lead (W218 piece 2): read-only, in a quiet box as an
  * approval's message is, but in --pw-surface-sunken, since a dialog's --pw-surface-overlay has
  * --pw-surface-muted's value in dark. New session's notice from Start a worker… sits above the fields; Report

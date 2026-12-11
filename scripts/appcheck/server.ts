@@ -130,6 +130,8 @@ export interface Records {
     lead?: string | undefined;
     /** With it, the lead's name the dialog's paragraph showed (the review's F3). */
     leadName?: string | undefined;
+    /** New session's Role, Lead (W261), when the request asked for it. */
+    role?: 'lead' | undefined;
   }>;
   /** Each POST of WORK_PATH (W119): the overrides sent, and the status they got. */
   workPosts: Array<{ overrides: unknown; status: number }>;
@@ -1173,12 +1175,17 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       ...(attachments ? { attachments } : {}),
       ...(typeof body.lead === 'string' ? { lead: body.lead } : {}),
       ...(typeof body.leadName === 'string' ? { leadName: body.leadName } : {}),
+      ...(body.role === 'lead' ? { role: 'lead' as const } : {}),
     };
-    records.spawns.push({ cwd: request.cwd, name: request.name, profile: request.profile, model: request.model, effort: request.effort, subagentModel: request.subagentModel, promptLength: request.prompt.length, attachments: request.attachments, ...(request.lead === undefined ? {} : { lead: request.lead }), ...(request.leadName === undefined ? {} : { leadName: request.leadName }) });
+    // As pitwall's spawn route: another role, or a lead that is also a worker, is refused (W261).
+    if (body.role !== undefined && (body.role !== 'lead' || body.lead !== undefined)) return json(res, 400, { ok: false, error: 'Made up: a role that isn’t lead, or a lead and a worker.' } satisfies SpawnResult);
+    records.spawns.push({ cwd: request.cwd, name: request.name, profile: request.profile, model: request.model, effort: request.effort, subagentModel: request.subagentModel, promptLength: request.prompt.length, attachments: request.attachments, ...(request.lead === undefined ? {} : { lead: request.lead }), ...(request.leadName === undefined ? {} : { leadName: request.leadName }), ...(request.role === undefined ? {} : { role: request.role }) });
     const started = world.spawn(request, root);
     json(res, 201, { ok: true, shortId: started.summary.shortId ?? '', name: started.summary.name } satisfies SpawnResult);
     later(options.listDelayMs ?? 800, () => {
       started.list();
+      // Marked a lead once listed, as LeadStore.expectLead() does (W261).
+      if (request.role === 'lead') world.leads(started.summary.sessionId, [], true);
       broadcast();
     });
   }

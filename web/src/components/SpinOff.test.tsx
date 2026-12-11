@@ -3,6 +3,7 @@
 // page title; Start checks it with the server and opens New session filled in; Dismiss and starting it
 // take the card away. Made-up sessions and a fake server only: nothing here reaches a session.
 
+import { roleLeadGone } from '../leads.js';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { leadBriefPath, SPAWN_PATH, spinOffPath, spinOffSettlePath, workerStartedPath, type IndexSnapshot, type SessionSummary, type SpinOff } from '../../../src/shared/protocol.js';
@@ -305,7 +306,7 @@ describe('a spin-off proposal that reports back', () => {
     expect(dialog().textContent).not.toContain('Make lead');
   });
 
-  it('fixes the choice at the click: a lead unmarked while the dialog is open keeps it, with what was typed, and the worker is linked (the security review’s F2)', async () => {
+  it('fixes the choice at the click: a lead unmarked while the dialog is open keeps it, with what was typed, and Start refuses (the security review’s F2, W261)', async () => {
     const server = fakeServer(CHECKED);
     const view = renderAppShell(server, leadSnap(true));
     fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
@@ -314,10 +315,12 @@ describe('a spin-off proposal that reports back', () => {
     await view.update(leadSnap(false));
     expect(dialog().querySelector('[data-worker-brief="ok"]')).not.toBeNull();
     expect(field('First prompt').value).toBe('Typed after the click.');
+    expect(dialog().querySelector('[data-session-role="worker"]')).not.toBeNull();
+    // W261: a lead that isn't one you set any more refuses at Start, by name, and nothing starts or links.
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
-    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toMatchObject({ prompt: 'Typed after the click.', lead: ASKER_ID, leadName: 'export-work' });
-    await waitFor(() => expect(server.posts().find((post) => post.url === workerStartedPath(ASKER_ID))?.body).toEqual({ shortId: STARTED.shortId }));
+    await waitFor(() => expect(within(dialog()).getByRole('alert').textContent).toBe(roleLeadGone('export-work')));
+    expect(server.posts().some((post) => post.url === SPAWN_PATH)).toBe(false);
+    expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
   });
 
   it('links no worker when the spawn carried no lead, as when pitwall had no paragraph to show', async () => {
