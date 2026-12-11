@@ -230,6 +230,89 @@ describe('the typing sequence', () => {
     });
   });
 
+  // W262: a job whose turn ended with only Monitors running is listed done (or blocked on its reply) and busy;
+  // the Monitor keeps running across the /clear, and the per-key checks stop at a turn its event starts.
+  describe('a job whose only running tasks are Monitors (W262)', () => {
+    const monitorJob = (overrides: Partial<AgentRow> = {}) => row({ state: 'done', status: 'busy', ...overrides });
+    /** Runs with `onKey` called for each key written, and the job's new session listed after /clear's Enter. */
+    const runWith = (s: Setup, onKey: (d: string, pty: FakePty) => void = () => {}, next = (): AgentRow => monitorJob({ sessionId: NEW })) => {
+      const run = s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+      const arm = setInterval(() => {
+        const pty = s.ptys[0];
+        if (pty === undefined) return;
+        pty.onWrite = (d) => {
+          onKey(d, pty);
+          if (d === '\r' && pty.writes.length === 3) s.listing.value = () => ({ ok: true, rows: [next()] });
+        };
+        clearInterval(arm);
+      }, 0);
+      return run.finally(() => clearInterval(arm));
+    };
+
+    it('types /clear and the prompt into a job done and busy with only Monitors running', async () => {
+      const s = setup({ listing: () => ({ ok: true, rows: [monitorJob()] }), inFlight: { value: () => 'monitors' } });
+      expect(await runWith(s)).toEqual({ ok: true, sessionId: NEW });
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear', '\r', `\u001b[200~${PROMPT}\u001b[201~`, '\r']);
+    });
+
+    it('types into a job blocked on its reply and busy with only Monitors running', async () => {
+      const blocked = (overrides: Partial<AgentRow> = {}) => row({ state: 'blocked', status: 'busy', ...overrides });
+      const s = setup({ listing: () => ({ ok: true, rows: [blocked()] }), replyWait: { value: () => 'reply' }, inFlight: { value: () => 'monitors' } });
+      expect(await runWith(s, () => {}, () => blocked({ sessionId: NEW }))).toEqual({ ok: true, sessionId: NEW });
+    });
+
+    it('refuses before any key for a Monitor beside another task, a queued prompt, or a listing that says working', async () => {
+      for (const [listed, inFlight] of [[monitorJob(), 'some'], [monitorJob({ state: 'working' }), 'monitors'], [monitorJob(), 'unknown']] as const) {
+        const s = setup({ listing: () => ({ ok: true, rows: [listed] }), inFlight: { value: () => inFlight } });
+        const result = await s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+        expect(result).toMatchObject({ ok: false, status: 409 });
+        expect((result as { error: string }).error).toMatch(/Nothing was typed/);
+        expect(s.ptys).toEqual([]);
+      }
+    });
+
+    it('stops after the Ctrl+C, with the interrupted-turn wording, when a Monitor event starts a turn then', async () => {
+      const tasks = { value: (): InFlight => 'monitors' };
+      const s = setup({ listing: () => ({ ok: true, rows: [monitorJob()] }), inFlight: tasks });
+      const result = await runWith(s, (d) => {
+        if (d === EMPTY_INPUT) tasks.value = () => 'monitor-turn';
+      });
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect((result as { error: string }).error).toMatch(/still working.*interrupted a turn/);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
+    });
+
+    it('gives the interrupted-turn wording too when only the listing has caught up with the turn', async () => {
+      const s = setup({ listing: () => ({ ok: true, rows: [monitorJob()] }), inFlight: { value: () => 'monitors' } });
+      const result = await runWith(s, (d) => {
+        if (d === EMPTY_INPUT) s.listing.value = () => ({ ok: true, rows: [monitorJob({ state: 'working' })] });
+      });
+      expect((result as { error: string }).error).toMatch(/still runs a task.*interrupted a turn/);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
+    });
+
+    it('types no Enter when a Monitor event starts a turn between /clear and its Enter', async () => {
+      const tasks = { value: (): InFlight => 'monitors' };
+      const s = setup({ listing: () => ({ ok: true, rows: [monitorJob()] }), inFlight: tasks });
+      const result = await runWith(s, (d) => {
+        if (d === '/clear') tasks.value = () => 'monitor-turn';
+      });
+      expect(result).toMatchObject({ ok: false, status: 409, typed: true });
+      expect((result as { error: string }).error).toMatch(/“\/clear” was typed but not run/);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear']);
+    });
+
+    it('stops while the PTY shows a working spinner title from a Monitor event, and types nothing more', async () => {
+      const s = setup({ listing: () => ({ ok: true, rows: [monitorJob()] }), inFlight: { value: () => 'monitors' }});
+      const result = await runWith(s, (d, pty) => {
+        if (d === EMPTY_INPUT) setTimeout(() => pty.emit('\u001b]0;◐ pitwall-test-job\u0007'), 0);
+      });
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect((result as { error: string }).error).toMatch(/interrupted a turn/);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
+    });
+  });
+
   describe('a job blocked on its reply (W254)', () => {
     const blockedOnReply = (overrides: Partial<AgentRow> = {}) => row({ state: 'blocked', status: 'idle', ...overrides });
 

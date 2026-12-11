@@ -272,6 +272,20 @@ export function clearWaitReason(session: Pick<SessionSummary, 'state' | 'status'
 }
 
 /**
+ * Beside an enabled Clear and continue when the job still runs only Monitors (W262): they keep running across
+ * the /clear, so their events reach the cleared session. Undefined otherwise, including a job with any other
+ * task or a queued prompt, whose button is off anyway.
+ */
+export function clearKeepsNote(session: Pick<SessionSummary, 'clearVerdict' | 'jobTasks'>): string | undefined {
+  const tasks = session.jobTasks;
+  if (session.clearVerdict !== 'ok' || tasks === undefined || tasks.running < 1 || (tasks.queued ?? 0) > 0) return undefined;
+  if (tasks.kinds.length === 0 || !tasks.kinds.every((kind) => kind === 'monitor')) return undefined;
+  return tasks.running === 1
+    ? 'The job’s Monitor keeps running after /clear, and its events go to the cleared session.'
+    : `The job’s ${tasks.running} Monitors keep running after /clear, and their events go to the cleared session.`;
+}
+
+/**
  * What Start new session… does on a continuation's card, said where Clear and continue is off or failed (W217,
  * 2026-12-09): a second session on the same work, with this job left running, not a way round the wait. On
  * 2026-12-09 Start new session… on a hand-off's card left Phil with two sessions on one piece of work.

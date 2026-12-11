@@ -64,10 +64,12 @@ export const listingWaitsOnReply = (row: { state?: string; status?: string; wait
 
 /**
  * What a job's `state.json` says about its tasks (W232): 'none' when `inFlight` is absent, or says no task
- * runs and none is queued; 'some' when it counts one or more; 'unknown' when the file can't be read, is
- * another session's, or `inFlight` has any other shape.
+ * runs and none is queued; 'monitors' when only Monitors run, nothing is queued and its `tempo` says the turn
+ * has ended (W262); 'monitor-turn' when only Monitors run and a turn is active, one a Monitor's event started;
+ * 'some' for any other task running or queued; 'unknown' when the file can't be read, is another session's,
+ * or `inFlight` has any other shape.
  */
-export type InFlight = 'none' | 'some' | 'unknown';
+export type InFlight = 'none' | 'monitors' | 'monitor-turn' | 'some' | 'unknown';
 
 /** What clearVerdict() reads: the job's listing row, and what its `state.json` says. */
 export interface ClearCheck {
@@ -81,25 +83,35 @@ export interface ClearCheck {
 }
 
 /**
- * Whether Clear and continue may type into a running background job now (W232, W254), and if not, why: the
- * one rule, which the server applies from fresh reads before each keystroke group and the index puts on the
- * snapshot for the hand-off's card. An allowlist: a job done and idle, or blocked on its reply (the listing
- * and `state.json` both say so), with no task running or queued, since a Monitor, a background shell or an
- * artifact watch can start a turn while pitwall types. Tasks are checked first: a job whose turn has ended
- * is still listed working while its tasks run, and they are what it waits for.
+ * Whether Clear and continue may type into a running background job now (W232, W254, W262), and if not, why:
+ * the one rule, which the server applies from fresh reads before each keystroke group and the index puts on
+ * the snapshot for the hand-off's card. An allowlist: a job done and idle, or blocked on its reply (the
+ * listing and `state.json` both say so), with no task running or queued, since a background shell, an agent
+ * or an artifact watch can start a turn while pitwall types. Tasks are checked first: a job whose turn has
+ * ended is still listed working while its tasks run, and they are what it waits for.
+ *
+ * W262: Monitors alone don't refuse once the turn has ended (`inFlight` 'monitors'). Claude Code lists such a
+ * job `busy`, not `idle`, so `busy` counts as idle only then. A Monitor's event can still start a turn while
+ * pitwall types; the server's per-key checks (quiet output, no spinner title, this verdict read again) stop
+ * it then, and 'monitor-turn' is that turn, so 'working'.
  */
 export function clearVerdict(check: ClearCheck): ClearVerdict {
   if (check.inFlight === 'some') return 'tasks';
-  if (check.state === 'working') return 'working';
-  if (check.state === 'done' && check.status === 'idle') return check.inFlight === 'none' ? 'ok' : 'unconfirmed';
-  if (listingWaitsOnReply(check)) {
-    // readReplyWait() says 'reply' only when nothing is in flight, so the tasks need no second look here.
-    if (check.replyWait === 'reply') return check.inFlight === 'none' ? 'ok' : 'unconfirmed';
+  if (check.inFlight === 'monitor-turn') return 'working';
+  // Listed working though state.json says the turn ended with only Monitors: the two disagree, so refuse, and say what runs.
+  if (check.state === 'working') return check.inFlight === 'monitors' ? 'tasks' : 'working';
+  const settled = check.inFlight === 'none' || check.inFlight === 'monitors';
+  const status = check.status === 'busy' && check.inFlight === 'monitors' ? 'idle' : check.status;
+  if (check.state === 'done' && status === 'idle') return settled ? 'ok' : 'unconfirmed';
+  if (listingWaitsOnReply({ state: check.state, status, waitingFor: check.waitingFor })) {
+    // readReplyWait() says 'reply' only when nothing but Monitors is in flight, so the tasks need no second look here.
+    if (check.replyWait === 'reply') return settled ? 'ok' : 'unconfirmed';
     return check.replyWait === 'dialog' ? 'dialog' : 'unconfirmed';
   }
   if (check.state === 'blocked') {
-    if (check.status === 'busy') return 'tasks';
+    // A dialog first: Monitors alone can leave a job at a permission prompt listed busy (W262).
     if (check.status === 'waiting' || check.waitingFor !== undefined) return 'dialog';
+    if (check.status === 'busy') return 'tasks';
     return 'unconfirmed';
   }
   return 'not-idle';

@@ -1759,6 +1759,7 @@ describe("the indexer with real transcripts and job files (W69)", () => {
       asks: '70000000-0000-4000-8000-000000000003',
       mismatched: '70000000-0000-4000-8000-000000000004',
       older: '70000000-0000-4000-8000-000000000005',
+      monitorOnly: '70000000-0000-4000-8000-000000000006',
     };
     const at = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
     const lines = (...entries: unknown[]) => entries.map((e) => `${JSON.stringify(e)}\n`).join('');
@@ -1770,6 +1771,7 @@ describe("the indexer with real transcripts and job files (W69)", () => {
     await transcript(ids.monitor, lines(prompt(20, 'Pick a drink'), reply(19, 'Do you prefer tea or coffee?'), turnEnd(19)));
     await transcript(ids.asks, lines(prompt(10, 'Plan the migration'), reply(9, 'Working on it.')));
     await transcript(ids.mismatched, lines(prompt(8, 'Run the checks'), reply(7, 'Checked.'), turnEnd(7)));
+    await transcript(ids.monitorOnly, lines(prompt(40, 'Watch the build'), reply(39, 'Watching it.'), turnEnd(39)));
     // An older Claude Code's transcript: no turn_duration entries, so the status decides.
     await transcript(ids.older, lines(prompt(5, 'Look at the logs'), reply(4, 'Shall I open an issue?')));
 
@@ -1780,6 +1782,8 @@ describe("the indexer with real transcripts and job files (W69)", () => {
     };
     await job('ph000001', { sessionId: ids.placeholder, state: 'blocked', needs: 'send a prompt to start' });
     await job('mn000002', { sessionId: ids.monitor, state: 'running', tempo: 'idle', inFlight: { tasks: 1, kinds: ['monitor'] } });
+    // W262: Claude Code 2.1.345's shape for a job whose turn ended with only a Monitor running.
+    await job('mo000006', { sessionId: ids.monitorOnly, state: 'done', tempo: 'idle', inFlight: { tasks: 1, queued: 0, kinds: ['monitor'], drainableMonitors: 0 } });
     await job('as000003', { sessionId: ids.asks, state: 'blocked', needs: 'Which table goes first?' });
     await job('mm000004', { sessionId: '70000000-0000-4000-8000-0000000000ff', state: 'blocked', needs: 'Not this one?' });
 
@@ -1788,6 +1792,7 @@ describe("the indexer with real transcripts and job files (W69)", () => {
     const rows = [
       background(ids.placeholder, 'ph000001', { status: 'idle', state: 'blocked' }),
       background(ids.monitor, 'mn000002', { status: 'busy', state: 'working' }),
+      background(ids.monitorOnly, 'mo000006', { status: 'busy', state: 'done' }),
       background(ids.asks, 'as000003', { status: 'idle', state: 'blocked' }),
       background(ids.mismatched, 'mm000004', { status: 'idle', state: 'blocked' }),
       row(ids.older, cwd, { status: 'idle', startedAt: at(60) }),
@@ -1820,10 +1825,13 @@ describe("the indexer with real transcripts and job files (W69)", () => {
     expect(byId.get(ids.older)?.jobTasks).toBeUndefined();
     // W232's review: the server's rule reaches the summary as clearVerdict, for a running job only.
     expect(byId.get(ids.monitor)?.clearVerdict).toBe('tasks');
+    // W262: listed done and busy, only a Monitor running after the turn ended: the automatic continue's verdict is ok.
+    expect(byId.get(ids.monitorOnly)?.clearVerdict).toBe('ok');
+    expect(byId.get(ids.monitorOnly)?.jobTasks).toEqual({ running: 1, kinds: ['monitor'], turnEnded: true });
     expect(byId.get(ids.mismatched)?.clearVerdict).toBe('unconfirmed');
     expect(byId.get(ids.older)?.clearVerdict).toBeUndefined();
     // Needs you first, by activity; the blocked job that asks nothing sorts as idle, last.
-    expect(snapshot.groups[0]?.sessions.map((s) => s.sessionId)).toEqual([ids.older, ids.mismatched, ids.asks, ids.monitor, ids.placeholder]);
+    expect(snapshot.groups[0]?.sessions.map((s) => s.sessionId)).toEqual([ids.older, ids.mismatched, ids.asks, ids.monitor, ids.monitorOnly, ids.placeholder]);
   });
 });
 

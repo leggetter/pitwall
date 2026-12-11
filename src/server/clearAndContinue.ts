@@ -38,7 +38,9 @@
 // A done and idle job is typed into only when its state.json says no task runs or is queued (W232's
 // review): Claude Code lists a job whose turn ended as idle while a Monitor still runs, and the Monitor can
 // start a turn while pitwall types. The rule is clearVerdict() in src/shared/handoff.ts, which the index
-// also puts on the snapshot for the hand-off's card.
+// also puts on the snapshot for the hand-off's card. W262 lets Monitors alone through once the turn has
+// ended (Claude Code lists that job done or blocked, and busy): the Monitor keeps running across the /clear,
+// and if its event starts a turn while pitwall types, the per-key checks below stop before the next key.
 //
 // The job's input box is emptied first (W260): every `claude attach` client on a job shares one input box
 // (W217's spike), so a draft left in it, from pitwall's Terminal tab or any terminal attached to the job,
@@ -265,7 +267,7 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
   /**
    * Why pitwall won't type into `row` now, or undefined when it may: clearVerdict(), from the listing row and
    * one fresh read of the job's state.json. An allowlist: done and idle, or blocked waiting on its reply
-   * (W254), and either way no task running or queued (W232). A missing or unknown state, a turn, a dialog,
+   * (W254), and either way no task running or queued (W232) but Monitors once the turn has ended (W262). A missing or unknown state, a turn, a dialog,
    * a task, a file that can't be read and a failed job all refuse.
    */
   const notTypeable = async (row: AgentRow, shortId: string, sessionId: string): Promise<{ why: string; turn: boolean } | undefined> => {
@@ -278,7 +280,8 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
       case 'working':
         return no('The job is still working,', true);
       case 'tasks':
-        return no(row.state === 'blocked' ? 'The job is waiting for you but still running a task that could start a turn,' : 'The job still runs a task, such as a Monitor, that could start a turn,');
+        // Listed working: a turn may have started, maybe one pitwall's Ctrl+C interrupted (W262).
+        return no(row.state === 'blocked' ? 'The job is waiting for you but still running a task that could start a turn,' : 'The job still runs a task, such as a Monitor, that could start a turn,', row.state === 'working');
       case 'dialog':
         return no('The job is waiting for you at a prompt or dialog, not its input box,', true);
       case 'unconfirmed':

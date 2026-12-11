@@ -215,6 +215,13 @@ describe('a hand-off’s card while the job is busy (W232)', () => {
     expect(clearButton().getAttribute('aria-disabled')).toBeNull();
   });
 
+  it('turns it on for a job running only a Monitor, saying the Monitor keeps running (W262)', () => {
+    renderAppShell(fakeServer(), busySnap({ state: 'done', status: 'busy', clearVerdict: 'ok', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } }));
+    expect(card().querySelector('[data-clear-wait]')).toBeNull();
+    expect(card().querySelector('[data-clear-keeps]')?.textContent).toBe('The job’s Monitor keeps running after /clear, and its events go to the cleared session.');
+    expect(clearButton().getAttribute('aria-disabled')).toBeNull();
+  });
+
   it('turns it off, saying pitwall can’t confirm, when the snapshot has no verdict', () => {
     renderAppShell(fakeServer(), busySnap({ state: 'done', status: 'idle', clearVerdict: undefined }));
     expect(card().querySelector('[data-clear-wait]')?.textContent).toMatch(/^pitwall can’t confirm/);

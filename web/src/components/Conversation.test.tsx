@@ -1255,6 +1255,13 @@ describe('Conversation: spin-off blocks', () => {
       expect(view.body.querySelector('.spin-off-block .approval-actions')?.textContent).toBe(clearedText('demo-conversation'));
     });
 
+    it('on a job running only a Monitor, Clear and continue is on and says the Monitor keeps running (W262)', async () => {
+      const view = await viewWith([handoffBlock()], { ...current(), state: 'done', status: 'busy', clearVerdict: 'ok', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } });
+      expect(view.body.querySelector('.spin-off-block [data-clear-wait]')).toBeNull();
+      expect(view.body.querySelector('.spin-off-block [data-clear-keeps]')?.textContent).toBe('The job’s Monitor keeps running after /clear, and its events go to the cleared session.');
+      expect(within(view.body).getByRole('button', { name: /Clear and continue/ }).getAttribute('aria-disabled')).toBeNull();
+    });
+
     it('while the job is busy, Clear and continue is off with why, Start new session… stays on, and a click sends nothing (W232)', async () => {
       const view = await viewWith([handoffBlock()], { ...current(), state: 'working', status: 'busy', clearVerdict: 'tasks', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } });
       expect(buttons(view)).toEqual(['Clear and continue', 'Start new session…']);

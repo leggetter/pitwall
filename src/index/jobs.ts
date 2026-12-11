@@ -385,7 +385,8 @@ function replyWaitOf(parsed: unknown, sessionId: string): ReplyWait {
   if (!isRecord(parsed) || latestSessionIdOf(parsed) !== sessionId) return 'unknown';
   const hasBlock = parsed.block !== undefined && parsed.block !== null;
   if (parsed.state === 'working' || hasBlock || isDialogNeeds(parsed.needs)) return 'dialog';
-  if (parsed.state === 'blocked' && parsed.tempo === 'blocked' && isRecord(parsed.needsAsk) && nothingInFlight(parsed.inFlight)) return 'reply';
+  // W262: a Monitor alone, nothing queued, doesn't stop a reply wait; clearVerdict() still reads inFlightOf().
+  if (parsed.state === 'blocked' && parsed.tempo === 'blocked' && isRecord(parsed.needsAsk) && (nothingInFlight(parsed.inFlight) || onlyMonitors(parsed.inFlight))) return 'reply';
   return 'unknown';
 }
 
@@ -405,13 +406,36 @@ function nothingInFlight(inFlight: unknown): boolean {
 }
 
 /**
+ * True when `inFlight` says only Monitors run and nothing is queued (W262): `tasks` a whole number from 1 to
+ * TASKS_MAX, `queued` absent or 0, `kinds` a non-empty list of `monitor` and nothing else (Claude Code lists
+ * each kind once: 3 local agents are `kinds: ["local_agent"]`), and `drainableMonitors` absent or 0. In
+ * Claude Code 2.1.345 and 2.1.346, `drainableMonitors` was above 0 only beside an `artifact_watch` (173 jobs'
+ * files, 2026-12-11) and is undocumented, so a job with any is left to refuse. Any other shape is false.
+ */
+function onlyMonitors(inFlight: unknown): boolean {
+  if (!isRecord(inFlight)) return false;
+  const { tasks, queued, kinds, drainableMonitors } = inFlight;
+  if (!Number.isInteger(tasks) || (tasks as number) < 1 || (tasks as number) > TASKS_MAX) return false;
+  if (queued !== undefined && queued !== 0) return false;
+  if (drainableMonitors !== undefined && drainableMonitors !== 0) return false;
+  return Array.isArray(kinds) && kinds.length > 0 && kinds.every((kind) => kind === 'monitor');
+}
+
+/**
  * Whether a parsed `state.json` says a task runs or is queued, for the session `sessionId` (W232): 'none'
  * when `inFlight` is absent, or its `tasks` is 0 and `queued` is absent or 0, as nothingInFlight() takes it;
- * 'some' when either is a whole number above 0; 'unknown' for another session's file or any other shape.
+ * 'monitors' when only Monitors run, nothing is queued and `tempo` says the turn ended (`idle` or `blocked`,
+ * W262); 'monitor-turn' when only Monitors run and `tempo` is `active`, since then a Monitor's event has
+ * started a turn; 'some' when other counts are whole numbers above 0; 'unknown' for another session's file
+ * or any other shape.
  */
 function inFlightOf(parsed: unknown, sessionId: string): InFlight {
   if (!isRecord(parsed) || latestSessionIdOf(parsed) !== sessionId) return 'unknown';
   if (nothingInFlight(parsed.inFlight)) return 'none';
+  if (onlyMonitors(parsed.inFlight)) {
+    if (parsed.tempo === 'idle' || parsed.tempo === 'blocked') return 'monitors';
+    return parsed.tempo === 'active' ? 'monitor-turn' : 'unknown';
+  }
   if (!isRecord(parsed.inFlight)) return 'unknown';
   const { tasks, queued } = parsed.inFlight;
   const positive = (value: unknown): boolean => Number.isInteger(value) && (value as number) > 0;
