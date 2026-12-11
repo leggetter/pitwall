@@ -417,6 +417,9 @@ export async function startServerWithInternals(
             ...createSupervisorTools({
               snapshots,
               conversation: (sessionId, before) => indexer.conversation(sessionId, before),
+              // W241: what list_sessions' query and activeAt also read, from the index's memory.
+              findText: (sessionId) => indexer.findText?.(sessionId),
+              activeIn: (sessionId, fromMs, toMs) => indexer.activeIn?.(sessionId, fromMs, toMs),
               ...(recaps === undefined ? {} : { recaps }),
               prs,
               // session_lineage (W167): the chain of sessions around one.

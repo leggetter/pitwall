@@ -238,11 +238,19 @@ export const leadStateOf = (session: Pick<SessionSummary, 'lead' | 'workerOf'> |
 
 /**
  * Whether the card for `session`'s proposal can offer Clear and continue: it's that session's own
- * hand-off (its prompt starts with "Continues session <its id>."), and the session is a running
- * background job. The server checks all of it again, from its own snapshot and a fresh listing.
+ * hand-off (its prompt starts with "Continues session <its id>."), the session is a running
+ * background job, and, when it's blocked, it waits on its reply, not at a permission prompt or another
+ * dialog (W254: the snapshot's waitsOnReply). The server checks all of it again, from its own snapshot,
+ * a fresh listing and the job's state.json.
  */
 export function canClearAndContinue(session: SessionSummary, spinOff: SpinOff): boolean {
-  return spinOff.kind === 'proposal' && isOwnHandoff(session.sessionId, spinOff) && !endsWithBackslash(spinOff.prompt) && sessionCanContinue(session);
+  return (
+    spinOff.kind === 'proposal' &&
+    isOwnHandoff(session.sessionId, spinOff) &&
+    !endsWithBackslash(spinOff.prompt) &&
+    sessionCanContinue(session) &&
+    (session.state !== 'blocked' || session.waitsOnReply === true)
+  );
 }
 
 /** Whether `session` is a running background job, the one kind Clear and continue can type into (W168). */
