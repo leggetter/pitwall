@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { endsWithBackslash, isOwnHandoff } from '../../src/shared/handoff.js';
-import { clearAndContinuePath, continuedPath, conversationSpinOffPath, SPIN_OFF_MIGRATE_MAX, SPIN_OFF_MIGRATE_PATH, spinOffPath, spinOffSettlePath, type ClearAndContinueResult, type JobTasks, type SessionGroup, type SessionSummary, type SpinOff, type SpinOffCheck } from '../../src/shared/protocol.js';
+import { clearAndContinuePath, continuedPath, conversationSpinOffPath, SPIN_OFF_MIGRATE_MAX, SPIN_OFF_MIGRATE_PATH, spinOffPath, spinOffSettlePath, type AutoContinueNote, type ClearAndContinueResult, type JobTasks, type SessionGroup, type SessionSummary, type SpinOff, type SpinOffCheck } from '../../src/shared/protocol.js';
 import type { ApiClient } from './api.js';
 import { browserStorage, type StorageSource } from './groupState.js';
 import { activityMs } from './sessions.js';
@@ -361,6 +361,39 @@ export const SPIN_OFF_RECAP_NOTE =
 export const SPIN_OFF_HANDOFF_START_NOTE = 'Start opens New session filled in with this, to start a separate session instead. End session on the old one is yours to do.';
 /** The toast once a job is cleared and has its prompt. */
 export const clearedText = (name: string) => `Cleared ${name} and sent it the prompt. It carries on as the same job.`;
+
+// --- The automatic Clear and continue (W217 option A) --------------------------------------------------
+
+const clock = (iso: string): string => {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? 'shortly' : `at ${at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+};
+
+/** The hand-off card's line for `note`, the server's AutoContinueNote, when it is about the card's proposal `key`. No countdown for a `recap`-quoted one (the re-review). */
+export function autoContinueCardNote(note: AutoContinueNote | undefined, key: string, recap = false): string | undefined {
+  if (note?.kind === 'waiting' && note.key === key && !recap) return `Continues automatically ${clock(note.at)}: this thread's hand-off mode is Automatic. To stop it, pick Ask under Hand-off for this thread in the Session view's actions menu.`;
+  if (note?.kind === 'held' && note.key === key && note.perDay === true) return `Not continued automatically: pitwall has continued ${note.cap} sessions with no click in the last 24 hours, its daily limit. Clear and continue it yourself.`;
+  if (note?.kind === 'held' && note.key === key) return `Not continued automatically: pitwall has already continued this thread ${note.cap} times in a row with no message from you. Clear and continue it yourself, or send it a message first.`;
+  if (note?.kind === 'manual' && note.key === key) return AUTO_MANUAL_NOTE;
+  return undefined;
+}
+
+/** Why an `auto` thread's recap-quoted hand-off (W210) waits for a click (the xhigh review's H1). */
+export const AUTO_MANUAL_NOTE = "Continues automatically only from the session's own hand-off block. pitwall's recap picked this prompt, so it waits for your click.";
+
+/** The bar's countdown, beside its Ask button, while an `auto` thread's hand-off waits (the review's L1). */
+export const autoBarText = (at: string) => `Continues automatically ${clock(at)}`;
+/** The bar's button that switches this thread to Ask, which stops the wait. */
+export const AUTO_ASK_LABEL = 'Ask instead';
+export const AUTO_ASK_TIP = "Sets this thread's hand-off mode to Ask, so pitwall waits for your click.";
+
+/** The warning toast when an automatic continue failed (L2): it isn't tried again for that session. */
+export const autoFailedText = (name: string) => `pitwall couldn't continue ${name} automatically. It may have typed /clear without the prompt: open its Terminal tab and check it. It won't be tried again with no click.`;
+
+/** The toast once pitwall has continued a session with no click. */
+export const autoContinuedText = (name: string, inRow: number) => `Cleared ${name} and sent it its hand-off automatically, with no click (${inRow} in a row). It carries on as the same job.`;
+/** How recent a continue must be for a page that has just loaded to toast it. */
+export const AUTO_CONTINUED_TOAST_MS = 10 * 60 * 1000;
 
 // --- The Terminal tab's bar (W217 option B) -----------------------------------------------------------
 

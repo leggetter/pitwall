@@ -20,7 +20,7 @@ import { BACKGROUND_TAB_KEY } from '../backgroundTab.js';
 import { TOKEN_STORAGE_KEY } from '../token.js';
 import { AppShell } from './AppShell.js';
 import { usesCommandKey } from './KeyCaps.js';
-import { clearAndContinuePath, type SpinOff } from '../../../src/shared/protocol.js';
+import { clearAndContinuePath, HANDOFF_THREAD_PATH, type SpinOff } from '../../../src/shared/protocol.js';
 import { AGENT_VIEW_TEXT, DETACH_WINDOW_MS, isAgentViewTitle, isClearKey, LINE_EDIT_KEYS, NEW_LINE, pasteGoesToTerminal, type TerminalHandle } from './Terminal.js';
 
 // Made-up sessions only. xterm.js is replaced by FakeTerminal, through the
@@ -1393,13 +1393,28 @@ describe("SessionView: Clear context and resume on the Terminal tab's bar after 
     }
   });
 
-  it("isn't there when the hand-off mode is off (W217), for all of pitwall or the thread; auto still asks, for now", async () => {
+  it("isn't there when the hand-off mode is off (W217), for all of pitwall or the thread; auto shows the bar too", async () => {
     const { view } = await attached({ spinOff: handoff, handoffMode: { effective: 'off' } });
     expect(within(bar(view)).queryByText('Handed off')).toBeNull();
     expect(button(view)).toBeNull();
     cleanup();
     const { view: auto } = await attached({ spinOff: handoff, handoffMode: { effective: 'auto', thread: 'auto' } });
     expect(button(auto)).not.toBeNull();
+  });
+
+  it("shows an auto thread's countdown with Ask instead, which switches the thread to Ask (W217 option A, the xhigh review's L1)", async () => {
+    const at = new Date(NOW + 30_000).toISOString();
+    const srv = server();
+    const { view } = await attached({ spinOff: handoff, handoffMode: { effective: 'auto', thread: 'auto' }, autoContinue: { kind: 'waiting', key: handoff.key, at } }, srv);
+    expect(bar(view).querySelector('[data-auto-continue-bar]')?.textContent).toMatch(/^Continues automatically at /);
+    fireEvent.click(within(bar(view)).getByRole('button', { name: 'Ask instead' }));
+    await waitFor(() => expect(srv.posts).toContain(HANDOFF_THREAD_PATH));
+  });
+
+  it("holds the Terminal tab's keys while the server's automatic continue types into the job (L1)", async () => {
+    const { socket, terminal, from } = await attached({ spinOff: handoff, handoffMode: { effective: 'auto' }, autoContinue: { kind: 'running', from: BG } });
+    act(() => terminal.type('x'));
+    expect(inputs(socket, from)).toEqual([]);
   });
 
   it('is off, with the cards\' reason, while the job is busy, and the shortcut then does nothing', async () => {

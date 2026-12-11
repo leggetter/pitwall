@@ -365,6 +365,8 @@ const part: Part = {
       server.world.need(job.sessionId, { state: 'working', status: 'busy' });
       server.world.spinOff(job.sessionId, handoff);
       server.broadcast();
+      // The row moves once the snapshot lands (Handed off): let the list settle so the click finds it, not the row now in its place.
+      await page.settle(300);
       await openFromRow(t, NAMES.running);
       await attached(NAMES.running);
       await page.waitFor('the button', `!!${BUTTON}`);
@@ -394,6 +396,50 @@ const part: Part = {
       server.broadcast();
     });
 
+    await t.step("an automatic thread's wait shows its countdown and Ask instead on the bar, and a click on Ask instead sets the thread to Ask; never for a recap-quoted hand-off (W217 option A)", async () => {
+      const job = server.world.byName(NAMES.running);
+      const handoff = handoffProposal(job.sessionId);
+      const COUNTDOWN = `${VIEW}?.querySelector('.attach-bar [data-auto-continue-bar]')`;
+      const ASK = `${VIEW}?.querySelector('.attach-bar [data-auto-ask]')`;
+      await t.fresh({ search: '?view=all' });
+      server.world.need(job.sessionId, { state: 'done', status: 'idle' });
+      server.world.spinOff(job.sessionId, handoff);
+      server.world.autoContinue(job.sessionId, { kind: 'waiting', key: handoff.key, at: new Date(Date.now() + 30_000).toISOString() });
+      server.broadcast();
+      // The row moves once the snapshot lands (Handed off): let the list settle so the click finds it, not the row now in its place.
+      await page.settle(300);
+      await openFromRow(t, NAMES.running);
+      await attached(NAMES.running);
+      await page.waitFor('the countdown', `!!${COUNTDOWN}`);
+      const bar = await page.evaluate<{ text: string | undefined; ask: string | undefined; inside: boolean }>(`(() => {
+        const v = ${VIEW}.getBoundingClientRect();
+        const a = ${ASK};
+        // Ask instead, and Clear context and resume beside it, both inside the view at every width.
+        const inside = [a, ${VIEW}.querySelector('.attach-bar [data-clear-resume]')].every((b) => { const r = b?.getBoundingClientRect(); return !!r && r.left >= v.left && r.right <= v.right; });
+        return { text: ${COUNTDOWN}?.textContent, ask: a?.textContent.trim(), inside };
+      })()`);
+      t.expect(bar.text?.startsWith('Continues automatically') === true, 'the bar counts down', bar);
+      t.expectEqual(bar.ask, 'Ask instead', 'beside Ask instead');
+      t.expect(bar.inside, 'Ask instead and Clear context and resume are inside the view', bar);
+      await expectFits(t, NAMES.running, 'with the countdown on the bar');
+      await t.shot('handoff-auto-wait');
+      server.clearRecords();
+      await page.click('Ask instead', ASK);
+      await page.settle(300);
+      t.expectEqual(server.records.handoffModePosts, [{ path: '/api/handoff-mode/thread', body: { sessionId: job.sessionId, mode: 'ask' }, status: 200 }], 'sent once, Ask by the session id');
+      t.expectEqual(keys(), [], 'no key reached the session');
+
+      // The same wait on a recap-quoted hand-off: no countdown, as the server never waits on one (the re-review).
+      server.world.spinOff(job.sessionId, handoff.kind === 'proposal' ? { ...handoff, source: 'recap' } : handoff);
+      server.broadcast();
+      await page.settle(300);
+      t.expectEqual(await page.evaluate(`!${COUNTDOWN}`), true, 'no countdown for a recap-quoted hand-off');
+      await t.shot('handoff-auto-recap');
+      server.world.autoContinue(job.sessionId, undefined);
+      server.world.spinOff(job.sessionId, undefined);
+      server.broadcast();
+    });
+
     await t.step("the Session view's actions menu sets this thread's hand-off mode: Off takes the bar's button away, pitwall's setting brings it back (W217)", async () => {
       const job = server.world.byName(NAMES.running);
       const BUTTON = `${VIEW}?.querySelector('.attach-bar [data-clear-resume]')`;
@@ -403,6 +449,8 @@ const part: Part = {
       server.world.need(job.sessionId, { state: 'done', status: 'idle' });
       server.world.spinOff(job.sessionId, handoffProposal(job.sessionId));
       server.broadcast();
+      // The row moves once the snapshot lands (Handed off): let the list settle so the click finds it, not the row now in its place.
+      await page.settle(300);
       await openFromRow(t, NAMES.running);
       await attached(NAMES.running);
       await page.waitFor('the button', `!!${BUTTON}`);

@@ -69,7 +69,7 @@ import { FileLinksContext } from './FileLinks.js';
 import { InlineConfirm } from './InlineConfirm.js';
 import { KeyCaps, modEnter, usesCommandKey } from './KeyCaps.js';
 import { Tooltip } from './Tooltip.js';
-import { CLEAR_RESUME_LABEL, CLEAR_RESUME_TIP, CLEARED_BAR_TEXT, clearResumeWaitNote, HANDED_OFF_LABEL } from '../spinOff.js';
+import { AUTO_ASK_LABEL, AUTO_ASK_TIP, autoBarText, CLEAR_RESUME_LABEL, CLEAR_RESUME_TIP, CLEARED_BAR_TEXT, clearResumeWaitNote, HANDED_OFF_LABEL } from '../spinOff.js';
 import { isSessionClearing, useClearAndContinue, type OnCleared } from '../useClearAndContinue.js';
 import './Terminal.css';
 
@@ -297,6 +297,8 @@ export interface TerminalHandoff {
   /** Why it's off now (clearWaitReason()), or undefined when the job is idle. */
   wait?: string | undefined;
   onCleared: OnCleared;
+  /** An `auto` thread's wait (W217 option A, the review's L1): when it continues, and the switch to Ask that stops it. */
+  auto?: { at: string; onAsk: () => void } | undefined;
 }
 
 /** Clear context and resume's tooltip on the bar: the cards' text, and where its shortcut works (isClearKey()). */
@@ -763,6 +765,18 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
           {handoff && (
             <span className="attach-handoff" data-handoff={handoff.key}>
               <span className="attach-handoff-label">{HANDED_OFF_LABEL}</span>
+              {handoff.auto !== undefined && clearedKey !== handoff.key && (
+                <>
+                  <span className="attach-handoff-label" data-auto-continue-bar="">
+                    {autoBarText(handoff.auto.at)}
+                  </span>
+                  <Tooltip content={AUTO_ASK_TIP}>
+                    <Button variant="outline" size="sm" data-auto-ask="" onClick={handoff.auto.onAsk}>
+                      {AUTO_ASK_LABEL}
+                    </Button>
+                  </Tooltip>
+                </>
+              )}
               {clearedKey === handoff.key ? (
                 <span className="attach-handoff-label" role="status" data-handoff-cleared="">
                   {CLEARED_BAR_TEXT}

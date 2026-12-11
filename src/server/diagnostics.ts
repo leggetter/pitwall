@@ -13,6 +13,13 @@
 //                              can't disagree. W178's why_state tool reads the same function.
 //     start                    the recorder's first look after pitwall started, so the report can
 //                              close what was open when pitwall stopped instead of counting the gap.
+//     auto                     an automatic Clear and continue (W217 option A): the session that handed
+//                              off, its proposal's key (16 hex), and `continued` with the job's new session
+//                              id and how many in a row, `failed` with the runner's status, or `skipped`
+//                              with a fixed reason (AUTO_SKIPS) and, for `verdict`, clearVerdict()'s word.
+//                              Each skip once per proposal and reason, so a wait doesn't fill the log.
+//     auto-lock                the automatic continue is off because its lock names a running process
+//                              that hasn't touched it in 5 minutes, which may not be a pitwall: its pid.
 //     poll                     the PR poller's outcome, per search: PRs listed, skipped as reviewed
 //                              already (W101), and whether the search failed. Only when the counts
 //                              change from the poll before, so a steady list doesn't fill the log.
@@ -32,7 +39,7 @@ import path from 'node:path';
 import { isRecord } from '../index/guards.js';
 import { isSafeSessionId } from '../index/index.js';
 import { needsYouReason, ownedPrsBySession, type NeedsYouReason, type PrNeedKind } from '../shared/needsYou.js';
-import { PR_RELATIONS, type IndexSnapshot, type NeedsYou, type PullRequestList, type PullRequestRelation, type SessionSummary } from '../shared/protocol.js';
+import { PR_RELATIONS, type ClearVerdict, type IndexSnapshot, type NeedsYou, type PullRequestList, type PullRequestRelation, type SessionSummary } from '../shared/protocol.js';
 import { ensureLaunchDir } from './launch.js';
 
 /** The log's name in pitwall's home. */
@@ -102,7 +109,43 @@ export interface StartLine {
   at: string;
 }
 
-export type DiagnosticsLine = SessionStateLine | PollLine | StartLine;
+/** Why an automatic Clear and continue didn't run (W217 option A). checkClearable()'s refusals, then the trigger's own. */
+export const AUTO_SKIPS = ['none', 'changed', 'unreadable', 'not-running', 'not-own', 'recap-changed', 'settled', 'verdict', 'mode', 'cap', 'busy', 'old', 'daily', 'recap'] as const;
+export type AutoSkip = (typeof AUTO_SKIPS)[number];
+const AUTO_OUTCOMES = ['continued', 'failed', 'skipped'] as const;
+const VERDICTS = ['ok', 'working', 'tasks', 'dialog', 'unconfirmed', 'not-idle'] as const;
+const PROPOSAL_KEY = /^[0-9a-f]{16}$/;
+
+/** An automatic Clear and continue, or why one didn't run. Ids, fixed words and counts only. */
+export interface AutoLine {
+  v: 1;
+  kind: 'auto';
+  at: string;
+  sessionId: string;
+  key: string;
+  outcome: (typeof AUTO_OUTCOMES)[number];
+  reason?: AutoSkip;
+  verdict?: ClearVerdict;
+  /** On `continued`: the job's new session id. */
+  to?: string;
+  /** On `continued`: how many in a row this makes; on a `cap` skip, the cap. */
+  inRow?: number;
+  /** On `failed`: the runner's HTTP-like status. */
+  status?: number;
+}
+
+/**
+ * The automatic continue is off because its lock's holder runs but hasn't touched the lock in
+ * AUTO_CONTINUE_LOCK_STALE_MS, so it may not be a pitwall (a reused pid; W217 option A's re-review). Once per holder.
+ */
+export interface AutoLockLine {
+  v: 1;
+  kind: 'auto-lock';
+  at: string;
+  holder: number;
+}
+
+export type DiagnosticsLine = SessionStateLine | PollLine | StartLine | AutoLine | AutoLockLine;
 
 export interface DiagnosticsLogOptions {
   /** pitwall's home. Without one nothing is written. */
@@ -131,6 +174,16 @@ export class DiagnosticsLog {
   /** Writes a session's transition. */
   session(line: Omit<SessionStateLine, 'v' | 'at'>): void {
     this.#append({ v: 1, at: this.#now().toISOString(), ...line });
+  }
+
+  /** Writes an automatic Clear and continue's outcome (W217 option A). */
+  auto(line: Omit<AutoLine, 'v' | 'at' | 'kind'>): void {
+    this.#append({ v: 1, kind: 'auto', at: this.#now().toISOString(), ...line });
+  }
+
+  /** Writes that the automatic continue's lock is held by a process that may not be a pitwall. */
+  autoLock(line: Omit<AutoLockLine, 'v' | 'at' | 'kind'>): void {
+    this.#append({ v: 1, kind: 'auto-lock', at: this.#now().toISOString(), ...line });
   }
 
   /** Writes the PR poller's outcome, unless its counts are those of the poll before. */
@@ -337,6 +390,22 @@ export function parseDiagnosticsLine(raw: string): DiagnosticsLine | undefined {
       }
     }
     return { v: 1, kind: 'poll', at: value.at, searches };
+  }
+  if (value.kind === 'auto-lock') {
+    const holder = value.holder;
+    if (typeof holder !== 'number' || !Number.isSafeInteger(holder) || holder <= 0 || holder > 0xffffffff) return undefined;
+    return { v: 1, kind: 'auto-lock', at: value.at, holder };
+  }
+  if (value.kind === 'auto') {
+    const safeId = (id: unknown): id is string => typeof id === 'string' && id.length <= SESSION_ID_MAX && isSafeSessionId(id);
+    if (!safeId(value.sessionId) || typeof value.key !== 'string' || !PROPOSAL_KEY.test(value.key) || !oneOf(AUTO_OUTCOMES, value.outcome)) return undefined;
+    const line: AutoLine = { v: 1, kind: 'auto', at: value.at, sessionId: value.sessionId, key: value.key, outcome: value.outcome };
+    if (oneOf(AUTO_SKIPS, value.reason)) line.reason = value.reason;
+    if (oneOf(VERDICTS, value.verdict)) line.verdict = value.verdict;
+    if (safeId(value.to)) line.to = value.to;
+    if (count(value.inRow)) line.inRow = value.inRow;
+    if (count(value.status)) line.status = value.status;
+    return line;
   }
   if (!oneOf(['enter', 'change', 'leave'] as const, value.kind)) return undefined;
   if (typeof value.sessionId !== 'string' || value.sessionId.length > SESSION_ID_MAX || !isSafeSessionId(value.sessionId)) return undefined;

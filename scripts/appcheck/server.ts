@@ -512,7 +512,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       const ok = isRecord(body) && typeof body.sessionId === 'string' && (body.mode === null || protocol.isHandoffMode(body.mode)) && world.snapshot().groups.some((g) => g.sessions.some((s) => s.sessionId === body.sessionId));
       records.handoffModePosts.push({ path: url.pathname, body, status: ok ? 200 : 400 });
       if (!ok) return json(res, 400, { error: 'Not a listed session and a mode.' });
-      const settings = handoffModes.setThread(body.sessionId as string, body.mode as 'ask' | 'auto' | 'off' | null, undefined);
+      const { saveFailed: _saveFailed, ...settings } = handoffModes.setThread(body.sessionId as string, body.mode as 'ask' | 'auto' | 'off' | null, undefined);
       broadcast();
       return json(res, 200, settings);
     }

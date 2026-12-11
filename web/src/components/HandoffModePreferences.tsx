@@ -23,10 +23,10 @@ export const HANDOFF_MODE_LABELS: Readonly<Record<HandoffMode, string>> = {
   off: 'Off',
 };
 
-/** One line on what each mode does. `auto` says it isn't built yet. */
+/** One line on what each mode does. */
 export const HANDOFF_MODE_DESCRIPTIONS: Readonly<Record<HandoffMode, string>> = {
   ask: 'The Terminal tab offers Clear context and resume',
-  auto: 'Coming in the next piece; asks for now',
+  auto: 'Clears and continues with no click, at most 3 in a row',
   off: "Only the session's hand-off card",
 };
 
@@ -34,7 +34,7 @@ export const HANDOFF_MODE_TEXT = {
   name: 'When a session hands off',
   hint: 'Ask, continue automatically, or leave it to the card',
   details:
-    "Once a background session has written its hand-off, Ask shows Clear context and resume on its Terminal tab's bar; Off leaves only its hand-off card. Automatic will clear the session's context and send it the hand-off with no click, with a cap on continues in a row; until that's built it asks. A conversation thread's own choice, in the Session view's actions menu, beats this one and follows the thread across a /clear.",
+    "Once a background session has written its hand-off, Ask shows Clear context and resume on its Terminal tab's bar; Off leaves only its hand-off card. Automatic clears the session's context and sends it its own hand-off with no click, 30 seconds after the hand-off appears, at most 3 times in a row until you send it a message or click; the bar is there too. A conversation thread's own choice, in the Session view's actions menu, beats this one and follows the thread across a /clear.",
   head: 'Mode',
   fromDefault: 'Default',
   changed: 'Changed for this run',
@@ -49,6 +49,9 @@ export const HANDOFF_MODE_TEXT = {
   threadDefault: (mode: HandoffMode) => `pitwall's setting (${HANDOFF_MODE_LABELS[mode]})`,
   threadDefaultDescription: 'Preferences, Context limits',
   threadSaveFailed: "pitwall couldn't save this thread's hand-off mode. Try again.",
+  /** The automatic continue is off: its lock names a running process that may not be a pitwall (W217 option A's re-review). */
+  lockHeld: (pid: number) =>
+    `Automatic is off on this pitwall: its lock, auto-continue.lock in pitwall's home, names process ${pid}, which runs but hasn't renewed it for 5 minutes, so it may not be a pitwall. If no other pitwall runs on this home, delete that file.`,
 } as const;
 
 /** The settings in a server's answer, or undefined when it isn't one. */
@@ -61,6 +64,7 @@ export function readHandoffModeSettings(body: unknown): HandoffModeSettings | un
     ...(isHandoffMode(body.override) ? { override: body.override } : {}),
     effective: body.effective,
     ...(typeof body.configFile === 'string' ? { configFile: body.configFile } : {}),
+    ...(typeof body.autoLockHeldBy === 'number' && Number.isSafeInteger(body.autoLockHeldBy) && body.autoLockHeldBy > 0 ? { autoLockHeldBy: body.autoLockHeldBy } : {}),
   };
 }
 
@@ -208,6 +212,11 @@ export function HandoffModePreferences({ initial }: { initial?: HandoffModeSetti
           </div>
         </div>
       </div>
+      {settings.autoLockHeldBy !== undefined && (
+        <p className="field-hint" data-auto-lock>
+          {HANDOFF_MODE_TEXT.lockHeld(settings.autoLockHeldBy)}
+        </p>
+      )}
       {error !== undefined && (
         <Alert tone="danger" role="alert" onDismiss={() => setError(undefined)}>
           {error}

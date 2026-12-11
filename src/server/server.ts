@@ -141,6 +141,7 @@ import { createSnoozeView, registerSnoozes, SnoozeStore } from './snoozes.js';
 import { SessionLaunches } from './sessionLaunches.js';
 import { registerSpinOffs } from './spinOffRoutes.js';
 import { createSpinOffView, registerSpinOffSettle, SpinOffStore } from './spinOffs.js';
+import { AutoContinue, type AutoContinueOptions, createAutoContinueView } from './autoContinue.js';
 import { createClearAndContinue, type ClearTimings, registerClearAndContinue } from './clearAndContinue.js';
 import {
   bearerToken,
@@ -243,6 +244,8 @@ export interface ServerInternals {
   relayWorkerText?: (sessionId: string) => string | undefined;
   /** Clear and continue's waits (W168): tests shorten them. */
   clearTimings?: Partial<ClearTimings>;
+  /** The automatic Clear and continue's delay, cap, clock and timers (W217 option A); tests make the delay short. */
+  autoContinue?: Pick<AutoContinueOptions, 'delayMs' | 'cap' | 'now' | 'pollMs'>;
   attach?: Partial<Pick<AttachOptions, 'spawnPty' | 'env' | 'agents' | 'spawned' | 'resumed' | 'processAlive' | 'now'>>;
   /** For the trust socket (W214): tests pass a fake PTY spawner and shorter timings, so they never run `claude`. */
   trust?: Partial<Pick<TrustOptions, 'spawnPty' | 'env' | 'claudeBin' | 'timeLimitMs' | 'openTimeoutMs' | 'settleMs' | 'killGraceMs' | 'now'>>;
@@ -467,6 +470,30 @@ export async function startServerWithInternals(
     lineage,
     ...(internals.clearTimings === undefined ? {} : { timings: internals.clearTimings }),
   });
+  // The automatic Clear and continue (W217 option A): on the server, so it works with no page open. It
+  // reads the routes' snapshots and the mode through observed lineage only, and runs the click's runner.
+  // Never a recap-quoted hand-off (the review's H1), so it takes no recap check.
+  const autoContinue = new AutoContinue({
+    snapshots,
+    modes: handoffModes,
+    lineage,
+    runner: clearAndContinue,
+    log: diagnostics,
+    onLockStuck: (pid) => handoffModes.setAutoLockHeldBy(pid),
+    ...(options.pitwallHome === undefined ? {} : { home: options.pitwallHome }),
+    ...(internals.autoContinue ?? {}),
+  });
+  // The snapshot clients get: with each session's AutoContinueNote, for the cards and the toast.
+  const clientSnapshots = createAutoContinueView(snapshots, autoContinue);
+  // The relay, for the page's messages and a flag's: a message it sends starts the session's count of
+  // automatic continues in a row again, as the server recorded it, not as the transcript names a sender (L3).
+  const recordedRelay: Pick<typeof relay, 'send'> = {
+    send: async (target, text) => {
+      const outcome = await relay.send(target, text);
+      if (outcome.status === 'delivered') autoContinue.relayed(target.sessionId);
+      return outcome;
+    },
+  };
   const reads = createReadLimit(MAX_CONVERSATION_READS);
   // A lead's name in a worker's paragraph must be no other live session's (W218 piece 2, the review's F4):
   // every row of the last listing with a pid but the relay's, as the relay's name check reads it (the fix check's N3).
@@ -486,7 +513,7 @@ export async function startServerWithInternals(
       ...internals.end,
       slots: commandSlots,
     });
-    registerRelay(app, indexer, relay, {
+    registerRelay(app, indexer, recordedRelay, {
       workerText:
         internals.relayWorkerText ??
         ((id) => {
@@ -496,12 +523,12 @@ export async function startServerWithInternals(
       leadOf: (id) => leads.reportTarget(id),
     });
     registerRecaps(app, indexer, recaps);
-    registerFlags(app, { snapshots: flagged, store: flags, relay, recaps });
+    registerFlags(app, { snapshots: flagged, store: flags, relay: recordedRelay, recaps });
     registerSnoozes(app, { snapshots: snoozed, store: snoozes });
     registerLeads(app, { snapshots, store: leads, spawned, live: liveNames });
     registerSpinOffs(app, { snapshots, conversation: (id, before) => indexer.conversation(id, before), reads });
     registerSpinOffSettle(app, { snapshots, store: spinOffs });
-    registerClearAndContinue(app, { snapshots, runner: clearAndContinue, spawned, lineage, ...(recaps === undefined ? {} : { recapHandoff: (session) => recaps.handoffOf(session) }) });
+    registerClearAndContinue(app, { snapshots, runner: clearAndContinue, spawned, lineage, onClick: (id) => autoContinue.clicked(id), ...(recaps === undefined ? {} : { recapHandoff: (session) => recaps.handoffOf(session) }) });
     registerSupervisor(app, supervisor, supervisorActions);
     registerMcp(app, mcp);
     registerUsage(app, options.usage);
@@ -517,7 +544,7 @@ export async function startServerWithInternals(
     });
     internals.routes?.(app);
   };
-  const app = createApp({ snapshots, indexer, token, apiKey, linkCodes, peerCheck, webRoot, port: () => port ?? -1, routes, reads, ...(supervisor === undefined ? {} : { supervisor }) });
+  const app = createApp({ snapshots: clientSnapshots, indexer, token, apiKey, linkCodes, peerCheck, webRoot, port: () => port ?? -1, routes, reads, ...(supervisor === undefined ? {} : { supervisor }) });
   const honoListener = getRequestListener(app.fetch);
 
   const server = createServer((req, res) => {
@@ -579,7 +606,7 @@ export async function startServerWithInternals(
     if (path === ATTACH_PATH) return attach.handleUpgrade(req, socket, head);
     if (path === TRUST_PATH) return trust.handleUpgrade(req, socket, head);
     wss.handleUpgrade(req, socket, head, (ws) =>
-      handleClient(ws, { indexer: snapshots, token, origin: serverOrigin(port!), apiKey, authTimeoutMs, onAuthenticated, slots, prs, linkCodes }),
+      handleClient(ws, { indexer: clientSnapshots, token, origin: serverOrigin(port!), apiKey, authTimeoutMs, onAuthenticated, slots, prs, linkCodes }),
     );
   });
 
@@ -602,6 +629,8 @@ export async function startServerWithInternals(
   // The supervisor's MCP config names this server's MCP URL, now that its port is known. Nothing starts yet.
   supervisor?.bind({ mcpUrl: `http://${LOOPBACK_HOST}:${port}${MCP_PATH}` });
   clone.start();
+  // The automatic Clear and continue looks at the snapshots on a timer once there's a server (W217 option A).
+  autoContinue.start();
 
   let closed: Promise<void> | undefined;
   return {
@@ -614,6 +643,8 @@ export async function startServerWithInternals(
       // No more fetches, and no more 'prs' messages to clients that are closing.
       for (const off of offDiagnostics) off();
       prs.stop();
+      autoContinue.close();
+      clientSnapshots.stop();
       snapshots.stop();
       supervised?.stop();
       led.stop();

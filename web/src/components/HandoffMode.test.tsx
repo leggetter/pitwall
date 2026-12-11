@@ -52,6 +52,10 @@ describe("Preferences: the hand-off mode's row (W217)", () => {
     expect(readHandoffModeSettings(SETTINGS)).toEqual(SETTINGS);
     expect(readHandoffModeSettings({ ...SETTINGS, effective: 'yes' })).toBeUndefined();
     expect(readHandoffModeSettings({ ...SETTINGS, override: 3 })).toBeUndefined();
+    // A stuck auto-continue lock's pid (the re-review): kept when it's a pid, dropped otherwise.
+    expect(readHandoffModeSettings({ ...SETTINGS, autoLockHeldBy: 4242 })).toEqual({ ...SETTINGS, autoLockHeldBy: 4242 });
+    expect(readHandoffModeSettings({ ...SETTINGS, autoLockHeldBy: 'x' })).toEqual(SETTINGS);
+    expect(HANDOFF_MODE_TEXT.lockHeld(4242)).toContain('process 4242');
   });
 
   it("shows the config file's default, sends a choice and Reset as the override, and puts a refusal back", async () => {
@@ -65,7 +69,7 @@ describe("Preferences: the hand-off mode's row (W217)", () => {
     const row = await screen.findByRole('group', { name: HANDOFF_MODE_TEXT.name });
     const select = within(row).getByRole('combobox', { name: 'Mode' }) as HTMLSelectElement;
     expect(within(row).getByRole('option', { name: 'Default: Off (config file)' })).toBeTruthy();
-    expect(within(row).getByRole('option', { name: 'Automatic: Coming in the next piece; asks for now' })).toBeTruthy();
+    expect(within(row).getByRole('option', { name: 'Automatic: Clears and continues with no click, at most 3 in a row' })).toBeTruthy();
     fireEvent.change(select, { target: { value: 'auto' } });
     await settle();
     expect(posts(fetch)).toEqual([[HANDOFF_MODE_PATH, { override: 'auto' }]]);
@@ -125,7 +129,7 @@ describe("the Session view's actions menu: the hand-off mode for this thread (W2
       [expect.stringContaining('Automatic'), 'false'],
       [expect.stringContaining('Off'), 'false'],
     ]);
-    expect(radios()[2]!.textContent).toContain('Coming in the next piece; asks for now');
+    expect(radios()[2]!.textContent).toContain('Clears and continues with no click, at most 3 in a row');
     fireEvent.click(radios()[3]!);
     await settle();
     expect(posts(fetch)).toEqual([[HANDOFF_THREAD_PATH, { sessionId: JOB, mode: 'off' }]]);

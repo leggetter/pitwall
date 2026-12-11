@@ -88,7 +88,22 @@ export interface AskedYou {
  * text; its `folder` is the session's own and it is that session's hand-off (isOwnHandoff()).
  */
 export type SpinOff =
-  | { kind: 'proposal'; key: string; folder: string; name?: string; prompt: string; source?: 'recap'; reportsBack?: true; settled?: SpinOffSettled }
+  | {
+      kind: 'proposal';
+      key: string;
+      folder: string;
+      name?: string;
+      prompt: string;
+      source?: 'recap';
+      reportsBack?: true;
+      settled?: SpinOffSettled;
+      /**
+       * When the assistant entry holding the block was written (an ISO time), for a block from the session's
+       * own transcript: the automatic continue compares it with when `auto` applied (W217 option A's re-review).
+       * Not on a recap-quoted one.
+       */
+      at?: string;
+    }
   | { kind: 'unreadable'; key: string; problem: string; settled?: SpinOffSettled };
 
 /**
@@ -380,6 +395,13 @@ export interface SessionSummary {
    */
   handoffMode?: SessionHandoffMode;
   /**
+   * The automatic Clear and continue (W217 option A, src/server/autoContinue.ts), set by the server: on a
+   * session whose hand-off waits to be continued automatically (`waiting`, until `at`), or was held at the
+   * cap on continues in a row (`held`); or on the session a continue moved its job to (`continued`, for an
+   * hour), so the page can say it happened with no click.
+   */
+  autoContinue?: AutoContinueNote;
+  /**
    * A lead (W218): one of your sessions that hands work to other sessions, its workers. Set when you
    * marked it with Make lead, or it has a worker pitwall lists. Ids only. Left out otherwise.
    */
@@ -431,6 +453,11 @@ export interface SessionSummary {
    * when the entries read have none.
    */
   attendedAt?: string;
+  /**
+   * ISO 8601: the newest prompt typed into it (`promptSource` 'typed'), never a relay or peer message
+   * (W217 option A: a typed prompt resets the count of automatic continues in a row). Left out when none.
+   */
+  typedAt?: string;
   /**
    * How many tokens of context the session's newest call carried (W133): what the model read, from
    * the cache or not, on its last main-chain call, from the transcript's usage records. Every call
@@ -3302,8 +3329,8 @@ export interface ContextLimitUpdate {
 
 /**
  * What pitwall does once a session has handed off (W217): `ask`, the Terminal tab's Clear context and
- * resume button (option B, the default); `auto`, Clear and continue with no click (option A, not built
- * yet: it behaves as `ask`); `off`, the session's hand-off card only.
+ * resume button (option B, the default); `auto`, Clear and continue with no click (option A,
+ * src/server/autoContinue.ts); `off`, the session's hand-off card only.
  */
 export const HANDOFF_MODES = ['ask', 'auto', 'off'] as const;
 export type HandoffMode = (typeof HANDOFF_MODES)[number];
@@ -3312,6 +3339,19 @@ export const HANDOFF_MODE_DEFAULT: HandoffMode = 'ask';
 export function isHandoffMode(value: unknown): value is HandoffMode {
   return typeof value === 'string' && (HANDOFF_MODES as readonly string[]).includes(value);
 }
+
+/** SessionSummary.autoContinue (W217 option A). `key` is the proposal's; `from` the session that handed off. ISO 8601 times. */
+export type AutoContinueNote =
+  | { kind: 'waiting'; key: string; at: string }
+  /** Held at the cap on continues in a row (`cap`), or, with `perDay`, at the daily limit across all threads (`cap` is that limit). */
+  | { kind: 'held'; key: string; cap: number; perDay?: true }
+  /** Mode `auto`, but the proposal is a recap-quoted one (W210), which only a click continues. */
+  | { kind: 'manual'; key: string }
+  /** An automatic continue is typing into this job now: the page holds the Terminal tab's keys. */
+  | { kind: 'running'; from: string }
+  /** An automatic continue into this job failed (keyed by the job's short id, so it shows after a /clear); not retried. */
+  | { kind: 'failed'; from: string; at: string }
+  | { kind: 'continued'; from: string; at: string; inRow: number };
 
 /** A session's hand-off mode (SessionSummary.handoffMode). */
 export interface SessionHandoffMode {
@@ -3344,6 +3384,11 @@ export interface HandoffModeSettings {
   effective: HandoffMode;
   /** The config file's path, when one was read. */
   configFile?: string;
+  /**
+   * The automatic continue is off on this pitwall because its lock, $PITWALL_HOME/auto-continue.lock, names
+   * this running process, which hasn't touched it for 5 minutes, so may not be a pitwall (W217 option A's re-review).
+   */
+  autoLockHeldBy?: number;
 }
 
 /** POST HANDOFF_MODE_PATH's body: the override, or null for none. */

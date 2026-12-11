@@ -105,6 +105,7 @@ export function toSessionSummary(
   if (transcript.contextTokens !== undefined) summary.contextTokens = transcript.contextTokens;
   if (transcript.wokenAt !== undefined) summary.wokenAt = transcript.wokenAt;
   if (transcript.attendedAt !== undefined) summary.attendedAt = transcript.attendedAt;
+  if (transcript.typedAt !== undefined) summary.typedAt = transcript.typedAt;
   if (transcript.askedYou !== undefined && askedHolds(row, transcript, stale)) summary.askedYou = transcript.askedYou;
   // A proposal (W163) holds as a question does: once the turn that wrote it has ended.
   if (transcript.spinOff !== undefined && askedHolds(row, transcript, stale)) summary.spinOff = transcript.spinOff;

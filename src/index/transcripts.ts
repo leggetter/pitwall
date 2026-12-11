@@ -81,6 +81,12 @@ export interface TranscriptInfo {
    * Undefined when the entries read have neither.
    */
   attendedAt?: string;
+  /**
+   * ISO 8601: the newest prompt typed into the session (isTypedPrompt(): `promptSource` 'typed', not a
+   * meta entry), never a relay or peer message (W217 option A: what resets the count in a row). Undefined
+   * when the entries read have none.
+   */
+  typedAt?: string;
 }
 
 /** Claude Code's own short recap of a session, an `away_summary` entry (TranscriptInfo.awaySummary). */
@@ -487,6 +493,8 @@ export interface Fields {
    * message: past 64 KiB, `assistantText` has lost it. The same string as `assistantText` until then.
    */
   assistantTail?: string;
+  /** The newest line of that text's timestamp: when a spin-off block at its end was written (SpinOff's `at`, W217 option A's re-review). */
+  assistantTextMs?: number;
   userPrompt?: string;
   /** True when a prompt came after the newest assistant text, in file order. */
   promptAfterText?: boolean;
@@ -526,6 +534,8 @@ export interface Fields {
   lastWokenMs?: number;
   /** The newest message from pitwall's relay, in file order (TranscriptInfo.attendedAt, with lastPromptMs). */
   lastRelayMs?: number;
+  /** The newest typed prompt's timestamp, in file order (TranscriptInfo.typedAt). */
+  lastTypedMs?: number;
 }
 
 /** Applies one JSONL line. Lines that don't parse, and entry types the index doesn't use, are skipped. */
@@ -606,6 +616,7 @@ export function applyEntry(fields: Fields, entry: unknown): void {
   fields.continuedElsewhere = false;
   const typed = isTypedPrompt(entry);
   if (typed) fields.typedPrompt = true;
+  if (typed && at !== undefined && (fields.lastTypedMs === undefined || at > fields.lastTypedMs)) fields.lastTypedMs = at;
 
   if (type === 'assistant') {
     // A turn is running again, once the transcript has marked one's end. A sidechain's entries are a
@@ -626,6 +637,8 @@ export function applyEntry(fields: Fields, entry: unknown): void {
     if (!sameMessage) fields.assistantMessageId = text.id;
     fields.assistantText = cap(joined, ASSISTANT_TEXT_KEEP);
     fields.assistantTail = tail(joinedTail, ASSISTANT_TEXT_KEEP);
+    if (at !== undefined) fields.assistantTextMs = at;
+    else if (!sameMessage) delete fields.assistantTextMs;
     fields.promptAfterText = false;
     return;
   }
@@ -1007,7 +1020,11 @@ function toInfo(state: FileState): TranscriptInfo {
   if (fields.assistantText !== undefined) {
     const derived = derive(state, fields.assistantText, fields.assistantTail ?? fields.assistantText);
     if (derived.askedYou !== undefined && fields.promptAfterText !== true) info.askedYou = derived.askedYou;
-    if (derived.spinOff !== undefined && fields.promptAfterText !== true) info.spinOff = derived.spinOff;
+    if (derived.spinOff !== undefined && fields.promptAfterText !== true) {
+      // The block's own time, not lastActivityAt, which a later /model or task notification moves (W217 option A's re-review).
+      const spinOff = derived.spinOff;
+      info.spinOff = spinOff.kind === 'proposal' && fields.assistantTextMs !== undefined ? { ...spinOff, at: new Date(fields.assistantTextMs).toISOString() } : spinOff;
+    }
     if (fields.promptAfterText !== true) info.assistantEnding = fields.assistantTail ?? fields.assistantText;
   }
   if (fields.userPrompt !== undefined) info.lastUserPrompt = fields.userPrompt;
@@ -1019,6 +1036,7 @@ function toInfo(state: FileState): TranscriptInfo {
   if (fields.lastWokenMs !== undefined) info.wokenAt = new Date(fields.lastWokenMs).toISOString();
   const attended = Math.max(fields.lastPromptMs ?? -Infinity, fields.lastRelayMs ?? -Infinity);
   if (Number.isFinite(attended)) info.attendedAt = new Date(attended).toISOString();
+  if (fields.lastTypedMs !== undefined) info.typedAt = new Date(fields.lastTypedMs).toISOString();
   return info;
 }
 

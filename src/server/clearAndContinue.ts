@@ -539,6 +539,44 @@ export interface ClearRouteSources {
    * drawn is refused. Without it, no recap-sourced proposal is typed.
    */
   recapHandoff?: (session: SessionSummary) => SpinOff | undefined;
+  /** Told the session id of each click that passes the checks (W217 option A: a click resets the count in a row). */
+  onClick?: (sessionId: string) => void;
+}
+
+/** Why checkClearable() refused, as a fixed word for the diagnostics log (W217 option A). */
+export type ClearRefusal = 'none' | 'changed' | 'unreadable' | 'not-running' | 'not-own' | 'recap-changed';
+
+/**
+ * The checks Clear and continue makes on the snapshot's proposal before it types anything, the click's
+ * and the automatic continue's alike (W217 option A): `key` is the session's proposal now, a readable one,
+ * from a running background job, its own hand-off (`Continues session <its id>.`), and a recap-quoted
+ * one (W210) is worked out again now and matches. The runner then checks the job again from fresh reads.
+ */
+export function checkClearable(
+  session: SessionSummary,
+  key: string,
+  recapHandoff: ((session: SessionSummary) => SpinOff | undefined) | undefined,
+): { ok: true; job: ClearJob; prompt: string } | { ok: false; error: string; reason: ClearRefusal } {
+  const proposal = session.spinOff;
+  if (proposal === undefined) return { ok: false, reason: 'none', error: 'That session doesn’t propose a new session now.' };
+  if (proposal.key !== key) return { ok: false, reason: 'changed', error: 'That session has proposed something else since. Read its new proposal first.' };
+  if (proposal.kind !== 'proposal') return { ok: false, reason: 'unreadable', error: proposal.problem };
+  // From the resolved summary, never the route parameter.
+  if (session.kind !== 'background' || session.shortId === undefined || session.ended === true || session.stale) {
+    return { ok: false, reason: 'not-running', error: 'Clear and continue is for a running background session. Start a new session instead.' };
+  }
+  if (!isOwnHandoff(session.sessionId, proposal)) {
+    return { ok: false, reason: 'not-own', error: 'That proposal isn’t a hand-off from this session: its prompt doesn’t start with “Continues session” and this session’s id.' };
+  }
+  // A hand-off from the recap (W210) is worked out again, now, from the transcript: the text typed is the
+  // server's own, word for word in the session's newest message as it is this moment, never the request's.
+  if (proposal.source === 'recap') {
+    const current = recapHandoff?.(session);
+    if (current?.kind !== 'proposal' || current.key !== proposal.key || current.prompt !== proposal.prompt) {
+      return { ok: false, reason: 'recap-changed', error: 'That session’s newest message has changed since the card was drawn. Read its new state first.' };
+    }
+  }
+  return { ok: true, job: { sessionId: session.sessionId, shortId: session.shortId, cwd: session.cwd }, prompt: proposal.prompt };
 }
 
 export function registerClearAndContinue(app: Hono, sources: ClearRouteSources): void {
@@ -574,26 +612,11 @@ export function registerClearAndContinue(app: Hono, sources: ClearRouteSources):
     const key = body.value.key as string;
     if (!KEY.test(key)) return clearAnswer(c, { ok: false, error: 'The body must be { key }, the proposal’s key.' }, 400);
     const { session } = lookup;
-    const proposal = session.spinOff;
-    if (proposal === undefined) return clearAnswer(c, { ok: false, error: 'That session doesn’t propose a new session now.' }, 409);
-    if (proposal.key !== key) return clearAnswer(c, { ok: false, error: 'That session has proposed something else since. Read its new proposal first.' }, 409);
-    if (proposal.kind !== 'proposal') return clearAnswer(c, { ok: false, error: proposal.problem }, 409);
-    // From the resolved summary, never the route parameter.
-    if (session.kind !== 'background' || session.shortId === undefined || session.ended === true || session.stale) {
-      return clearAnswer(c, { ok: false, error: 'Clear and continue is for a running background session. Start a new session instead.' }, 409);
-    }
-    if (!isOwnHandoff(session.sessionId, proposal)) {
-      return clearAnswer(c, { ok: false, error: 'That proposal isn’t a hand-off from this session: its prompt doesn’t start with “Continues session” and this session’s id.' }, 409);
-    }
-    // A hand-off from the recap (W210) is worked out again, now, from the transcript: the text typed is the
-    // server's own, word for word in the session's newest message as it is this moment, never the request's.
-    if (proposal.source === 'recap') {
-      const current = sources.recapHandoff?.(session);
-      if (current?.kind !== 'proposal' || current.key !== proposal.key || current.prompt !== proposal.prompt) {
-        return clearAnswer(c, { ok: false, error: 'That session’s newest message has changed since the card was drawn. Read its new state first.' }, 409);
-      }
-    }
-    const outcome = await sources.runner.run({ sessionId: session.sessionId, shortId: session.shortId, cwd: session.cwd }, proposal.prompt);
+    const checked = checkClearable(session, key, sources.recapHandoff);
+    if (!checked.ok) return clearAnswer(c, { ok: false, error: checked.error }, 409);
+    // A person's click: the thread's count of automatic continues in a row starts again (W217 option A).
+    sources.onClick?.(session.sessionId);
+    const outcome = await sources.runner.run(checked.job, checked.prompt);
     if (outcome.ok) return clearAnswer(c, { ok: true, sessionId: outcome.sessionId }, 200);
     return clearAnswer(c, { ok: false, error: outcome.error, ...(outcome.typed === true ? { typed: true as const } : {}) }, outcome.status);
   });

@@ -862,7 +862,19 @@ describe('createTranscriptReader', () => {
         folder: '/tmp/pitwall-test-x',
         name: 'pitwall-test-spin',
         prompt: 'Tidy the README.',
+        at: expect.any(String),
       });
+    });
+
+    it("carries the block's own entry time, which a later local command doesn't move (W217 option A's re-review)", async () => {
+      const block = assistant([text(proposal)], 'msg_a', { timestamp: '2026-12-11T10:00:10.000Z' });
+      const model = user('<command-name>/model</command-name>\n<command-message>model</command-message>', { timestamp: '2026-12-11T11:00:00.000Z', promptSource: 'typed' });
+      await writeFile(file, jsonl(user('go', { timestamp: '2026-12-11T10:00:00.000Z' }), block, turnDuration()));
+      expect((await reader().read(SID, [CWD])).spinOff).toMatchObject({ kind: 'proposal', at: '2026-12-11T10:00:10.000Z' });
+      await writeFile(file, jsonl(user('go', { timestamp: '2026-12-11T10:00:00.000Z' }), block, turnDuration(), model));
+      const info = await reader().read(SID, [CWD]);
+      expect(info.lastActivityAt).toBe('2026-12-11T11:00:00.000Z');
+      expect(info.spinOff).toMatchObject({ kind: 'proposal', at: '2026-12-11T10:00:10.000Z' });
     });
 
     it('is cleared by a prompt after it, or a newer message without a block', async () => {
@@ -1272,6 +1284,8 @@ describe('readNewestEntries', () => {
         lastUserPrompt: 'the last prompt',
         lastPromptMs: Date.parse(prompt.timestamp as string),
         attendedAt: new Date(Date.parse(prompt.timestamp as string)).toISOString(),
+        // A typed prompt (W217 option A's review, L3): what resets the count of automatic continues in a row.
+        typedAt: new Date(Date.parse(prompt.timestamp as string)).toISOString(),
         askedYou: { reason: 'question', excerpt: 'Shall I go on?' },
         assistantEnding: 'Shall I go on?',
         aiTitle: 'A title',

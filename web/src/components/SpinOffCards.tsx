@@ -19,6 +19,7 @@ import { plainText } from '../format.js';
 import {
   canClearAndContinue,
   clearFailedNote,
+  autoContinueCardNote,
   clearWaitNote,
   clearWaitReason,
   checkSpinOff,
@@ -190,6 +191,11 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
           {waitShown && (
             <p className="approval-note" id={ids.wait} data-clear-wait>
               {clearWaitNote(clearWait)}
+            </p>
+          )}
+          {autoContinueCardNote(session.autoContinue, spinOff.key, spinOff.kind === 'proposal' && spinOff.source === 'recap') !== undefined && (
+            <p className="approval-note" data-auto-continue>
+              {autoContinueCardNote(session.autoContinue, spinOff.key, spinOff.kind === 'proposal' && spinOff.source === 'recap')}
             </p>
           )}
           {spinOff.source === 'recap' && <p className="approval-note">{SPIN_OFF_RECAP_NOTE}</p>}
