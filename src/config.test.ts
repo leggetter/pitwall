@@ -156,6 +156,12 @@ describe('parseConfig', () => {
     }
   });
 
+  it('reads "handoffMode" (W217), ask, auto or off, and refuses anything else', () => {
+    expect(parse('{}').handoffMode).toBeUndefined();
+    expect(parse('{ "handoffMode": "auto" }').handoffMode).toBe('auto');
+    for (const mode of ['"Ask"', '"on"', '1', 'null', '{}']) expect(fails(`{ "handoffMode": ${mode} }`)).toThrow(`${FILE}: "handoffMode" must be one of "ask", "auto", "off"`);
+  });
+
   it('reads "editor" (W211), vscode or cursor, and refuses anything else', () => {
     expect(parse('{}').editor).toBeUndefined();
     expect(parse('{ "editor": "cursor" }').editor).toBe('cursor');

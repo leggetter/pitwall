@@ -42,6 +42,7 @@ import { createRelayManager, DEFAULT_PORT, PortInUseError, startServer } from '.
 import { createClaudeDefaultsReader } from './server/claudeDefaults.js';
 import { createWorkStore } from './server/work.js';
 import { createContextLimitStore } from './server/contextLimits.js';
+import { HandoffModeStore } from './server/handoffMode.js';
 import { isPitwallOwn } from './server/own.js';
 import { OwnPids } from './server/trust.js';
 import { createUsageSource } from './usage/service.js';
@@ -754,6 +755,12 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
     ...(config.contextLimits === undefined ? {} : { config: config.contextLimits }),
     ...(config.found ? { configFile: config.file } : {}),
   });
+  // The hand-off mode (W217): the config file's `handoffMode`, the app's override for this run, and each thread's, kept in pitwall's home.
+  const handoffMode = new HandoffModeStore({
+    home: pitwallHome(),
+    ...(config.handoffMode === undefined ? {} : { config: config.handoffMode }),
+    ...(config.found ? { configFile: config.file } : {}),
+  });
   const relay = createRelayManager({ work: () => work.choice('relay') });
   // Session lineage (W167): what each session continues, from the listing's changes and what a job's files say. Ids and paths only; no off switch.
   const lineage = new LineageStore({ home: pitwallHome() });
@@ -816,6 +823,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
       relay,
       work,
       contextLimits,
+      handoffMode,
       ...(config.editor === undefined ? {} : { defaultEditor: config.editor }),
       onAuthenticated: () => launchFileUsed?.(),
       webRoot: resolveWebRoot(),

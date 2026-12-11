@@ -23,6 +23,8 @@ With `--config <path>`, pitwall reads that file, which must exist. Without it, p
   "runRate": { "percent": 80, "day": "friday", "time": "18:00" },
   // When a session is told to hand off, and a sub-agent to finish, in tokens of context; each optional
   "contextLimits": { "handoff": 400000, "subagents": 400000 },
+  // What pitwall does once a background session has handed off: "ask", "auto" or "off"
+  "handoffMode": "ask",
   // The editor a file link opens in when you haven't chosen one in this browser: "vscode" or "cursor"
   "editor": "cursor",
   // Work profiles for New session and the supervisor, by name; each field optional
@@ -71,6 +73,12 @@ With `--config <path>`, pitwall reads that file, which must exist. Without it, p
   - **Preferences, Context limits** changes either for the run, as Models and effort does, never writing the file; the file's value is the default it goes back to.
   - **How the hooks get them:** pitwall writes the limits that apply to its `server.json` (the [plugin](plugin.md) finds pitwall through it), at start and again on a change in Preferences. A hook takes a limit only if it's a whole number in the range, and 200,000 otherwise.
   - **`PITWALL_HANDOFF_THRESHOLD` and `PITWALL_SUBAGENT_THRESHOLD`,** in a session's environment (such as `env` in `~/.claude/settings.json`), still beat these in that session's hooks. pitwall's server can't see a session's environment, so the badge and the supervisor follow the setting: set the limit here rather than in the variables to keep them all on one number.
+- **`handoffMode`** (W217): what pitwall does once a background session has written its own hand-off, `"ask"` by default.
+  - **`"ask"`:** the Terminal tab's bar shows Clear context and resume, which clears the job's context and sends it the hand-off's prompt in one click, as the hand-off card's Clear and continue does.
+  - **`"auto"`:** will do the same with no click, with a cap on continues in a row. That isn't built yet: until it is, `"auto"` behaves as `"ask"`, and Preferences and the Session view say so.
+  - **`"off"`:** no button on the Terminal tab's bar; only the session's hand-off card, in the Conversation tab and Needs you.
+  - **Preferences, Context limits** changes it for the run, never writing the file; the file's value is the default it goes back to.
+  - **Per conversation thread:** the Session view's actions menu, Hand-off for this thread, sets a background job's own mode, which beats this one. pitwall keeps it by the thread's first session id, in `~/.pitwall/handoff-modes.json`, at 0600: session ids, the mode and a time, for the 500 threads chosen most recently. It finds a session's thread through its lineage (W167, `~/.pitwall/lineage.jsonl`), so the choice follows the thread across a `/clear`. Choose pitwall's setting in the same menu to remove it.
 - **`supervisor.connectors`:** read-only tools for the supervisor from other services ([D28](decisions.md#d28---the-supervisor-can-read-through-connectors-you-choose-read-only-and-nothing-else-changes)), at most 8, each `{ "name", "server", "tools", "otherTools" }`:
   - **`name`:** lowercase letters, digits and `-`, not `pitwall`; its tools are `mcp__<name>__<tool>` to Claude Code.
   - **`server`**, one of three: `{ "url", "oauth" }`, an HTTP server you sign in to once through Claude Code, which keeps the sign-in, so pitwall holds no secret (`oauth`, optional, takes a `clientId`, `callbackPort` and `scopes`, to narrow the grant where the service allows it); `{ "url", "headers" }`, where `Authorization` takes a variable from pitwall's environment as `${NAME}`, the only header that may carry a credential, since Claude Code drops it, and only it, when a server redirects to another host; or `{ "command", "args", "env" }`, a server pitwall runs with only `PATH` and the variables `env` names. A URL is `https`, or `http` to this machine only. The file holds variable names, never values: pitwall reads them at each start of the supervisor and writes them only into its 0600 MCP config. A connector whose variable isn't set is left out of that start. Nothing in it may hold `${` but a header, since Claude Code would fill that in from its own environment. A stdio connector's `command` runs as you.

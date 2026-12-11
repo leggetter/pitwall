@@ -60,7 +60,8 @@
 // restart) are W24's; the tooltips, toasts and copy buttons are W25's.
 
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import type { Editor, EditorId, PullRequestSummary, RecapHealth, SessionSummary } from '../../../src/shared/protocol.js';
+import { handoffModeOf, HANDOFF_MODES, isHandoffMode, type Editor, type EditorId, type HandoffMode, type PullRequestSummary, type RecapHealth, type SessionSummary } from '../../../src/shared/protocol.js';
+import { HANDOFF_MODE_DESCRIPTIONS, HANDOFF_MODE_LABELS, HANDOFF_MODE_TEXT, saveThreadHandoffMode } from './HandoffModePreferences.js';
 import { ApiContext } from '../api.js';
 import { AttachContext, type AttachStatus } from '../attach.js';
 import type { BackgroundTab } from '../backgroundTab.js';
@@ -720,8 +721,10 @@ export function SessionView({
   // The Terminal tab's bar offers Clear context and resume (W217 option B) on the same terms as the cards: the
   // session's own current hand-off (isHandoffProposal()), which Clear and continue can type into
   // (canClearAndContinue()), not one already started as a new session, and off with clearWaitReason()'s reason.
+  // The hand-off mode (W217): `off`, for all of pitwall or this thread, leaves the cards only; `auto` asks until option A is built.
+  const handoffMode = handoffModeOf(session);
   const terminalHandoff: TerminalHandoff | undefined =
-    hasCleared && listed && proposed?.kind === 'proposal' && isHandoffProposal(session, proposed) && canClearAndContinue(session, proposed) && settledHow !== 'started'
+    handoffMode !== 'off' && hasCleared && listed && proposed?.kind === 'proposal' && isHandoffProposal(session, proposed) && canClearAndContinue(session, proposed) && settledHow !== 'started'
       ? { key: proposed.key, from: plainText(spinSessionName), wait: spinClearWait, onCleared: (id, key, from) => spinOffsRef.current?.onCleared?.(id, key, from) }
       : undefined;
   const conversationStatus = conversation.state.status;
@@ -1062,6 +1065,33 @@ export function SessionView({
               }))),
         ]
       : [];
+  // The hand-off mode for this conversation thread (W217): a background job's, since only a job can be
+  // cleared and continued. Kept by the thread's first session id, so it follows a /clear. "pitwall's
+  // setting" follows Preferences.
+  const threadMode = session.handoffMode?.thread;
+  const pitwallMode = threadMode === undefined ? handoffMode : undefined;
+  const handoffEntries: MenuEntry[] =
+    api && listed && session.kind === 'background'
+      ? [
+          { kind: 'separator', id: 'handoff-separator' },
+          {
+            kind: 'radio-group',
+            id: 'handoff-mode',
+            title: HANDOFF_MODE_TEXT.threadTitle,
+            value: threadMode ?? 'pitwall',
+            options: [
+              { value: 'pitwall', label: pitwallMode === undefined ? "pitwall's setting" : HANDOFF_MODE_TEXT.threadDefault(pitwallMode), description: HANDOFF_MODE_TEXT.threadDefaultDescription },
+              ...HANDOFF_MODES.map((mode) => ({ value: mode, label: HANDOFF_MODE_LABELS[mode], description: HANDOFF_MODE_DESCRIPTIONS[mode] })),
+            ],
+            onChange: (value: string) => {
+              const mode: HandoffMode | null = isHandoffMode(value) ? value : null;
+              void saveThreadHandoffMode(api, sessionId, mode).then((outcome) => {
+                if (!outcome.ok) toast({ tone: 'error', message: outcome.error });
+              });
+            },
+          },
+        ]
+      : [];
   const entries: MenuEntry[] = [
     ...(onAskSupervisor && listed ? [{ id: 'ask-supervisor', label: ASK_SUPERVISOR, icon: 'supervisor' as const, onSelect: () => onAskSupervisor(session) }] : []),
     { id: 'copy-id', label: 'Copy session ID', icon: 'copy', onSelect: () => copy('Session ID', sessionId) },
@@ -1076,6 +1106,7 @@ export function SessionView({
           ...leads.actions.map((action) => ({ id: `lead-${action}`, label: LEAD_ACTION_LABELS[action], icon: LEAD_ACTION_ICONS[action], onSelect: () => leads.onAction(action) })),
         ]
       : []),
+    ...handoffEntries,
     ...editorEntries,
     ...widthEntries,
     // An ended session can be resumed, never stopped or removed: it has no process (W67).

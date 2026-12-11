@@ -56,6 +56,7 @@ import { GROUP_BY_DESCRIPTIONS, GROUP_BY_LABELS, GROUP_BY_MODES, GROUP_BY_TITLE,
 import { TERMINAL_FOCUS_DESCRIPTIONS, TERMINAL_FOCUS_LABELS, TERMINAL_FOCUS_TITLE, TERMINAL_FOCUSES, type TerminalFocus } from '../terminalFocus.js';
 import { Alert } from './Alert.js';
 import { ContextLimitPreferences } from './ContextLimitPreferences.js';
+import { HandoffModePreferences } from './HandoffModePreferences.js';
 import { Button } from './Button.js';
 import { Dialog } from './Dialog.js';
 import { Icon } from './Icon.js';
@@ -444,7 +445,13 @@ export function PreferencesDialog({ onClose, groupBy, onGroupBy, backgroundTab, 
     ),
     work: <WorkPreferences headed={false} {...work} />,
     // W246: when a session hands off and a sub-agent finishes.
-    contextLimits: <ContextLimitPreferences />,
+    // W217: what happens once a session has handed off, under the limits that say when.
+    contextLimits: (
+      <>
+        <ContextLimitPreferences />
+        <HandoffModePreferences />
+      </>
+    ),
   };
   return (
     <Dialog title={PREFERENCES_LABEL} subtitle={PREFERENCES_SUBTITLE} size="lg" onClose={onClose} className="preferences-dialog">

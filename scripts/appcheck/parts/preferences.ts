@@ -264,6 +264,27 @@ const part: Part = {
       t.expectEqual(server.records.contextLimitPosts.at(-1), { overrides: {}, status: 200 }, 'sent again, with no override');
     });
 
+    await t.step("the hand-off mode (W217): its row under the limits, pitwall's own Ask, a choice sent for the run and its Reset", async () => {
+      const row = `${DIALOG}.querySelector('.handoff-mode .work-row')`;
+      const select = `${row}?.querySelector('select')`;
+      const cell = `(() => { const v = ${row}?.querySelector('.work-select-value'); return [v?.querySelector('.work-select-main')?.textContent, v?.querySelector('.work-select-from')?.textContent]; })()`;
+      t.expectEqual(await page.evaluate(`${row}?.querySelector('.work-row-name > span')?.textContent`), 'When a session hands off', 'its row is in the Context limits tab');
+      t.expectEqual(await page.evaluate(cell), ['Ask', "Default · pitwall's own"], "pitwall's own Ask");
+      t.expectEqual(await page.evaluate(chooseOption(select, 'auto')), 'auto', 'Automatic');
+      await page.settle(300);
+      t.expectEqual(server.records.handoffModePosts, [{ path: '/api/handoff-mode', body: { override: 'auto' }, status: 200 }], 'sent once');
+      t.expectEqual(await page.evaluate(cell), ['Automatic', 'Changed for this run'], 'the changed cell says so');
+      t.expectEqual(await page.evaluate(`${row}?.querySelector('.work-row-hint')?.textContent`), 'Coming in the next piece; asks for now', "it says automatic continue isn't built yet");
+      t.expect(!(await page.evaluate<boolean>(`${DIALOG}.querySelector('.preferences-panel:not([hidden]) .inline-alert.danger') !== null`)), 'no error');
+      await page.evaluate(`${select}.scrollIntoView({ block: 'center' })`);
+      await t.shot('handoff-mode');
+      const reset = `${row}?.querySelector('button[aria-label="Reset the hand-off mode to the default"]')`;
+      await page.click('Reset the hand-off mode', reset);
+      await page.settle(300);
+      t.expectEqual(await page.evaluate(`${select}.value`), '', 'Reset puts it back on the default');
+      t.expectEqual(server.records.handoffModePosts.at(-1), { path: '/api/handoff-mode', body: { override: null }, status: 200 }, 'sent again, with no override');
+    });
+
     await t.step('Escape closes it, with focus back on Preferences', async () => {
       await page.key('Escape');
       await page.waitFor('the dialog to close', `!${DIALOG}`);

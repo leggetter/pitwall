@@ -1393,6 +1393,15 @@ describe("SessionView: Clear context and resume on the Terminal tab's bar after 
     }
   });
 
+  it("isn't there when the hand-off mode is off (W217), for all of pitwall or the thread; auto still asks, for now", async () => {
+    const { view } = await attached({ spinOff: handoff, handoffMode: { effective: 'off' } });
+    expect(within(bar(view)).queryByText('Handed off')).toBeNull();
+    expect(button(view)).toBeNull();
+    cleanup();
+    const { view: auto } = await attached({ spinOff: handoff, handoffMode: { effective: 'auto', thread: 'auto' } });
+    expect(button(auto)).not.toBeNull();
+  });
+
   it('is off, with the cards\' reason, while the job is busy, and the shortcut then does nothing', async () => {
     const { view, socket, terminal, from, srv } = await attached({ spinOff: handoff, state: 'working', status: 'busy', clearVerdict: 'working' });
     expect(button(view)?.getAttribute('aria-disabled')).toBe('true');

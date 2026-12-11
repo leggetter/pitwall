@@ -373,6 +373,13 @@ export interface SessionSummary {
    */
   lineage?: SessionLineageLinks;
   /**
+   * The hand-off mode for this session's conversation thread (W217), when it isn't `ask` or its thread
+   * has a mode of its own: `effective`, what applies, and `thread`, the thread's own choice, kept by the
+   * thread's first session id and found through lineage, so it follows a /clear. Left out for `ask`
+   * with no choice of the thread's; handoffModeOf() reads it.
+   */
+  handoffMode?: SessionHandoffMode;
+  /**
    * A lead (W218): one of your sessions that hands work to other sessions, its workers. Set when you
    * marked it with Make lead, or it has a worker pitwall lists. Ids only. Left out otherwise.
    */
@@ -711,6 +718,8 @@ export interface IndexSnapshot {
    * CONTEXT_LIMIT_DEFAULT. Absent from a server before W246; handoffLimitOf() reads it.
    */
   contextLimits?: ContextLimits;
+  /** The hand-off mode for all of pitwall (W217): the app's override, else the config file's, else `ask`. Absent before W217. */
+  handoffMode?: HandoffMode;
 }
 
 /** Why pitwall stopped using its relay for this run (D8). */
@@ -3287,6 +3296,72 @@ export interface ContextLimitSettings {
 /** POST CONTEXT_LIMITS_PATH's body: the whole set of overrides; a limit left out has none. */
 export interface ContextLimitUpdate {
   overrides: Partial<ContextLimits>;
+}
+
+// --- The hand-off mode (W217) ------------------------------------------------------------------------
+
+/**
+ * What pitwall does once a session has handed off (W217): `ask`, the Terminal tab's Clear context and
+ * resume button (option B, the default); `auto`, Clear and continue with no click (option A, not built
+ * yet: it behaves as `ask`); `off`, the session's hand-off card only.
+ */
+export const HANDOFF_MODES = ['ask', 'auto', 'off'] as const;
+export type HandoffMode = (typeof HANDOFF_MODES)[number];
+export const HANDOFF_MODE_DEFAULT: HandoffMode = 'ask';
+
+export function isHandoffMode(value: unknown): value is HandoffMode {
+  return typeof value === 'string' && (HANDOFF_MODES as readonly string[]).includes(value);
+}
+
+/** A session's hand-off mode (SessionSummary.handoffMode). */
+export interface SessionHandoffMode {
+  effective: HandoffMode;
+  /** The thread's own choice, when it has one. */
+  thread?: HandoffMode;
+}
+
+/** What applies to `session`: its thread's choice, else all of pitwall's (`fallback`, the snapshot's), else `ask`. */
+export function handoffModeOf(session: Pick<SessionSummary, 'handoffMode'>, fallback?: HandoffMode): HandoffMode {
+  const own = session.handoffMode?.effective;
+  if (isHandoffMode(own)) return own;
+  return isHandoffMode(fallback) ? fallback : HANDOFF_MODE_DEFAULT;
+}
+
+/**
+ * The hand-off mode for all of pitwall: GET answers HandoffModeSettings; POST takes a HandoffModeUpdate
+ * and answers HandoffModeSettings, or 400 { error }.
+ */
+export const HANDOFF_MODE_PATH = '/api/handoff-mode';
+/** One thread's mode: POST a HandoffThreadUpdate; answers HandoffThreadSettings, or 400 or 404 { error }. */
+export const HANDOFF_THREAD_PATH = '/api/handoff-mode/thread';
+
+export interface HandoffModeSettings {
+  builtIn: HandoffMode;
+  /** The config file's `handoffMode`, when it has one. */
+  config?: HandoffMode;
+  /** The app's override for this run, when there is one. */
+  override?: HandoffMode;
+  effective: HandoffMode;
+  /** The config file's path, when one was read. */
+  configFile?: string;
+}
+
+/** POST HANDOFF_MODE_PATH's body: the override, or null for none. */
+export interface HandoffModeUpdate {
+  override: HandoffMode | null;
+}
+
+/** POST HANDOFF_THREAD_PATH's body: a listed session, and its thread's mode, or null to follow pitwall's. */
+export interface HandoffThreadUpdate {
+  sessionId: string;
+  mode: HandoffMode | null;
+}
+
+export interface HandoffThreadSettings {
+  /** The thread's first session id, which the choice is kept by. */
+  thread: string;
+  mode?: HandoffMode;
+  effective: HandoffMode;
 }
 
 // --- Usage (M5.2, W158) -----------------------------------------------------------------------------
