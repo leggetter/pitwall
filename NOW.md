@@ -63,10 +63,10 @@ Still to do:
 | W253 (Report to… says the link is saved, and names the character a lead's name can't have) | Merged on 2026-12-11 in [#418](https://github.com/leggetter/pitwall/pull/418), after an xhigh security review with fixes |
 | W241 (the supervisor finds the session behind a piece of work) | Merged on 2026-12-11 in [#412](https://github.com/leggetter/pitwall/pull/412), after a review at high with fixes; live check on 4518 next |
 | W254 (Clear and continue works when the job waits for your reply) | Merged on 2026-12-11 in [#411](https://github.com/leggetter/pitwall/pull/411), after an xhigh security review with fixes |
-| W255 (a wait on a PR's author ends when they push or reply) | Planned (Phil, 2026-12-11); `PLAN.md`. W243's gap: someone else's PR outside the three searches, and new commits not in the key |
+| W255 (a wait on a PR's author ends when they push or reply) | Merged on 2026-12-11 in [#419](https://github.com/leggetter/pitwall/pull/419), after a review at high with two Medium fixes |
 | W256 (New session with a folder already filled in opens under that folder's root) | Merged on 2026-12-11 in [#415](https://github.com/leggetter/pitwall/pull/415), after a review |
 | W258 (the Terminal tab can't reach Claude Code's agent view by accident) | Planned (2026-12-11), found during W206's build; `PLAN.md`. A spike on a `pitwall-test-*` job first |
-| W257 (a background job whose turn ended gets its recap in about 30 seconds, not 5 minutes) | Merged into `main` in [#416](https://github.com/leggetter/pitwall/pull/416) (2026-12-11); `PLAN.md` |
+| W257 (a background job whose turn ended gets its recap in about 30 seconds, not 5 minutes) | Merged on 2026-12-11 in [#416](https://github.com/leggetter/pitwall/pull/416), after a review |
 | W240 (publish pitwall to npm, so `npx @leggetter/pitwall` runs it) | Planned (Phil, 2026-12-08); the lead took it over from session b17dc138 (Phil, 2026-12-09); `PLAN.md` |
 | W227 (the hand-off nudge says continue with fresh context, not start a new session) | Merged into `main` in [#380](https://github.com/leggetter/pitwall/pull/380) (2026-12-01); live on 4518 |
 | W229 (the startup line about kept recaps from an older format) | Merged into `main` in [#377](https://github.com/leggetter/pitwall/pull/377) (2026-12-01); 4518 logs the new line |
@@ -82,9 +82,9 @@ Still to do:
 
 ## Next, in order
 
-W257, W254, W241, W256 and W206 have merged (2026-12-11). W252 (item 1) is first: its review at high (2026-12-11) asked for changes, now made. Items 1 to 3 run together, one builder each in its own worktree, since they touch different code (the lead, 2026-12-11): W253 is being built; W255 can start now W257 has merged, since both touch `src/recaps/`, after W252 merges, which changes `src/recaps/engine.ts` too.
+W257, W254, W241, W256, W206, W253 and W252 have merged (2026-12-11). W255 (item 1) merges next; W258 (item 2) is being built in its own worktree, since it touches only the terminal (the lead, 2026-12-11).
 
-1. **W255 (a wait on a PR's author ends when they push or reply),** from `main` (`PLAN.md`, W255): `src/prs/` and `src/recaps/`, which W252 and W253 don't touch; after W254, W241 and W206 take the first three slots.
+1. **W255 (a wait on a PR's author ends when they push or reply),** built on `w255-author-wait-ends`, in [#419](https://github.com/leggetter/pitwall/pull/419) into `main` (`PLAN.md`, W255): reviewed at high and its fixes made; next is the merge; the live check with the next such wait.
 2. **W258 (the Terminal tab can't reach Claude Code's agent view by accident),** from `main` after W206 merges (`PLAN.md`, W258): a short spike on a `pitwall-test-*` job first, then `web/src/components/Terminal.tsx`, which W255 doesn't touch.
 3. **W232 (a hand-off's card says why the job is busy before Clear and continue),** from `main` (`PLAN.md`, W232), after W230 merges, since both change the hand-off card. **W231 (a session that hands an item to the lead finishes; questions go to its owner),** a skill text change, can run beside W230.
 4. **W217's options A and B (hand off and continue without copying a prompt),** from `main` (`PLAN.md`, W217), after W230: the first part merged in [#375](https://github.com/leggetter/pitwall/pull/375). By Phil's answers of 2026-12-01: B is a button on the Terminal tab's bar with a shortcut, so no spike; a setting picks `ask` (B, the default), `auto` (A) or `off`, for all of pitwall and per conversation thread. A security review at xhigh for `auto`. **First, Phil's 2026-12-09 report** (`PLAN.md`, W217, "Daily use, 2026-12-09"): a background job's own hand-off card started a new session instead of clearing the job in place; "if it's the same work, just continue."

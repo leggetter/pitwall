@@ -828,7 +828,8 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
       // Your open PRs (M4), which the server starts fetching once it's listening. With --no-prs, never gh.
       // With the index, each PR is placed under the clone of its repo, or the root that claims its
       // owner, with each configured root's `github.owners` by real path (W105, W103).
-      prs: command.prs ? createPrPoller({ index: indexer, ownersByRoot: ownersByRoot(config, roots), onPoll: (outcome) => diagnostics.poll(outcome) }) : prsOff(),
+      // W255: the PRs sessions waiting on someone else link that no search lists, read by number.
+      prs: command.prs ? createPrPoller({ index: indexer, ownersByRoot: ownersByRoot(config, roots), onPoll: (outcome) => diagnostics.poll(outcome), ...(recaps === undefined ? {} : { linked: () => recaps.linkedPrs() }) }) : prsOff(),
       ...(recaps === undefined ? {} : { recaps }),
       ...(supervisor === undefined ? {} : { supervisor }),
       usage,

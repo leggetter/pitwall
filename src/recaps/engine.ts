@@ -105,6 +105,7 @@ import {
   prOwner,
   type IndexSnapshot,
   type PullRequestList,
+  type PullRequestRef,
   type NeedsYou,
   type RecapHealth,
   type RecapSummary,
@@ -121,7 +122,7 @@ import { keepsOwnNeeds } from '../shared/needsYou.js';
 import { budgetFile, type BudgetStore } from './budget.js';
 import { runRecapCall, spawnRecapChild, type CallOutcome, type RecapSpawner } from './call.js';
 import { recapStoreDir, type RecapStore } from './store.js';
-import { firstRecapInput, prListSure, prsStateKey, sessionPrs, TurnCollector, updateRecapInput, type PredecessorRecap, type RelayMessages, type SessionPrs } from './input.js';
+import { firstRecapInput, linkedRead, prListSure, prsStateKey, sessionPrs, TurnCollector, unlistedLinks, updateRecapInput, type PredecessorRecap, type RelayMessages, type SessionPrs } from './input.js';
 import {
   MIN_RECAP_CLAUDE_VERSION,
   parseEnvelope,
@@ -192,6 +193,13 @@ export interface RecapEngine {
   version(): number;
   /** Called when a recap lands, a call fails or the day turns. Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void;
+  /**
+   * The PRs that sessions waiting on someone else link (W255): each one's strong links with a
+   * number (input.ts unlistedLinks(), without a list), for the PR poller to read by number those its
+   * fresh searches don't list. Not filtered against the previous poll's list, so a PR that drops out
+   * of a search is read by number in the same poll. Empty before start() and with no PR list. Never throws.
+   */
+  linkedPrs(): PullRequestRef[];
   /** Stops scheduling, drops what's queued and stops running calls. Resolves within about 3 seconds. */
   close(): Promise<void>;
 }
@@ -423,7 +431,7 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
    * prsStateKey(). A change from these makes it due an update with no new turns. In memory only: a
    * change while pitwall wasn't running isn't seen until the next one, or the session's next turn.
    */
-  const prsSeen = new Map<string, { key: string; prs: SessionPrs | undefined }>();
+  const prsSeen = new Map<string, { key: string; prs: SessionPrs | undefined; read: string }>();
   const demandQueue: Job[] = [];
   const autoQueue: Job[] = [];
   const running = new Map<string, Running>();
@@ -574,11 +582,25 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     const seenBefore = prsSeen.get(session.sessionId);
     const prs = prsOf(session, seenBefore?.prs);
     const key = prsStateKey(prs);
-    if (seenBefore === undefined) {
-      prsSeen.set(session.sessionId, { key, prs });
+    const read = readOf(session);
+    // A PR no search lists, read by number for the first time since the recap (W255), was there all
+    // along: what it is now is what the recap saw, as at a first sighting.
+    const before = new Set(seenBefore?.read.split(' ') ?? []);
+    if (seenBefore === undefined || (read !== '' && read.split(' ').some((each) => !before.has(each)))) {
+      prsSeen.set(session.sessionId, { key, prs, read });
       return false;
     }
+    if (read !== seenBefore.read) prsSeen.set(session.sessionId, { ...seenBefore, read });
     return key !== seenBefore.key;
+  }
+
+  /** Which of the session's PRs no search lists the latest read by number has asked for (W255, input.ts linkedRead()). Fails soft. */
+  function readOf(session: SessionSummary): string {
+    try {
+      return linkedRead(session.prLinks, prSource?.latest());
+    } catch {
+      return '';
+    }
   }
 
   /**
@@ -764,7 +786,7 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     if (job.prs === true && (!forPrs || !update)) {
       // New activity since it was queued, which the next due() recaps, or a recap an update can't revise.
       const prs = prsOf(session, prsSeen.get(job.sessionId)?.prs);
-      prsSeen.set(job.sessionId, { key: prsStateKey(prs), prs });
+      prsSeen.set(job.sessionId, { key: prsStateKey(prs), prs, read: readOf(session) });
       return;
     }
     const collector = new TurnCollector({
@@ -790,7 +812,7 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     const prs = prsOf(session, seenBefore?.prs);
     const withPrs = prs === undefined ? {} : { prs };
     // Seen before the call, so one that fails isn't made again until they change again (W243).
-    prsSeen.set(job.sessionId, { key: prsStateKey(prs), prs });
+    prsSeen.set(job.sessionId, { key: prsStateKey(prs), prs, read: readOf(session) });
     // With none to name now, as when a search was cut short, an update for them would say nothing new.
     if (forPrs && prs === undefined) return;
     // What the session said comes next, for an update with no turns to show it (W243's review).
@@ -1156,6 +1178,24 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
       return () => {
         listeners.delete(listener);
       };
+    },
+    linkedPrs() {
+      try {
+        const list = prSource?.latest();
+        const snapshot = index?.latest();
+        if (list === undefined || snapshot === undefined) return [];
+        const refs: PullRequestRef[] = [];
+        for (const session of snapshot.groups.flatMap((group) => group.sessions)) {
+          const recap = recaps.get(session.sessionId);
+          // Only a wait on a person (W255): a wait on CI of a PR that isn't yours isn't in its key (W243's review).
+          if (recap?.waitingOn !== 'someone else' || !waitsOnItsPrs(session, recap)) continue;
+          // Without the list: the poller filters against this poll's searches (W255's review).
+          refs.push(...unlistedLinks(session.prLinks, undefined));
+        }
+        return refs;
+      } catch {
+        return [];
+      }
     },
     async close() {
       if (closed) return;

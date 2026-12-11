@@ -661,6 +661,12 @@ describe("RECAP_SYSTEM_PROMPT's waits on a PR that end (W243)", () => {
     expect(RECAP_SYSTEM_PROMPT).toContain('each one of the user\'s that the session opened or worked on that\'s no longer open');
   });
 
+  it("ends a wait on a PR's author when it shows new commits or comments since the user's (W255)", () => {
+    expect(RECAP_SYSTEM_PROMPT).toContain('"new commits since your review or comment" and "new comments since yours", on a pull request that isn\'t the user\'s, mean its author or another person pushed or replied after the user\'s latest review or comment on it.');
+    expect(RECAP_SYSTEM_PROMPT).toContain("A wait on that pull request's author, for their changes or their answer, is then over, as for an approval");
+    expect(RECAP_SYSTEM_PROMPT).toContain("They are GitHub's state, not the commits' or comments' text, which you don't get.");
+  });
+
   it("keeps the block to correcting what the session raised: no to-do for the user from a state it didn't raise (W251)", () => {
     // The fixture that started W251: the session's last reply said "Nothing needs you", and the block
     // said checks failing. The prompt must not turn that into a to-do; the model's behaviour is checked live.
