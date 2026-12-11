@@ -7,7 +7,7 @@ import type { ReplyWait } from '../index/jobs.js';
 import type { InFlight } from '../shared/handoff.js';
 import { clearAndContinuePath, continuedPath, type ClearAndContinueResult, type ContinuedResult, type IndexSnapshot, type SessionSummary, type SpinOff } from '../shared/protocol.js';
 import { continuesLine } from '../shared/handoff.js';
-import { CLEAR_TIMINGS, createClearAndContinue, registerClearAndContinue, typedPromptProblem, type ClearAndContinue } from './clearAndContinue.js';
+import { CLEAR_TIMINGS, createClearAndContinue, EMPTY_INPUT, readTitles, registerClearAndContinue, typedPromptProblem, type ClearAndContinue } from './clearAndContinue.js';
 import { LineageStore } from './lineage.js';
 import type { PtyProcess, PtySpawner } from './pty.js';
 
@@ -15,7 +15,7 @@ const OLD = '44444444-4444-4444-8444-444444444444';
 const NEW = '55555555-5555-4555-8555-555555555555';
 const JOB = 'abcd1234';
 const KEY = '0123456789abcdef';
-const FAST = { quietMs: 5, readyMaxMs: 200, enterGapMs: 1, clearMaxMs: 150, pollMs: 2, settleMs: 1, afterPromptMs: 1 };
+const FAST = { quietMs: 5, readyMaxMs: 200, enterGapMs: 1, clearMaxMs: 150, pollMs: 2, settleMs: 1, afterPromptMs: 1, emptyWaitMs: 1 };
 const PROMPT = `${continuesLine(OLD)}\nTidy the README.\nThen run the tests.`;
 
 class FakePty implements PtyProcess {
@@ -46,7 +46,7 @@ interface Setup {
   listing: { value: () => AgentsResult };
 }
 
-function setup(options: { listing?: () => AgentsResult; bracketed?: boolean; script?: (pty: FakePty) => void; throwOnSpawn?: boolean; replyWait?: { value: () => ReplyWait }; inFlight?: { value: () => InFlight } } = {}): Setup {
+function setup(options: { listing?: () => AgentsResult; bracketed?: boolean; script?: (pty: FakePty) => void; throwOnSpawn?: boolean; replyWait?: { value: () => ReplyWait }; inFlight?: { value: () => InFlight }; timings?: Partial<typeof CLEAR_TIMINGS> } = {}): Setup {
   const ptys: FakePty[] = [];
   const spawned: Array<{ file: string; args: string[] }> = [];
   const listing = { value: options.listing ?? (() => ({ ok: true, rows: [row()] }) as AgentsResult) };
@@ -64,14 +64,14 @@ function setup(options: { listing?: () => AgentsResult; bracketed?: boolean; scr
   // W232: no task running unless a test says one is.
   const replyWait = options.replyWait ?? { value: (): ReplyWait => 'unknown' };
   const inFlight = options.inFlight ?? { value: (): InFlight => 'none' };
-  const runner = createClearAndContinue({ spawnPty, token: 't', env: {}, agents: { list: async () => listing.value() }, lineage, jobState: async () => ({ replyWait: replyWait.value(), inFlight: inFlight.value() }), timings: FAST });
+  const runner = createClearAndContinue({ spawnPty, token: 't', env: {}, agents: { list: async () => listing.value() }, lineage, jobState: async () => ({ replyWait: replyWait.value(), inFlight: inFlight.value() }), timings: { ...FAST, ...options.timings } });
   return { runner, ptys, spawned, lineage, listing };
 }
 
 /** After `/clear` and Enter are typed, the job lists a new session id. */
 function clears(s: { listing: { value: () => AgentsResult } }, pty: FakePty): void {
   pty.onWrite = (d) => {
-    if (d === '\r' && pty.writes.length === 2) s.listing.value = () => ({ ok: true, rows: [row({ sessionId: NEW })] });
+    if (d === '\r' && pty.writes.length === 3) s.listing.value = () => ({ ok: true, rows: [row({ sessionId: NEW })] });
   };
 }
 
@@ -96,7 +96,7 @@ describe('the typing sequence', () => {
     const result = await outcome;
     expect(result).toEqual({ ok: true, sessionId: NEW });
     expect(s.spawned).toEqual([{ file: 'claude', args: ['attach', JOB] }]);
-    expect(s.ptys[0]!.writes).toEqual(['/clear', '\r', `\u001b[200~${PROMPT}\u001b[201~`, '\r']);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear', '\r', `\u001b[200~${PROMPT}\u001b[201~`, '\r']);
     expect(s.ptys[0]!.killed.length).toBeGreaterThan(0);
     expect(s.lineage.lines().map((l) => ({ from: l.from, to: l.to, how: l.how, job: l.job }))).toEqual([{ from: OLD, to: NEW, how: 'clear', job: JOB }]);
   });
@@ -118,7 +118,7 @@ describe('the typing sequence', () => {
     const result = await s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
     expect(result).toMatchObject({ ok: false, status: 504 });
     expect((result as { error: string }).error).toMatch(/prompt was not typed/);
-    expect(s.ptys[0]!.writes).toEqual(['/clear', '\r']);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear', '\r']);
     expect(s.ptys[0]!.killed.length).toBeGreaterThan(0);
     expect(s.lineage.lines()).toEqual([]);
   });
@@ -137,7 +137,7 @@ describe('the typing sequence', () => {
     const result = await run;
     expect(result).toMatchObject({ ok: false, status: 409 });
     expect((result as { error: string }).error).toMatch(/disappeared/);
-    expect(s.ptys[0]!.writes).toEqual(['/clear', '\r']);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear', '\r']);
   });
 
   it('does not take a row with no worker as the new session', async () => {
@@ -225,7 +225,7 @@ describe('the typing sequence', () => {
       }, 0);
       const result = await run;
       expect(result).toMatchObject({ ok: false, status: 409, typed: true });
-      expect(s.ptys[0]!.writes).toEqual(['/clear']);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear']);
     });
   });
 
@@ -240,13 +240,13 @@ describe('the typing sequence', () => {
         if (pty === undefined) return;
         // After /clear the job's new session ends no turn yet, so it's listed done and idle.
         pty.onWrite = (d) => {
-          if (d === '\r' && pty.writes.length === 2) s.listing.value = () => ({ ok: true, rows: [row({ sessionId: NEW })] });
+          if (d === '\r' && pty.writes.length === 3) s.listing.value = () => ({ ok: true, rows: [row({ sessionId: NEW })] });
         };
         clearInterval(arm);
       }, 0);
       const result = await run;
       expect(result).toEqual({ ok: true, sessionId: NEW });
-      expect(s.ptys[0]!.writes).toEqual(['/clear', '\r', `\u001b[200~${PROMPT}\u001b[201~`, '\r']);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear', '\r', `\u001b[200~${PROMPT}\u001b[201~`, '\r']);
     });
 
     it('also takes a new session that is itself blocked on its reply', async () => {
@@ -256,7 +256,7 @@ describe('the typing sequence', () => {
         const pty = s.ptys[0];
         if (pty === undefined) return;
         pty.onWrite = (d) => {
-          if (d === '\r' && pty.writes.length === 2) s.listing.value = () => ({ ok: true, rows: [blockedOnReply({ sessionId: NEW })] });
+          if (d === '\r' && pty.writes.length === 3) s.listing.value = () => ({ ok: true, rows: [blockedOnReply({ sessionId: NEW })] });
         };
         clearInterval(arm);
       }, 0);
@@ -303,7 +303,7 @@ describe('the typing sequence', () => {
       const result = await run;
       expect(result).toMatchObject({ ok: false, status: 409, typed: true });
       expect((result as { error: string }).error).toMatch(/prompt or dialog/);
-      expect(s.ptys[0]!.writes).toEqual(['/clear']);
+      expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear']);
     });
   });
 
@@ -321,7 +321,7 @@ describe('the typing sequence', () => {
     const result = await run;
     expect(result).toMatchObject({ ok: false, status: 409, typed: true });
     expect((result as { error: string }).error).toMatch(/waiting for you/);
-    expect(s.ptys[0]!.writes).toEqual(['/clear']);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear']);
     expect(s.ptys[0]!.killed.length).toBeGreaterThan(0);
   });
 
@@ -349,7 +349,7 @@ describe('the typing sequence', () => {
     const result = await run;
     expect(result).toMatchObject({ ok: false, status: 409, typed: true });
     expect((result as { error: string }).error).toMatch(/prompt was not typed/);
-    expect(s.ptys[0]!.writes).toEqual(['/clear', '\r']);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear', '\r']);
   });
 
   it('does not send the prompt’s Enter when the job turns blocked after the paste', async () => {
@@ -359,14 +359,14 @@ describe('the typing sequence', () => {
       const pty = s.ptys[0];
       if (pty === undefined) return;
       pty.onWrite = (d) => {
-        if (d === '\r' && pty.writes.length === 2) s.listing.value = () => ({ ok: true, rows: [row({ sessionId: NEW })] });
+        if (d === '\r' && pty.writes.length === 3) s.listing.value = () => ({ ok: true, rows: [row({ sessionId: NEW })] });
         if (d.startsWith('\u001b[200~')) s.listing.value = () => ({ ok: true, rows: [row({ sessionId: NEW, state: 'blocked', status: 'waiting' })] });
       };
       clearInterval(arm);
     }, 0);
     const result = await run;
     expect(result).toMatchObject({ ok: false, status: 409, typed: true });
-    expect(s.ptys[0]!.writes).toEqual(['/clear', '\r', `\u001b[200~${PROMPT}\u001b[201~`]);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear', '\r', `\u001b[200~${PROMPT}\u001b[201~`]);
   });
 
   it('close() stops a run in flight: nothing further is typed and the PTY is killed', async () => {
@@ -383,7 +383,7 @@ describe('the typing sequence', () => {
     const result = await run;
     expect(result).toMatchObject({ ok: false, status: 409 });
     expect((result as { error: string }).error).toMatch(/closing/);
-    expect(s.ptys[0]!.writes).toEqual(['/clear']);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear']);
     expect(s.ptys[0]!.killed.length).toBeGreaterThan(0);
     expect(await s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT)).toMatchObject({ ok: false, status: 409 });
   });
@@ -413,6 +413,154 @@ describe('the typing sequence', () => {
 
   it('keeps the defaults spike 014 measured, with room', () => {
     expect(CLEAR_TIMINGS).toMatchObject({ quietMs: 1000, enterGapMs: 300, clearMaxMs: 30_000 });
+  });
+});
+
+/**
+ * The job's one input box as W260's spike saw it on Claude Code 2.1.345: text and pastes add to it, one
+ * Ctrl+C empties all of it, Enter sends it as one line. `sent` is what the job would have received.
+ */
+class InputBox {
+  text: string;
+  sent: string[] = [];
+  constructor(draft = '') {
+    this.text = draft;
+  }
+  key(d: string): void {
+    if (d === EMPTY_INPUT) this.text = '';
+    else if (d === '\r') {
+      this.sent.push(this.text);
+      this.text = '';
+    } else this.text += d.replace('\u001b[200~', '').replace('\u001b[201~', '');
+  }
+}
+
+describe('emptying the input box first (W260)', () => {
+  /** Runs a Clear and continue on a job whose input box holds `draft`; `after` reacts to each write too. */
+  async function withDraft(draft: string, options: Parameters<typeof setup>[0] = {}, after?: (d: string, pty: FakePty, s: Setup) => void) {
+    const s = setup(options);
+    const box = new InputBox(draft);
+    const times: number[] = [];
+    const run = s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+    const arm = setInterval(() => {
+      const pty = s.ptys[0];
+      if (pty === undefined) return;
+      pty.onWrite = (d) => {
+        times.push(Date.now());
+        box.key(d);
+        if (d === '\r' && box.sent.length === 1 && box.sent[0] === '/clear') s.listing.value = () => ({ ok: true, rows: [row({ sessionId: NEW })] });
+        after?.(d, pty, s);
+      };
+      clearInterval(arm);
+    }, 0);
+    const result = await run.finally(() => clearInterval(arm));
+    return { s, box, times, result };
+  }
+
+  it('empties a one-line draft, so the job gets /clear alone and then the prompt', async () => {
+    const { s, box, result } = await withDraft('half a thought');
+    expect(result).toEqual({ ok: true, sessionId: NEW });
+    expect(box.sent).toEqual(['/clear', PROMPT]);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear', '\r', `\u001b[200~${PROMPT}\u001b[201~`, '\r']);
+  });
+
+  it('empties a multi-line draft with the same one Ctrl+C', async () => {
+    const { box, result } = await withDraft('line one\nline two\nline three');
+    expect(result).toEqual({ ok: true, sessionId: NEW });
+    expect(box.sent).toEqual(['/clear', PROMPT]);
+  });
+
+  it('presses Ctrl+C once on an empty prompt too, never twice (a second detaches)', async () => {
+    const { s, box, result } = await withDraft('');
+    expect(result).toEqual({ ok: true, sessionId: NEW });
+    expect(box.sent).toEqual(['/clear', PROMPT]);
+    expect(s.ptys[0]!.writes.filter((d) => d.includes(EMPTY_INPUT))).toEqual([EMPTY_INPUT]);
+  });
+
+  it('waits emptyWaitMs after the Ctrl+C before typing /clear', async () => {
+    const { s, times, result } = await withDraft('draft', { timings: { emptyWaitMs: 60 } });
+    expect(result).toEqual({ ok: true, sessionId: NEW });
+    expect(s.ptys[0]!.writes.slice(0, 2)).toEqual([EMPTY_INPUT, '/clear']);
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(55);
+  });
+
+  it('keeps a default wait past the double Ctrl+C and double Esc windows the spike measured (under 1 s)', () => {
+    expect(CLEAR_TIMINGS.emptyWaitMs).toBeGreaterThanOrEqual(1000);
+  });
+
+  it('types no /clear when the job starts working during the wait, and says only Ctrl+C went in', async () => {
+    const { s, result } = await withDraft('draft', {}, (d, _pty, setupNow) => {
+      if (d === EMPTY_INPUT) setupNow.listing.value = () => ({ ok: true, rows: [row({ state: 'working', status: 'busy' })] });
+    });
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    expect(result).not.toHaveProperty('typed');
+    expect((result as { error: string }).error).toMatch(/still working.*Ctrl\+C and typed nothing else/);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
+    expect(s.ptys[0]!.killed.length).toBeGreaterThan(0);
+  });
+
+  it('types no /clear when its terminal shows the agent view after the Ctrl+C', async () => {
+    const { s, box, result } = await withDraft('draft', {}, (d, pty) => {
+      // Another client's Ctrl+C just before pitwall's: the pair detaches pitwall's client (W260's spike).
+      if (d === EMPTY_INPUT) pty.emit('\u001b]0;\u0007\u001b]0;claude agents\u0007');
+    });
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    expect(result).not.toHaveProperty('typed');
+    expect((result as { error: string }).error).toMatch(/list of sessions.*Ctrl\+C and typed nothing else/);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
+    expect(box.sent).toEqual([]);
+  });
+
+  it('types nothing at all when the agent view already shows, its title split across two chunks', async () => {
+    const { s, result } = await withDraft('draft', {
+      script: (pty) => {
+        setTimeout(() => pty.emit('\u001b]0;42 awaiting in'), 2);
+        setTimeout(() => pty.emit('put · claude agents\u001b\\'), 3);
+      },
+    });
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    expect((result as { error: string }).error).toMatch(/list of sessions.*Nothing was typed/);
+    expect(s.ptys[0]!.writes).toEqual([]);
+  });
+
+  it('types no Enter when the agent view shows after /clear is typed', async () => {
+    const { s, result } = await withDraft('', {}, (d, pty) => {
+      if (d === '/clear') pty.emit('\u001b]2;claude agents\u0007');
+    });
+    expect(result).toMatchObject({ ok: false, status: 409, typed: true });
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT, '/clear']);
+  });
+
+  it('types no /clear when attach ends after the Ctrl+C', async () => {
+    const { s, result } = await withDraft('draft', {}, (d, pty) => {
+      if (d === EMPTY_INPUT) pty.end();
+    });
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    expect((result as { error: string }).error).toMatch(/ended.*Ctrl\+C and typed nothing else/);
+    expect(s.ptys[0]!.writes).toEqual([EMPTY_INPUT]);
+  });
+
+  it('types neither Ctrl+C nor /clear when the job turns to a dialog before the Ctrl+C', async () => {
+    let reads = 0;
+    const { s, result } = await withDraft('draft', { listing: () => ({ ok: true, rows: [row(++reads > 1 ? { state: 'blocked', status: 'waiting', waitingFor: 'approve Bash' } : {})] }) as AgentsResult });
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    expect(s.ptys[0]!.writes).toEqual([]);
+  });
+});
+
+describe('readTitles()', () => {
+  it('reads OSC 0 and 2 titles ended by BEL or ST, and carries an unfinished one to the next chunk', () => {
+    expect(readTitles('', 'a\u001b]0;one\u0007b\u001b]2;two\u001b\\c')).toEqual({ titles: ['one', 'two'], carry: '' });
+    const first = readTitles('', 'screen\u001b]0;claude ag');
+    expect(first).toEqual({ titles: [], carry: '\u001b]0;claude ag' });
+    expect(readTitles(first.carry, 'ents\u0007more')).toEqual({ titles: ['claude agents'], carry: '' });
+    expect(readTitles('', 'x\u001b')).toEqual({ titles: [], carry: '\u001b' });
+    expect(readTitles('\u001b', ']0;t\u0007')).toEqual({ titles: ['t'], carry: '' });
+  });
+
+  it('ignores other sequences and drops an unfinished title longer than the carry limit', () => {
+    expect(readTitles('', '\u001b[2J\u001b]8;;https://x\u0007link\u001b]8;;\u0007\u001b[3')).toEqual({ titles: [], carry: '' });
+    expect(readTitles('', `\u001b]0;${'x'.repeat(2000)}`).carry).toBe('');
   });
 });
 
