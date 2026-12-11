@@ -1220,6 +1220,7 @@ function answerOf(recap: SessionRecap): RecapAnswer {
   if (recap.done !== undefined) answer.done = recap.done;
   if (recap.planItems !== undefined) answer.planItems = recap.planItems.map(({ text, state }) => ({ text, state }));
   if (recap.planChanges !== undefined) answer.planChanges = recap.planChanges;
+  if (recap.topics !== undefined) answer.topics = [...recap.topics];
   return answer;
 }
 
