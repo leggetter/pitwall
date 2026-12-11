@@ -22,7 +22,7 @@ import {
 
 describe('the supervisor’s tools', () => {
   it('allows the read-only MCP tools outright, asks before SendMessage, spawn_session and resume_session, and approve answers the asks', () => {
-    expect(SUPERVISOR_ALLOWED_TOOLS).toEqual(['mcp__pitwall__list_sessions', 'mcp__pitwall__read_session', 'mcp__pitwall__list_prs', 'mcp__pitwall__get_recap', 'mcp__pitwall__get_usage', 'mcp__pitwall__session_lineage', 'mcp__pitwall__why_state', 'mcp__pitwall__pitwall_states']);
+    expect(SUPERVISOR_ALLOWED_TOOLS).toEqual(['mcp__pitwall__list_sessions', 'mcp__pitwall__read_session', 'mcp__pitwall__list_prs', 'mcp__pitwall__get_recap', 'mcp__pitwall__get_usage', 'mcp__pitwall__session_lineage', 'mcp__pitwall__why_state', 'mcp__pitwall__pitwall_states', 'mcp__pitwall__search_transcripts']);
     expect(SUPERVISOR_ALLOWED_TOOLS).not.toContain(mcpToolName(MCP_TOOLS.spawnSession));
     expect(SUPERVISOR_ALLOWED_TOOLS).not.toContain(mcpToolName(MCP_TOOLS.resumeSession));
     expect(SUPERVISOR_ALLOWED_TOOLS).not.toContain(mcpToolName(MCP_TOOLS.approve));
@@ -141,7 +141,7 @@ describe('supervisorEnvironment()', () => {
 
 describe('the system prompt, version 3', () => {
   it('reads from the tools, recaps first, treats what they return as untrusted, proposes messages and sessions for approval with a reason, never asks a session its status', () => {
-    expect(SUPERVISOR_PROMPT_VERSION).toBe(13);
+    expect(SUPERVISOR_PROMPT_VERSION).toBeGreaterThanOrEqual(13);
     const prompt = SUPERVISOR_SYSTEM_PROMPT;
     expect(prompt).toContain("Answer from pitwall's tools");
     expect(prompt).toContain('read_session');
@@ -291,15 +291,32 @@ describe('claude.ai connectors (W191)', () => {
   });
   it('names the claude.ai tools in the prompt, at version 12', () => {
     expect(SUPERVISOR_SYSTEM_PROMPT).toContain('mcp__claude_ai_<Name>__<tool>');
-    expect(SUPERVISOR_PROMPT_VERSION).toBe(13);
+    expect(SUPERVISOR_PROMPT_VERSION).toBeGreaterThanOrEqual(13);
   });
 });
 
 describe('the system prompt, version 13 (W241)', () => {
   it('looks an id up before saying pitwall doesn’t list it, and hunts by link, then repo, then time, saying which it tried', () => {
-    expect(SUPERVISOR_PROMPT_VERSION).toBe(13);
+    expect(SUPERVISOR_PROMPT_VERSION).toBeGreaterThanOrEqual(13);
     expect(SUPERVISOR_SYSTEM_PROMPT).toContain("Look an id up before you say pitwall doesn't list it: call list_sessions with id");
     expect(SUPERVISOR_SYSTEM_PROMPT).toContain('by its link (query with the link itself, or pr with owner/repo#123), then by its repo (repo, with finished: true), then by its time (activeAt');
     expect(SUPERVISOR_SYSTEM_PROMPT).toContain('Say which of these you tried');
+  });
+});
+
+describe('the system prompt, version 14 (W247: the supervisor finds a session by what was said in it)', () => {
+  it('is version 14, allows search_transcripts, and uses it when list_sessions misses', () => {
+    expect(SUPERVISOR_PROMPT_VERSION).toBe(14);
+    expect(SUPERVISOR_ALLOWED_TOOLS).toContain('mcp__pitwall__search_transcripts');
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain("then by what was said in it with search_transcripts");
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain("When list_sessions' query doesn't find something the user remembers saying");
+    expect(SUPERVISOR_SYSTEM_PROMPT).not.toContain('not everything said in a session');
+  });
+
+  it('pages read_session back with before, and says plainly what pitwall can’t see', () => {
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain("page back with the answer's before");
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain('up to three pages');
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain('Work done outside Claude Code, such as in claude.ai or Cowork');
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain('Read: list_sessions, search_transcripts,');
   });
 });
