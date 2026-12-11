@@ -757,13 +757,14 @@ export function firstRecapInput(input: FirstInput, random?: () => string): strin
  * gives them: an empty list and string for an empty plan, and for none recorded.
  */
 export function updateRecapInput(input: UpdateInput, random?: () => string): string {
-  const { summary, todos, waitingOn, title, goal, workingOn, done, plan, planItems, planChanges } = input.previous;
+  const { summary, todos, waitingOn, title, goal, workingOn, done, plan, planItems, planChanges, topics } = input.previous;
   const parts = [...infoBlock(input), ...firstPromptBlock(input.firstPrompt), ...yourMessagesBlock(input.prompts, input.firstPrompt)];
   const picture =
     goal === undefined || workingOn === undefined || plan === undefined
       ? {}
       : { goal, ...(done === undefined ? {} : { done }), workingOn, plan, items: (planItems ?? []).map(({ text, state }) => ({ text, state })), changes: planChanges ?? '' };
-  parts.push(block('previous-recap', JSON.stringify({ ...picture, summary, todos: todos.map(todoOf), waitingOn, title })));
+  // W247: the topics so far, for the update to keep and add to.
+  parts.push(block('previous-recap', JSON.stringify({ ...picture, summary, todos: todos.map(todoOf), waitingOn, title, ...(topics === undefined ? {} : { topics }) })));
   parts.push(block('turns-since-previous-recap', input.prsChanged ? PRS_CHANGED_TURNS : input.turns));
   if (input.prsChanged) parts.push(...latestReplyBlock(input.latestReply));
   const prs = prsBlock(input.prs);

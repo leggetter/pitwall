@@ -10,6 +10,7 @@ import {
   plainTitle,
   lacksPlanItems,
   readRecapAnswer,
+  readTopics,
   todoOf,
   RECAP_REFUSALS,
   type RecapRefusal,
@@ -89,8 +90,8 @@ describe('RECAP_SYSTEM_PROMPT', () => {
   });
 
   it('asks for a summary and to-dos (W121): what it is doing, a goal that moved on, and to-dos in order, each owned', () => {
-    expect(RECAP_SYSTEM_PROMPT).toContain('{"title": "...", "summary": "...", "goal": "...", "done": "...", "workingOn": "...", "todos": [{"text": "...", "owner": "...", "after": false, "optional": false}], "waitingOn": "...", "plan": "...", "items": [{"text": "...", "state": "..."}], "changes": "...", "handoff": "..."}');
-    expect(RECAP_SYSTEM_PROMPT).toContain('exactly these eleven keys and no others');
+    expect(RECAP_SYSTEM_PROMPT).toContain('{"title": "...", "summary": "...", "goal": "...", "done": "...", "workingOn": "...", "todos": [{"text": "...", "owner": "...", "after": false, "optional": false}], "waitingOn": "...", "plan": "...", "items": [{"text": "...", "state": "..."}], "changes": "...", "handoff": "...", "topics": ["..."]}');
+    expect(RECAP_SYSTEM_PROMPT).toContain('exactly these twelve keys and no others');
     expect(RECAP_SYSTEM_PROMPT).toContain('- summary: what this session is doing');
     expect(RECAP_SYSTEM_PROMPT).toContain('If the user moved the session on from what it started as, say what it started as and what it is now.');
     expect(RECAP_SYSTEM_PROMPT).toContain('in the order it should happen, the most immediate first, at most 6. Leave out anything done.');
@@ -683,5 +684,44 @@ describe("RECAP_SYSTEM_PROMPT's waits on a PR that end (W243)", () => {
   it('says <latest-reply> is the newest reply, from before the previous recap (W243\'s review)', () => {
     expect(RECAP_SYSTEM_PROMPT).toContain("- <latest-reply>, when you get it, is the session's newest reply");
     expect(RECAP_SYSTEM_PROMPT).toContain('it is from before the previous recap, and often says what comes next once the wait is over');
+  });
+});
+
+describe('topics (W247: the supervisor finds a session by what was said in it)', () => {
+  it('asks for a short list of the topics the session covered', () => {
+    expect(RECAP_SYSTEM_PROMPT).toContain('- topics: the subjects the session covered, from 1 to 8 of them');
+  });
+
+  it('keeps them plain, at most 8 of at most 60 characters, without repeats', () => {
+    const many = Array.from({ length: 12 }, (_, i) => `topic ${i}`);
+    expect(readTopics(many)).toEqual(many.slice(0, 8));
+    expect(readTopics(['x'.repeat(200)])![0]!.length).toBeLessThanOrEqual(60);
+    expect(readTopics(['  Webhook retries\n now ', 'webhook RETRIES now', '', '   '])).toEqual(['Webhook retries now']);
+    expect(readTopics([])).toEqual([]);
+  });
+
+  it('refuses anything but a list of strings, or a hidden character', () => {
+    for (const bad of ['retries', 3, null, {}, [1], [['a']], ['ok', { text: 'b' }], ['a​b'], ['a‮b']]) {
+      expect(readTopics(bad), JSON.stringify(bad)).toBeUndefined();
+    }
+  });
+
+  it("reads them from a model's answer, leaves a bad list out rather than refuse the recap, and takes an answer without them", () => {
+    const read = readRecapAnswer(answer({ topics: ['export bug', 'CSV quoting'] }));
+    expect(read.ok && read.answer.topics).toEqual(['export bug', 'CSV quoting']);
+    const bad = readRecapAnswer(answer({ topics: 'export bug' }));
+    expect(bad.ok && bad.answer.topics).toBeUndefined();
+    expect(bad.ok && bad.repaired).toContain('topics');
+    const none = readRecapAnswer(answer());
+    expect(none.ok && none.answer.topics).toBeUndefined();
+    expect(none.ok && none.repaired).not.toContain('extra-keys');
+    const empty = readRecapAnswer(answer({ topics: [] }));
+    expect(empty.ok && empty.answer.topics).toBeUndefined();
+  });
+
+  it("refuses a stored recap's bad list, since pitwall wrote it", () => {
+    expect(readRecapAnswer(answer({ topics: 'export bug' }), { stored: true })).toEqual({ ok: false, refusal: 'topics' });
+    const stored = readRecapAnswer(answer({ topics: ['export bug'] }), { stored: true });
+    expect(stored.ok && stored.answer.topics).toEqual(['export bug']);
   });
 });

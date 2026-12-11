@@ -146,6 +146,12 @@ export interface Indexer {
    */
   activeIn?(sessionId: string, fromMs: number, toMs: number): boolean | undefined;
   /**
+   * The transcript file the index found for a session in the latest snapshot (W247): the transcript
+   * reader's, which locate() found by the session's id, or the ended scanner's, named by a UUID. For the
+   * supervisor's search_transcripts only. Undefined for a session not listed or with none. Never throws.
+   */
+  transcriptFile?(sessionId: string): string | undefined;
+  /**
    * Polls again as soon as it can: now, or straight after the poll that's running. For a change
    * pitwall made itself, such as resuming an ended session, so the snapshot shows it within a poll
    * rather than up to an interval later. Never throws.
@@ -382,6 +388,14 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
           ...(job?.intent === undefined ? {} : { jobIntent: job.intent }),
           ...(job?.detail === undefined ? {} : { jobStatus: job.detail }),
         };
+      } catch {
+        return undefined;
+      }
+    },
+    transcriptFile(sessionId) {
+      if (!current.has(sessionId)) return undefined;
+      try {
+        return transcriptFile(deps, sessionId);
       } catch {
         return undefined;
       }
