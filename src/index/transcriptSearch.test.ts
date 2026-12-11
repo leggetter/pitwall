@@ -45,6 +45,22 @@ describe('searchWords', () => {
 });
 
 describe('searchTranscripts', () => {
+  it('keeps the match in the excerpt when lowercasing changes the length (W247 review)', async () => {
+    const one = await transcript(90, [typed(`${'İ'.repeat(400)} the zebra note`)]);
+    const found = await searchTranscripts([one], { ...window, words: ['zebra'] });
+    expect(found.sessions[0]!.hits[0]!.excerpt).toContain('zebra');
+  });
+
+  it('stops a cancelled search as if out of time (W247 review)', async () => {
+    const one = await transcript(91, [typed('zebra one')]);
+    const two = await transcript(92, [typed('zebra two')]);
+    const cancel = new AbortController();
+    cancel.abort();
+    const found = await searchTranscripts([one, two], { ...window, words: ['zebra'], signal: cancel.signal });
+    expect(found.cut).toBe('time');
+    expect(found.sessions).toHaveLength(0);
+  });
+
   it("finds the user's prompts and Claude's replies only, newest first, never tool results, thinking, tool calls, meta, system or sidechain entries", async () => {
     const one = await transcript(1, [
       typed('Where did the Zebra feedback go?', 5 * 60_000),

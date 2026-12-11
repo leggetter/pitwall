@@ -677,7 +677,7 @@ export function createSupervisorTools(sources: SupervisorToolSources): McpTool[]
       required: ['query'],
       additionalProperties: false,
     },
-    async call(raw) {
+    async call(raw, context) {
       for (const key of Object.keys(raw)) {
         if (key !== 'query' && key !== 'days' && key !== 'limit') return error(`Unknown argument: ${plainLine(key, 40)}.`);
       }
@@ -712,7 +712,7 @@ export function createSupervisorTools(sources: SupervisorToolSources): McpTool[]
         }
         return { sessionId: session.sessionId, file };
       });
-      const found = await runSearch(candidates, { words, fromMs, toMs, limit, ...(sources.searchLimits === undefined ? {} : { limits: sources.searchLimits }) });
+      const found = await runSearch(candidates, { words, fromMs, toMs, limit, ...(context?.signal === undefined ? {} : { signal: context.signal }), ...(sources.searchLimits === undefined ? {} : { limits: sources.searchLimits }) });
       const results = found.sessions.map(({ sessionId, hits, more }) => {
         const { session, repo } = byId.get(sessionId)!;
         return {

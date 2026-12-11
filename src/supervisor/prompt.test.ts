@@ -315,6 +315,7 @@ describe('the system prompt, version 14 (W247: the supervisor finds a session by
 
   it('pages read_session back with before, and says plainly what pitwall can’t see', () => {
     expect(SUPERVISOR_SYSTEM_PROMPT).toContain("page back with the answer's before");
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain('up to three pages');
     expect(SUPERVISOR_SYSTEM_PROMPT).toContain('Work done outside Claude Code, such as in claude.ai or Cowork');
     expect(SUPERVISOR_SYSTEM_PROMPT).toContain('Read: list_sessions, search_transcripts,');
   });

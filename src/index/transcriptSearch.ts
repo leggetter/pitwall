@@ -128,6 +128,8 @@ export interface SearchOptions {
   limits?: Partial<SearchLimits>;
   /** Milliseconds, for the time bound. */
   clock?: () => number;
+  /** The tool call's cancel: an aborted search stops at its next time check, as if out of time (W247 review). */
+  signal?: AbortSignal;
 }
 
 /**
@@ -136,8 +138,10 @@ export interface SearchOptions {
  */
 export async function searchTranscripts(candidates: readonly SearchCandidate[], options: SearchOptions): Promise<SearchResult> {
   const limits: SearchLimits = { ...SEARCH_LIMITS, ...options.limits };
-  const clock = options.clock ?? Date.now;
-  const deadline = clock() + limits.timeMs;
+  const base = options.clock ?? Date.now;
+  const deadline = base() + limits.timeMs;
+  // A cancelled call reads as past the deadline, so every time check, here and per chunk, stops it.
+  const clock = () => (options.signal?.aborted === true ? Infinity : base());
   const result: SearchResult = { sessions: [], searched: 0, unreadable: 0, notSearched: 0, cutShort: 0, bytesRead: 0 };
   if (options.words.length === 0) return result;
   let index = 0;
@@ -287,7 +291,10 @@ function lineHit(line: Buffer, options: SearchOptions): SearchHit | 'older' | un
   const lower = spoken.text.toLowerCase();
   const at = lower.indexOf(options.words[0]!);
   if (at === -1 || options.words.some((word) => !lower.includes(word))) return undefined;
-  return { at: new Date(ms).toISOString(), role: spoken.role, excerpt: excerptAt(spoken.text, at, options.words[0]!.length) };
+  // Lowercasing can change the length (İ becomes two code units), so the index only fits `lower` then; cut
+  // the excerpt from it, lowercased, rather than miss the match (W247 review).
+  const source = lower.length === spoken.text.length ? spoken.text : lower;
+  return { at: new Date(ms).toISOString(), role: spoken.role, excerpt: excerptAt(source, at, options.words[0]!.length) };
 }
 
 /** Whether a line that can't match is older than the window, read from its `timestamp` without parsing the line. */
