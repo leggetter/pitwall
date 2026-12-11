@@ -3,7 +3,10 @@
 // `contextLimits` (D24); and the app's overrides from Preferences, which the server keeps for its run,
 // as W119's models and effort are.
 //
-//   "contextLimits": { "handoff": 400000, "subagents": 400000 }
+//   "contextLimits": { "handoff": 400000, "subagents": 400000, "supervisor": 100000 }
+//
+// `supervisor` (W179) is the supervisor's own conversation's: the server reads it at each message you
+// send it (src/supervisor/supervisor.ts), and it isn't written to the server file.
 //
 //   GET  CONTEXT_LIMITS_PATH   ContextLimitSettings: each layer, and what applies
 //   POST CONTEXT_LIMITS_PATH   a ContextLimitUpdate, the whole set of overrides; answers ContextLimitSettings, or 400 { error }
@@ -42,7 +45,7 @@ export function parseContextLimits(
   fail: (key: string, message: string) => never,
   unknown: (key: string) => void,
 ): Partial<ContextLimits> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return fail(key, 'must be an object, such as { "handoff": 400000, "subagents": 400000 }');
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return fail(key, 'must be an object, such as { "handoff": 400000, "subagents": 400000, "supervisor": 100000 }');
   const given = value as Record<string, unknown>;
   const result: Partial<ContextLimits> = {};
   for (const name of Object.keys(given)) {
@@ -85,6 +88,7 @@ export function createContextLimitStore(options: ContextLimitStoreOptions = {}):
   const limits = (): ContextLimits => ({
     handoff: overrides.handoff ?? config.handoff ?? CONTEXT_LIMITS_DEFAULT.handoff,
     subagents: overrides.subagents ?? config.subagents ?? CONTEXT_LIMITS_DEFAULT.subagents,
+    supervisor: overrides.supervisor ?? config.supervisor ?? CONTEXT_LIMITS_DEFAULT.supervisor,
   });
   const settings = (): ContextLimitSettings => ({
     builtIn: { ...CONTEXT_LIMITS_DEFAULT },
@@ -114,7 +118,7 @@ export function createContextLimitStore(options: ContextLimitStoreOptions = {}):
       const before = limits();
       overrides = next;
       const after = limits();
-      if (before.handoff !== after.handoff || before.subagents !== after.subagents) {
+      if (CONTEXT_LIMIT_KINDS.some((kind) => before[kind] !== after[kind])) {
         version += 1;
         for (const listener of [...listeners]) {
           try {

@@ -1091,6 +1091,187 @@ describe('New conversation (W136)', () => {
   });
 });
 
+describe('keeping its conversation short (W179)', () => {
+  const NOW = Date.parse('2026-12-11T12:00:00.000Z');
+  const AT = new Date(NOW).toISOString();
+  const TARGET_A = 'cccccccc-0000-4000-8000-00000000000a';
+  const TARGET_B = 'cccccccc-0000-4000-8000-00000000000b';
+  /** As Ask the supervisor fills the box (web/src/supervisor.ts' askAboutSession()). */
+  const ask = (id: string, rest = 'why is it Busy?') => `About the session "pitwall-test-${id.slice(-1)}" (id ${id}): ${rest}`;
+  /** One whole turn on `child`, its newest call carrying `tokens` of context. */
+  const turn = (child: FakeChild, tokens: number, sessionId = SESSION) => {
+    child.init(sessionId);
+    child.emit({ type: 'assistant', message: { id: `msg_${tokens}`, role: 'assistant', model: SUPERVISOR_MODEL, content: [{ type: 'text', text: 'Made-up answer.' }], usage: { input_tokens: 0, cache_read_input_tokens: tokens } }, parent_tool_use_id: null });
+    child.result();
+  };
+  const setup = (options: Partial<SupervisorOptions> & { record?: SupervisorRecord } = {}) => {
+    const approvals = createApprovalQueue({ now: () => NOW });
+    return { approvals, ...harness({ record: { sessionId: SESSION, promptVersion: 1 }, approvals, now: () => NOW, contextLimit: () => 100_000, ...options }) };
+  };
+
+  it('begins a new conversation with your message once the context is over the limit, keeping Sent and started, and says why', async () => {
+    const { supervisor, children, store, approvals, logs } = setup();
+    await supervisor.send('first');
+    turn(children[0]!, 100_000);
+    // At the limit, not over it: the same conversation.
+    await supervisor.send('second');
+    expect(children).toHaveLength(1);
+    turn(children[0]!, 120_000);
+    expect(store.current()).toEqual({ sessionId: SESSION, promptVersion: 1, contextTokens: 120_000 });
+    approvals.handoff({ kind: 'spawn', name: 'pitwall-test-new', shortId: 'abc12345' });
+    approvals.note('the user edited your message');
+
+    expect(await supervisor.send('third')).toEqual({ kind: 'ok' });
+    expect(children[0]!.exited).toBe(true);
+    const next = children[1]!;
+    expect(next.args).not.toContain('--resume');
+    // The new conversation hears why first, not the old one's notes.
+    expect(next.messages()).toHaveLength(1);
+    expect(next.messages()[0]).toMatch(/^\[pitwall: this is a new conversation, which pitwall started because the last one's context passed pitwall's limit for it, so you don't have what was said there\./);
+    expect(next.messages()[0]).not.toContain('edited');
+    expect(next.messages()[0]!.endsWith('\n\nthird')).toBe(true);
+    const state = supervisor.state();
+    expect(state.restart).toEqual({ reason: 'limit', contextTokens: 120_000, limit: 100_000, at: AT });
+    expect(state.handoffs).toHaveLength(1);
+    expect(state.contextTokens).toBeUndefined();
+    expect(logs).toContain('its context was over its limit of 100000 tokens, so pitwall started a new conversation. The one it left stays on disk.');
+    next.init(OTHER_SESSION);
+    expect(store.current()).toEqual({ sessionId: OTHER_SESSION, promptVersion: 1 });
+    // The one it left is still its own, so it's never listed.
+    expect(supervisor.ownSessionIds()).toEqual(new Set([SESSION, OTHER_SESSION]));
+  });
+
+  it('reads the limit at each message, so a change in Preferences applies to the next one', async () => {
+    let limit = 200_000;
+    const { supervisor, children } = setup({ contextLimit: () => limit });
+    await supervisor.send('first');
+    turn(children[0]!, 120_000);
+    await supervisor.send('second');
+    expect(children).toHaveLength(1);
+    turn(children[0]!, 120_000);
+    limit = 100_000;
+    await supervisor.send('third');
+    expect(children).toHaveLength(2);
+  });
+
+  it('begins one over half the limit when you ask about a session the conversation hasn’t been about', async () => {
+    const { supervisor, children, store, logs } = setup();
+    await supervisor.send(ask(TARGET_A));
+    turn(children[0]!, 60_000);
+    expect(store.current()).toEqual({ sessionId: SESSION, promptVersion: 1, contextTokens: 60_000, about: [TARGET_A] });
+    // The same session again, or a question that names none: the same conversation.
+    await supervisor.send(ask(TARGET_A, 'and now?'));
+    turn(children[0]!, 61_000);
+    await supervisor.send('what else is busy?');
+    turn(children[0]!, 62_000);
+    expect(children).toHaveLength(1);
+
+    await supervisor.send(ask(TARGET_B));
+    expect(children).toHaveLength(2);
+    expect(children[1]!.messages()[0]).toContain('the user asked about a session the last one wasn\'t about');
+    expect(supervisor.state().restart).toEqual({ reason: 'session', contextTokens: 62_000, limit: 50_000, at: AT });
+    expect(logs).toContain('you asked about a session its conversation wasn\'t about, over 50000 tokens of context, so pitwall started a new conversation. The one it left stays on disk.');
+    children[1]!.init(OTHER_SESSION);
+    // The new conversation is about B alone.
+    expect(store.current()).toEqual({ sessionId: OTHER_SESSION, promptVersion: 1, about: [TARGET_B] });
+  });
+
+  it('keeps the conversation for another session under half the limit, and for a first one asked about', async () => {
+    const { supervisor, children } = setup();
+    await supervisor.send('what needs me?');
+    turn(children[0]!, 70_000);
+    // Not about a session yet: asking about one isn't a change of subject.
+    await supervisor.send(ask(TARGET_A));
+    turn(children[0]!, 45_000);
+    await supervisor.send(ask(TARGET_B));
+    expect(children).toHaveLength(1);
+    expect(supervisor.state().restart).toBeUndefined();
+  });
+
+  it('never switches mid-turn: a message sent while a turn runs goes to the same conversation', async () => {
+    const { supervisor, children } = setup();
+    await supervisor.send('first');
+    const child = children[0]!;
+    child.init();
+    child.emit({ type: 'assistant', message: { id: 'msg_1', role: 'assistant', model: SUPERVISOR_MODEL, content: [], usage: { cache_read_input_tokens: 150_000 } }, parent_tool_use_id: null });
+    expect(await supervisor.send('while it works')).toEqual({ kind: 'ok' });
+    expect(children).toHaveLength(1);
+    child.result();
+    expect(child.messages()).toEqual(['first', 'while it works']);
+    expect(child.exited).toBe(false);
+    turn(child, 150_000);
+    // The next message sent while it's idle begins a new one.
+    await supervisor.send('after');
+    expect(children).toHaveLength(2);
+  });
+
+  it('keeps the conversation while a draft waits for you, and switches once you’ve answered it', async () => {
+    const { supervisor, children, approvals, logs } = setup();
+    await supervisor.send('first');
+    turn(children[0]!, 150_000);
+    const added = approvals.add({ draft: { kind: 'message', to: 'pitwall-test-target', text: 'hello' }, toolName: 'SendMessage', toolUseId: 'toolu_1', input: {} });
+    if (!added.ok) throw new Error('not added');
+    expect(await supervisor.send('second')).toEqual({ kind: 'ok' });
+    expect(children).toHaveLength(1);
+    expect(children[0]!.exited).toBe(false);
+    expect(children[0]!.messages()).toEqual(['first', 'second']);
+    expect(supervisor.state().approvals).toHaveLength(1);
+    expect(logs).toContain('its context is over its limit, but a draft waits for you, so pitwall keeps this conversation until you answer it.');
+    approvals.settle(added.id, { behavior: 'deny', message: 'no' });
+    turn(children[0]!, 150_000);
+    await supervisor.send('third');
+    expect(children).toHaveLength(2);
+  });
+
+  it('never switches while it’s held: another session has the conversation, and pitwall leaves it alone', async () => {
+    const { supervisor, children, rows, store } = setup({ record: { sessionId: SESSION, promptVersion: 1, contextTokens: 50_000 } });
+    rows.push({ sessionId: SESSION, shortId: 'abcd1234', name: 'pitwall-test-holder', kind: 'background', cwd: '/made-up', pid: 4242 } as AgentRow);
+    expect((await supervisor.send('first')).kind).toBe('held');
+    // The conversation grew in the session that holds it.
+    store.write({ sessionId: SESSION, promptVersion: 1, contextTokens: 150_000 });
+    expect((await supervisor.send('second')).kind).toBe('held');
+    expect(children).toHaveLength(0);
+    expect(supervisor.state().restart).toBeUndefined();
+    expect(store.current()).toEqual({ sessionId: SESSION, promptVersion: 1, contextTokens: 150_000 });
+  });
+
+  it('begins a new one before it resumes, while it’s off, when the state file says the conversation is long', async () => {
+    const { supervisor, children, rows } = setup({ record: { sessionId: SESSION, promptVersion: 1, contextTokens: 150_000 } });
+    // A holder of the old id doesn't matter: the new conversation isn't resumed.
+    rows.push({ sessionId: SESSION, shortId: 'abcd1234', name: 'pitwall-test-holder', kind: 'background', cwd: '/made-up', pid: 4242 } as AgentRow);
+    expect((await supervisor.send('first')).kind).toBe('ok');
+    expect(children[0]!.args).not.toContain('--resume');
+  });
+
+  it('knows a long conversation from the state file after a restart, before it resumes it', async () => {
+    const { supervisor, children } = setup({ record: { sessionId: SESSION, promptVersion: 1, contextTokens: 150_000, about: [TARGET_A] } });
+    await supervisor.send('first');
+    expect(children).toHaveLength(1);
+    expect(children[0]!.args).not.toContain('--resume');
+    expect(supervisor.state().restart).toMatchObject({ reason: 'limit', contextTokens: 150_000 });
+  });
+
+  it('knows the sessions asked about from the state file after a restart', async () => {
+    const { supervisor, children } = setup({ record: { sessionId: SESSION, promptVersion: 1, contextTokens: 60_000, about: [TARGET_A] } });
+    await supervisor.send(ask(TARGET_A));
+    expect(flag(children[0]!.args, '--resume')).toBe(SESSION);
+    turn(children[0]!, 60_000);
+    await supervisor.send(ask(TARGET_B));
+    expect(children).toHaveLength(2);
+  });
+
+  it('drops its note when you start a new conversation yourself', async () => {
+    const { supervisor, children } = setup();
+    await supervisor.send('first');
+    turn(children[0]!, 150_000);
+    await supervisor.send('second');
+    expect(supervisor.state().restart).toBeDefined();
+    turn(children[1]!, 30_000, OTHER_SESSION);
+    expect(await supervisor.newConversation()).toEqual({ kind: 'ok' });
+    expect(supervisor.state().restart).toBeUndefined();
+  });
+});
+
 describe('streamContextTokens()', () => {
   it('adds input, cache read and cache creation tokens, and has none for a sub-agent’s, a synthetic one, or bad usage', () => {
     const event = (message: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ type: 'assistant', message: { id: 'msg_1', model: 'test-model', ...message }, ...extra });

@@ -60,7 +60,7 @@ export interface ServerFileBody {
   /** A run under `npm run dev`, which never replaces a live CLI run's file. */
   dev?: true;
   /** The context limits that apply (W246), for the plugin's hooks. Absent from a pitwall before W246. */
-  contextLimits?: ContextLimits;
+  contextLimits?: HookContextLimits;
 }
 
 /** A pid kill(pid, 0) can be asked about: a positive integer, never 0 or -1, which mean process groups. */
@@ -118,8 +118,11 @@ export function readServerFile(file: string): ServerFileBody | undefined {
   return { v: 1, url, pid, ...(dev === true ? { dev: true as const } : {}), ...(limits === undefined ? {} : { contextLimits: limits }) };
 }
 
+/** The limits the plugin's hooks read: the supervisor's (W179) is the server's alone, so it isn't written. */
+export type HookContextLimits = Pick<ContextLimits, 'handoff' | 'subagents'>;
+
 /** Both limits when each is isContextLimit(), else undefined. */
-function contextLimitsOf(value: unknown): ContextLimits | undefined {
+function contextLimitsOf(value: unknown): HookContextLimits | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { handoff, subagents } = value as Record<string, unknown>;
   return isContextLimit(handoff) && isContextLimit(subagents) ? { handoff, subagents } : undefined;
@@ -133,7 +136,7 @@ export interface ServerFileOptions {
   /** A run under `npm run dev`. */
   dev: boolean;
   /** The context limits that apply at start (W246); setContextLimits() changes them. */
-  contextLimits?: ContextLimits;
+  contextLimits?: HookContextLimits;
   /** Default process.pid. */
   pid?: number;
   /** Default isAlive(). */
@@ -146,7 +149,7 @@ export interface ServerFileHandle {
   /** The file's path. */
   readonly file: string;
   /** The limits to write from now on (W246): written at once while the file is this run's. */
-  setContextLimits(limits: ContextLimits): void;
+  setContextLimits(limits: HookContextLimits): void;
   /** Stops looking again, and deletes the file if it still names this run. Synchronous, so it can run on exit. Idempotent. */
   close(): void;
 }
@@ -164,7 +167,7 @@ export function claimServerFile(options: ServerFileOptions): ServerFileHandle {
     url: options.url,
     pid,
     ...(options.dev ? { dev: true as const } : {}),
-    ...(options.contextLimits === undefined ? {} : { contextLimits: { ...options.contextLimits } }),
+    ...(options.contextLimits === undefined ? {} : { contextLimits: { handoff: options.contextLimits.handoff, subagents: options.contextLimits.subagents } }),
   };
   const ours = (body: ServerFileBody | undefined) => body !== undefined && body.pid === pid && body.url === options.url;
 

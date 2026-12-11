@@ -762,6 +762,24 @@ const part: Part = {
       await page.waitFor('its PR view', `${PANEL_AS_LAYOUT} && new URLSearchParams(location.search).get('pr') === 'example/demo-app/57'`);
     });
 
+    await t.step('a new conversation pitwall started (W179): the note above the conversation says why, in numbers, and fits', async () => {
+      await t.fresh({ search: '?view=all&supervisor', supervisor: 'idle', supervisorRestart: true });
+      const note = `${SVIEW}.querySelector('.supervisor-restart')`;
+      await page.waitFor('the note', `!!${note}?.textContent`);
+      t.expectEqual(await page.evaluate(`${note}.dataset.supervisorRestart`), 'limit', 'why: the limit');
+      t.expect(
+        await page.evaluate<boolean>(`/^pitwall started a new conversation at .+: the last one had 132K of context, over the supervisor's limit of 100K\\. /.test(${note}.textContent)`),
+        'it says what and why, in numbers',
+        await page.evaluate(`${note}.textContent`),
+      );
+      t.expect(await page.evaluate<boolean>(`(() => { const n = ${note}.getBoundingClientRect(), v = ${SVIEW}.getBoundingClientRect(); return n.height > 0 && n.left >= v.left && n.right <= v.right + 0.5 && ${note}.scrollWidth <= ${note}.clientWidth; })()`), 'it fits the panel, wrapped');
+      t.expectEqual(await page.evaluate(`${note}.nextElementSibling?.textContent?.trim()`), 'Conversation', 'just above the conversation');
+      await t.shot('restart-note');
+      await t.fresh({ search: '?view=all&supervisor', supervisor: 'idle' });
+      await page.waitFor('the panel', `!!${note}`);
+      t.expectEqual(await page.evaluate(`${note}.getBoundingClientRect().height`), 0, 'no room taken without one');
+    });
+
     await t.step('Stop: while it works, Stop stops its turn, and focus goes to the box', async () => {
       await t.fresh({ search: '?view=all&supervisor', supervisor: 'working' });
       await page.waitFor('the working line', `!!${SVIEW}?.querySelector('.working-line')`);

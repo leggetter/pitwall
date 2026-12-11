@@ -119,9 +119,10 @@ export interface ApprovalQueue {
   /**
    * New conversation (W136): forgets what belongs to the conversation that's left, its hand-offs,
    * spawn passes and notes. Cards are left alone: the supervisor refuses a new conversation while
-   * any wait, and denies any that come after, as its process stops.
+   * any wait, and denies any that come after, as its process stops. With `keepHandoffs`, for the new
+   * conversation pitwall starts by itself (W179), the hand-offs stay: the entry keeps Sent and started.
    */
-  forgetConversation(): void;
+  forgetConversation(options?: { keepHandoffs?: boolean }): void;
   /** Changes whenever list() or handoffs() could answer differently. */
   version(): number;
   /** Called when list() may have changed. Returns an unsubscribe function. */
@@ -295,10 +296,10 @@ export function createApprovalQueue(options: ApprovalQueueOptions = {}): Approva
     takeNotes() {
       return notes.splice(0);
     },
-    forgetConversation() {
+    forgetConversation(options) {
       notes.length = 0;
       passes.length = 0;
-      if (done.length === 0) return;
+      if (options?.keepHandoffs === true || done.length === 0) return;
       done.length = 0;
       changed();
     },

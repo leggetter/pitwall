@@ -40,6 +40,7 @@ import {
   type SupervisorApproval,
   type SupervisorDecision,
   type SupervisorHandoff,
+  type SupervisorRestart,
   type SupervisorState,
   type SupervisorStatus,
 } from '../../src/shared/protocol.js';
@@ -320,7 +321,7 @@ function asHandoff(value: unknown): SupervisorHandoff | undefined {
  */
 export function asSupervisorState(value: unknown): SupervisorState | undefined {
   if (!isRecord(value)) return undefined;
-  const { status, sessionId, error, approvals, lastTurnAt, costUsd, handoffs, contextTokens } = value;
+  const { status, sessionId, error, approvals, lastTurnAt, costUsd, handoffs, contextTokens, restart } = value;
   if (typeof status !== 'string' || !(STATUSES as readonly string[]).includes(status)) return undefined;
   const seen = new Set<string>();
   const kept = (Array.isArray(approvals) ? approvals : []).flatMap((each) => {
@@ -338,7 +339,32 @@ export function asSupervisorState(value: unknown): SupervisorState | undefined {
   if (done.length > 0) state.handoffs = done;
   // Its context (W136): a whole number of tokens, or not shown.
   if (typeof contextTokens === 'number' && Number.isSafeInteger(contextTokens) && contextTokens > 0) state.contextTokens = contextTokens;
+  const started = asRestart(restart);
+  if (started !== undefined) state.restart = started;
   return state;
+}
+
+/** Why pitwall started the conversation by itself (W179), or undefined for anything that isn't one. */
+function asRestart(value: unknown): SupervisorRestart | undefined {
+  if (!isRecord(value)) return undefined;
+  const { reason, contextTokens, limit, at } = value;
+  if (reason !== 'limit' && reason !== 'session') return undefined;
+  const whole = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+  if (!whole(contextTokens) || !whole(limit) || !isTime(at)) return undefined;
+  return { reason, contextTokens, limit, at };
+}
+
+/**
+ * The panel's note when pitwall started the conversation shown by itself (W179): what it did, and why,
+ * in numbers, and that the one before is kept. `time` is when, as the page shows a time.
+ */
+export function restartText(restart: SupervisorRestart, time: string): string {
+  const size = formatTokens(restart.contextTokens);
+  const why =
+    restart.reason === 'limit'
+      ? `the last one had ${size} of context, over the supervisor's limit of ${formatTokens(restart.limit)}`
+      : `you asked about a different session, and the last one had ${size} of context, over ${formatTokens(restart.limit)}, half the supervisor's limit`;
+  return `pitwall started a new conversation at ${time}: ${why}. It doesn't remember what was said before. The last conversation's transcript stays on disk. Change the limit in Preferences, Context limits.`;
 }
 
 // --- What it sent and started (W124) ---------------------------------------------------------------
@@ -494,7 +520,7 @@ export function newConversationBlocked(state: SupervisorState): string | undefin
 
 /** The context gauge's info button (W136): what the number is, and what to do about it, for the hand-off limit `limit` (W246). */
 export function supervisorContextInfo(limit: number = CONTEXT_LIMIT_DEFAULT): string {
-  return `The tokens of context its last call carried in this run, from what Claude Code reported: everything the model read again, cached or not. Every message sends all of it again. Flagged over ${formatTokens(limit)}, and in red over ${formatTokens(contextHighOf(limit))}: start a new conversation when you're done with this one.`;
+  return `The tokens of context its last call carried in this run, from what Claude Code reported: everything the model read again, cached or not. Every message sends all of it again. Flagged over ${formatTokens(limit)}, and in red over ${formatTokens(contextHighOf(limit))}: start a new conversation when you're done with this one. pitwall starts one by itself when you send a message past the supervisor's limit (Preferences, Context limits).`;
 }
 
 /** The header's button's status, visually hidden after its name: nothing for idle and off, which show nothing. */

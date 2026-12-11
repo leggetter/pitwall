@@ -147,10 +147,12 @@ describe('parseConfig', () => {
   it('reads "contextLimits" (W246), each a whole number from 50,000 to 1,000,000, and refuses a bad one without quoting it', () => {
     expect(parse('{}').contextLimits).toBeUndefined();
     expect(parse('{ "contextLimits": {} }').contextLimits).toEqual({});
-    const { contextLimits, warnings } = parse('{ "contextLimits": { "handoff": 400000, "subagents": 1000000, "supervisor": 5 } }');
-    expect(contextLimits).toEqual({ handoff: 400_000, subagents: 1_000_000 });
-    expect(warnings).toEqual([`${FILE}: unknown key "contextLimits.supervisor", ignored. A newer pitwall may use it.`]);
-    expect(fails('{ "contextLimits": 400000 }')).toThrow(`${FILE}: "contextLimits" must be an object, such as { "handoff": 400000, "subagents": 400000 }`);
+    const { contextLimits, warnings } = parse('{ "contextLimits": { "handoff": 400000, "subagents": 1000000, "supervisor": 75000, "other": 5 } }');
+    expect(contextLimits).toEqual({ handoff: 400_000, subagents: 1_000_000, supervisor: 75_000 });
+    expect(warnings).toEqual([`${FILE}: unknown key "contextLimits.other", ignored. A newer pitwall may use it.`]);
+    expect(fails('{ "contextLimits": 400000 }')).toThrow(`${FILE}: "contextLimits" must be an object, such as { "handoff": 400000, "subagents": 400000, "supervisor": 100000 }`);
+    // The supervisor's (W179) takes the same range.
+    expect(fails('{ "contextLimits": { "supervisor": 5 } }')).toThrow(`${FILE}: "contextLimits.supervisor" must be a whole number of tokens from 50,000 to 1,000,000`);
     for (const limit of ['49999', '1000001', '400000.5', '"400000"', 'null', '-400000']) {
       expect(fails(`{ "contextLimits": { "handoff": ${limit} } }`)).toThrow(`${FILE}: "contextLimits.handoff" must be a whole number of tokens from 50,000 to 1,000,000, such as 400000`);
     }

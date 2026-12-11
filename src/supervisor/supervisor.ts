@@ -27,6 +27,15 @@
 //               a turn runs, cards or your messages wait for that conversation, or it's held. The
 //               old transcript stays on disk, and its session id stays in sessionIds, so it's never
 //               listed; in later runs its folder hides it, as it hides every supervisor conversation
+//   short       W179: when you send a message while it's idle or off, with nothing of yours queued and
+//               no card waiting, and the conversation's context is over the supervisor's limit
+//               (ContextLimits.supervisor, 100K unless set), or the message asks about a session the
+//               conversation hasn't been about (askedSessionIds()) and its context is over half the
+//               limit, pitwall starts a new conversation first, as New conversation does, and your
+//               message begins it. Sent and started stays; SupervisorState.restart says why. Never
+//               while a turn runs (a message then waits for it, and goes to the same conversation),
+//               while it starts or is held, or while a card waits: a card is a call the running
+//               process holds open, so pitwall keeps the conversation until you answer it
 //   stop        with pitwall: stdin closed, then SIGTERM after a second, then SIGKILL
 //
 // Where:
@@ -71,7 +80,16 @@ import { ConversationCursorError, readConversationPage } from '../index/conversa
 import { runFile } from '../index/exec.js';
 import { isRecord } from '../index/guards.js';
 import { contextTokensOf, defaultConfigDir, encodeProjectDir, isSessionUuid } from '../index/transcripts.js';
-import { MCP_SERVER_NAME, type ConversationPage, type SupervisorState, type WorkChoice } from '../shared/protocol.js';
+import {
+  askedSessionIds,
+  MCP_SERVER_NAME,
+  SUPERVISOR_CONTEXT_LIMIT_DEFAULT,
+  supervisorSessionLimitOf,
+  type ConversationPage,
+  type SupervisorRestart,
+  type SupervisorState,
+  type WorkChoice,
+} from '../shared/protocol.js';
 import { createApprovalQueue, type ApprovalQueue } from './approvals.js';
 import { createSupervisorGate, SUPERVISOR_GATE_DIR_NAME, type SupervisorGate } from './gate.js';
 import { claudeAiServerName, connectorLaunch, connectorOf, type ClaudeAiConnector, type SupervisorConnector } from './connectors.js';
@@ -97,7 +115,7 @@ import {
   supervisorEnvironment,
   supervisorSettings,
 } from './prompt.js';
-import { supervisorStateFile, type SupervisorStateStore } from './state.js';
+import { SUPERVISOR_ABOUT_MAX, supervisorStateFile, type SupervisorRecord, type SupervisorStateStore } from './state.js';
 
 /**
  * The MCP config file's name in the supervisor's folder: one per pitwall process, by its pid, so two
@@ -248,6 +266,8 @@ export interface SupervisorOptions {
   configDir?: string;
   /** Default SUPERVISOR_PROMPT_VERSION. */
   promptVersion?: number;
+  /** The supervisor's context limit (W179), read at each message you send. Default SUPERVISOR_CONTEXT_LIMIT_DEFAULT. */
+  contextLimit?: () => number;
   /** How long a new process has to answer the initialize request before it's taken as reading stdin anyway. Default 15 seconds. */
   readyMs?: number;
   /** Messages that can wait behind a running turn. Default 5. */
@@ -356,6 +376,7 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
   const configDir = options.configDir ?? defaultConfigDir();
   const promptVersion = options.promptVersion ?? SUPERVISOR_PROMPT_VERSION;
   const readyMs = options.readyMs ?? 15_000;
+  const contextLimit = options.contextLimit ?? (() => SUPERVISOR_CONTEXT_LIMIT_DEFAULT);
   const maxQueue = Math.max(1, options.maxQueue ?? 5);
   const now = options.now ?? Date.now;
   const randomId = options.randomId ?? (() => randomBytes(8).toString('hex'));
@@ -384,6 +405,12 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
   let costUsd: number | undefined;
   /** The tokens of context its newest call carried, in this run (W136). */
   let contextTokens: number | undefined;
+  /** The sessions you asked it about in this conversation (W179), as the state file keeps them. */
+  let about = new Set<string>();
+  /** Why pitwall started the conversation shown by itself (W179), until the next such start or New conversation. */
+  let restart: SupervisorRestart | undefined;
+  /** The context last written to the state file, so a turn's end writes only a change. */
+  let savedTokens: number | undefined;
   /** Conversations New conversation left in this run (W136): never resumed again, even if the state file couldn't be removed. */
   const left = new Set<string>();
   let versionOk = false;
@@ -393,8 +420,11 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
   const dirs = new Set<string>([path.resolve(dir), path.resolve(sessionDir)]);
   addRealpath(dir);
   addRealpath(sessionDir);
-  const remembered = store.read()?.sessionId;
+  const rememberedRecord = store.read();
+  const remembered = rememberedRecord?.sessionId;
   if (remembered !== undefined) sessionIds.add(remembered);
+  if (rememberedRecord?.about !== undefined) about = new Set(rememberedRecord.about);
+  savedTokens = rememberedRecord?.contextTokens;
   /** Transcripts found, by session id. */
   const transcripts = new Map<string, string>();
   const stats: SupervisorStats = { starts: 0, turns: 0, toolCalls: {} };
@@ -439,6 +469,7 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
     const handoffs = approvals.handoffs();
     if (handoffs.length > 0) result.handoffs = handoffs;
     if (contextTokens !== undefined) result.contextTokens = contextTokens;
+    if (restart !== undefined) result.restart = { ...restart };
     return result;
   }
 
@@ -509,6 +540,8 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
     if (resume === undefined) {
       contextTokens = undefined;
       lastTurnAt = undefined;
+      about = new Set();
+      savedTokens = undefined;
     }
     if (resume !== undefined) {
       const holder = await holderOf(resume);
@@ -704,6 +737,100 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
     const row = listed.rows.find((each) => each.sessionId === id && each.pid !== undefined && !pids.has(each.pid));
     if (row === undefined) return undefined;
     return heldError(row.kind === 'background' ? row.shortId : undefined, row.kind, row.name);
+  }
+
+  // ---------------------------------------------------------------- keeping it short (W179)
+
+  /** The state file's record for the conversation, with what pitwall knows now of its size and subjects. */
+  function saveRecord(): void {
+    if (sessionId === undefined) return;
+    const record: SupervisorRecord = { sessionId, promptVersion };
+    if (contextTokens !== undefined) record.contextTokens = contextTokens;
+    if (about.size > 0) record.about = [...about].slice(-SUPERVISOR_ABOUT_MAX);
+    if (store.write(record)) savedTokens = contextTokens;
+  }
+
+  /**
+   * The conversation's context as far as pitwall knows: its newest call's in this run, else the state
+   * file's, for the conversation the next start would resume. Undefined when it isn't known.
+   */
+  function knownTokens(): number | undefined {
+    if (contextTokens !== undefined) return contextTokens;
+    if (sessionId !== undefined) return undefined;
+    const record = store.read();
+    if (record === undefined || left.has(record.sessionId) || record.promptVersion !== promptVersion) return undefined;
+    return record.contextTokens;
+  }
+
+  /**
+   * Whether the message `text` should begin a new conversation (W179), and why; undefined to keep this
+   * one. Only while nothing belongs to this conversation still: no turn running or starting, nothing
+   * of yours queued, no card waiting, and not held (newConversationRefusal()).
+   */
+  function shortenFor(text: string): SupervisorRestart | undefined {
+    const tokens = knownTokens();
+    if (tokens === undefined) return undefined;
+    const limit = contextLimit();
+    const asked = askedSessionIds(text);
+    const other = about.size > 0 && asked.some((id) => !about.has(id));
+    const reason = tokens > limit ? 'limit' : other && tokens > supervisorSessionLimitOf(limit) ? 'session' : undefined;
+    if (reason === undefined) return undefined;
+    if (queue.length > 0) return undefined;
+    const refusal = newConversationRefusal();
+    if (refusal !== undefined) {
+      // A card waiting holds a call open in the running process, so the conversation stays until you answer it.
+      if (approvals.list().length > 0) log(`its context is over its limit, but a draft waits for you, so pitwall keeps this conversation until you answer it.`);
+      return undefined;
+    }
+    return { reason, contextTokens: tokens, limit: reason === 'limit' ? limit : supervisorSessionLimitOf(limit), at: new Date(now()).toISOString() };
+  }
+
+  /**
+   * Leaves the conversation on file and in the snapshot, all at once (W136, W179), so a message or Start
+   * that comes while the process goes begins a new one. `keepHandoffs` for pitwall's own new conversation
+   * (W179), which keeps Sent and started. The queue is the caller's.
+   */
+  function leaveConversation(keepHandoffs: boolean): void {
+    const leaving = sessionId ?? store.read()?.sessionId;
+    if (leaving !== undefined) {
+      left.add(leaving);
+      // Kept, so the old conversation is never listed as a session in this run (isOwn()).
+      sessionIds.add(leaving);
+    }
+    store.clear();
+    // What the snapshot carries of the conversation that's left, field by field:
+    //   sessionId      that conversation's: gone, until the new one's first turn names its own
+    //   lastTurnAt     that conversation's newest turn, "Last turn 4m ago": gone with it
+    //   contextTokens  that conversation's size: unknown until the new one's first call
+    //   about          the sessions you asked it about (W179): that conversation's
+    //   handoffs       what you approved from its drafts: its "Sent and started" list goes with New
+    //                  conversation, since the new conversation proposed none of it; the sessions stay
+    //                  in the list. pitwall's own new conversation keeps it (W179's entry)
+    //   notes          what pitwall would tell it before your next message, such as what an Edit
+    //                  sent, or that a turn reached its limit: about that conversation, so dropped
+    //   problem        a failure, such as a resume that couldn't start: about that conversation,
+    //                  or a start the next one tries again anyway. 'held' was refused before this
+    //   costUsd        "$x this run" is this pitwall run's, every conversation in it: kept
+    sessionId = undefined;
+    lastTurnAt = undefined;
+    contextTokens = undefined;
+    savedTokens = undefined;
+    about = new Set();
+    approvals.forgetConversation({ keepHandoffs });
+    problem = undefined;
+  }
+
+  /** Stops the process the conversation left ran in, if any: SIGTERM, then SIGKILL after 2 seconds. */
+  async function stopLeft(): Promise<void> {
+    probeAbort?.abort();
+    const p = proc;
+    if (p !== undefined && !p.exited) {
+      stopProcess(p);
+      if (!(await exitedWithin(p, 2000))) {
+        p.child.kill('SIGKILL');
+        await exitedWithin(p, 1000);
+      }
+    }
   }
 
   /** Why New conversation can't run now, in pitwall's words, or undefined when it can (W136). */
@@ -1055,7 +1182,7 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
     if (typeof id === 'string' && isSessionUuid(id) && id !== sessionId && !p.stopping && !left.has(id)) {
       sessionId = id;
       sessionIds.add(id);
-      store.write({ sessionId: id, promptVersion });
+      saveRecord();
     }
     changed();
   }
@@ -1075,6 +1202,8 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
     }
     // A model Claude Code refused (W119): every turn would fail the same way, so it stops, saying which setting to change.
     if (event.is_error === true && typeof event.result === 'string' && isModelRejection(event.result)) return trip(p, modelRejectedMessage('supervisor'));
+    // Its size, for the next run's first message (W179): written when it changed.
+    if (contextTokens !== savedTokens && !p.stopping) saveRecord();
     changed();
     pump();
   }
@@ -1146,13 +1275,37 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
     async send(text) {
       if (closed) return { kind: 'closed' };
       if (queue.length >= maxQueue) return { kind: 'busy' };
+      // A long conversation, or one about another session: this message begins a new one (W179).
+      const shorter = shortenFor(text);
+      if (shorter !== undefined) {
+        leaveConversation(true);
+        restart = shorter;
+        approvals.note(restartNote(shorter));
+        log(
+          shorter.reason === 'limit'
+            ? `its context was over its limit of ${shorter.limit} tokens, so pitwall started a new conversation. The one it left stays on disk.`
+            : `you asked about a session its conversation wasn't about, over ${shorter.limit} tokens of context, so pitwall started a new conversation. The one it left stays on disk.`,
+        );
+        changed();
+      }
       const entry: Queued = { text };
       queue.push(entry);
+      if (shorter !== undefined) await stopLeft();
       const outcome = await ensureRunning();
       if (outcome.kind !== 'ok') {
         const at = queue.indexOf(entry);
         if (at !== -1) queue.splice(at, 1);
         return outcome;
+      }
+      // The sessions it's now about, for the next message's check (W179).
+      const asked = askedSessionIds(text);
+      if (asked.some((id) => !about.has(id))) {
+        for (const id of asked) {
+          about.delete(id);
+          about.add(id);
+        }
+        while (about.size > SUPERVISOR_ABOUT_MAX) about.delete(about.values().next().value as string);
+        saveRecord();
       }
       pump();
       return { kind: 'ok' };
@@ -1169,43 +1322,15 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
       if (refusal !== undefined) return { kind: 'refused', error: refusal };
       // Forgotten first, all at once, so a message or Start that comes while the process goes
       // starts a new conversation rather than resuming this one.
-      const leaving = sessionId ?? store.read()?.sessionId;
-      if (leaving !== undefined) {
-        left.add(leaving);
-        // Kept, so the old conversation is never listed as a session in this run (isOwn()).
-        sessionIds.add(leaving);
-      }
-      store.clear();
-      // What the snapshot carries of the conversation that's left, field by field:
-      //   sessionId      that conversation's: gone, until the new one's first turn names its own
-      //   lastTurnAt     that conversation's newest turn, "Last turn 4m ago": gone with it
-      //   contextTokens  that conversation's size: unknown until the new one's first call
-      //   handoffs       what you approved from its drafts: its "Sent and started" list goes, since
-      //                  the new conversation proposed none of it; the sessions stay in the list
-      //   notes          what pitwall would tell it before your next message, such as what an Edit
-      //                  sent, or that a turn reached its limit: about that conversation, so dropped
-      //   problem        a failure, such as a resume that couldn't start: about that conversation,
-      //                  or a start the next one tries again anyway. 'held' was refused above
-      //   costUsd        "$x this run" is this pitwall run's, every conversation in it: kept
-      sessionId = undefined;
-      lastTurnAt = undefined;
-      contextTokens = undefined;
-      approvals.forgetConversation();
-      problem = undefined;
+      leaveConversation(false);
+      // Yours, so pitwall's note of why it started one by itself (W179) goes too.
+      restart = undefined;
       //   queue          your messages waiting, written to that conversation: dropped, as the
       //                  confirmation says, rather than sent to a new one without what they answer
       if (queue.length > 0) log(`${queue.length} queued ${queue.length === 1 ? 'message was' : 'messages were'} dropped with the conversation.`);
       queue.length = 0;
       changed();
-      probeAbort?.abort();
-      const p = proc;
-      if (p !== undefined && !p.exited) {
-        stopProcess(p);
-        if (!(await exitedWithin(p, 2000))) {
-          p.child.kill('SIGKILL');
-          await exitedWithin(p, 1000);
-        }
-      }
+      await stopLeft();
       log('you started a new conversation: the next message or Start begins it. The one you left stays on disk.');
       return closed ? { kind: 'closed' } : { kind: 'ok' };
     },
@@ -1296,6 +1421,18 @@ export function createSupervisor(options: SupervisorOptions = {}): Supervisor {
  * Anything else in system/init's `tools` stops the supervisor.
  */
 export const TOLERATED_TOOLS: ReadonlySet<string> = new Set<string>();
+
+/**
+ * What pitwall tells the supervisor before the first message of a conversation it started by itself
+ * (W179), so it doesn't answer as if it remembered the one before.
+ */
+export function restartNote(restart: SupervisorRestart): string {
+  const why =
+    restart.reason === 'limit'
+      ? `the last one's context passed pitwall's limit for it`
+      : `the user asked about a session the last one wasn't about, and its context passed half pitwall's limit`;
+  return `this is a new conversation, which pitwall started because ${why}, so you don't have what was said there. If the user refers to it, say so and ask for what you need.`;
+}
 
 /**
  * Your message with pitwall's notes before it, each on a line of its own in brackets, so the

@@ -1940,21 +1940,27 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
       const read = await get(port, CONTEXT_LIMITS_PATH, { authorization: `Bearer ${started.apiKey}`, origin: origin(port) });
       expect(read.status).toBe(200);
       expect(read.headers['cache-control']).toBe('no-store');
-      expect(read.json).toEqual({ builtIn: { handoff: 200_000, subagents: 200_000 }, config: { subagents: 300_000 }, overrides: {}, effective: { handoff: 200_000, subagents: 300_000 }, configFile: '/home/example/.pitwall/config.json' });
+      expect(read.json).toEqual({ builtIn: { handoff: 200_000, subagents: 200_000, supervisor: 100_000 }, config: { subagents: 300_000 }, overrides: {}, effective: { handoff: 200_000, subagents: 300_000, supervisor: 100_000 }, configFile: '/home/example/.pitwall/config.json' });
       const write = await postAsPage(started, CONTEXT_LIMITS_PATH, { overrides: { handoff: 400_000 } });
       expect(write.status).toBe(200);
-      expect(write.json).toMatchObject({ overrides: { handoff: 400_000 }, effective: { handoff: 400_000, subagents: 300_000 } });
-      expect(heard).toEqual([{ handoff: 400_000, subagents: 300_000 }]);
+      expect(write.json).toMatchObject({ overrides: { handoff: 400_000 }, effective: { handoff: 400_000, subagents: 300_000, supervisor: 100_000 } });
+      expect(heard).toEqual([{ handoff: 400_000, subagents: 300_000, supervisor: 100_000 }]);
       for (const overrides of [{ handoff: 10 }, { handoff: 2_000_000 }, { handoff: '400000' }, { handoff: 400_000.5 }, { other: 1 }, []]) {
         const refused = await postAsPage(started, CONTEXT_LIMITS_PATH, { overrides });
         expect(refused.status, JSON.stringify(overrides)).toBe(400);
         expect((refused.json as { error: string }).error).not.toContain('2000000');
       }
       expect((await postAsPage(started, CONTEXT_LIMITS_PATH, { limits: {} })).status).toBe(400);
-      expect(limits.limits()).toEqual({ handoff: 400_000, subagents: 300_000 });
+      expect(limits.limits()).toEqual({ handoff: 400_000, subagents: 300_000, supervisor: 100_000 });
+      // The supervisor's (W179) is one more limit, and tells subscribers too.
+      const supervisor = await postAsPage(started, CONTEXT_LIMITS_PATH, { overrides: { handoff: 400_000, supervisor: 75_000 } });
+      expect(supervisor.json).toMatchObject({ effective: { handoff: 400_000, subagents: 300_000, supervisor: 75_000 } });
+      expect(heard).toHaveLength(2);
+      await postAsPage(started, CONTEXT_LIMITS_PATH, { overrides: { handoff: 400_000 } });
+      expect(heard).toHaveLength(3);
       // The same answer again tells no one.
       await postAsPage(started, CONTEXT_LIMITS_PATH, { overrides: { handoff: 400_000 } });
-      expect(heard).toHaveLength(1);
+      expect(heard).toHaveLength(3);
     });
 
     it("POST needs the apiKey, this server's Origin and Host; GET the token or the apiKey", async () => {

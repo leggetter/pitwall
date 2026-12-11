@@ -11,10 +11,10 @@ const API_KEY = 'k'.repeat(43);
 const pathOf = (url: string) => new URL(url, 'http://127.0.0.1').pathname;
 
 const SETTINGS: ContextLimitSettings = {
-  builtIn: { handoff: 200_000, subagents: 200_000 },
+  builtIn: { handoff: 200_000, subagents: 200_000, supervisor: 100_000 },
   config: { subagents: 350_000 },
   overrides: {},
-  effective: { handoff: 200_000, subagents: 350_000 },
+  effective: { handoff: 200_000, subagents: 350_000, supervisor: 100_000 },
   configFile: '/home/example/.pitwall/config.json',
 };
 
@@ -55,6 +55,15 @@ describe('Context limits (W246)', () => {
     // The config file's value is offered too, in order.
     expect([...selectIn(subagents).options].map((option) => option.value)).toContain('350000');
     expect(within(sessions).queryByRole('button', { name: contextLimitResetText('handoff') })).toBeNull();
+  });
+
+  it('shows the supervisor’s limit (W179) with its lower one for another session, and smaller choices', async () => {
+    await renderTab(fakeServer());
+    const supervisor = rowOf('Supervisor');
+    expect(selectIn(supervisor).options[0]?.textContent).toBe("Default: 100K, 50K for another session (pitwall's own)");
+    const values = [...selectIn(supervisor).options].map((option) => option.value);
+    expect(values.slice(1, 3)).toEqual(['50000', '75000']);
+    expect(values).not.toContain('1000000');
   });
 
   it('sends the whole set of overrides on a change, and Reset takes one back out', async () => {

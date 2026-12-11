@@ -35,7 +35,7 @@ import { needsAttention } from '../sessions.js';
 import { ApiContext } from '../api.js';
 import type { WorkingLineState } from '../working.js';
 import { getSupervisorConversation } from '../conversation.js';
-import { plainText } from '../format.js';
+import { clockTime, plainText } from '../format.js';
 import {
   type AskSeed,
   COST_HINT,
@@ -44,6 +44,7 @@ import {
   NEW_CONVERSATION_CONFIRM,
   NEW_CONVERSATION_DONE,
   NEW_CONVERSATION_LABEL,
+  restartText,
   newConversationBlocked,
   newSupervisorConversation,
   supervisorContextInfo,
@@ -415,6 +416,11 @@ export function SupervisorPanel({ state, onClose, layout = 'overlay', compact = 
           )}
         </div>
       )}
+
+      {/* W179: pitwall started this conversation by itself. A status, so a switch while the panel is open is read out. */}
+      <p className="supervisor-note supervisor-restart" role="status" data-supervisor-restart={state.restart?.reason}>
+        {state.restart !== undefined ? restartText(state.restart, clockTime(state.restart.at) ?? 'just now') : null}
+      </p>
 
       <h3 className="visually-hidden" id={ids.conversation}>
         Conversation
