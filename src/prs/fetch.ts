@@ -543,9 +543,9 @@ export type LinkedResult = { ok: true; prs: PullRequestSummary[]; closed: PullRe
 /**
  * PRs a waiting session links that no search lists, read by number (W255): one gh call for all of
  * them, at most PRS_LINKED_MAX (linkedRefs()), in a directory of pitwall's own as the searches run,
- * within PRS_FETCH_TIMEOUT_MS. A PR GitHub doesn't return, deleted or out of your reach, is left out.
- * One that can't be read fails the read, as gh exits non-zero when any alias errs: the poller then
- * keeps the last good ones. Never throws.
+ * within PRS_FETCH_TIMEOUT_MS. A PR GitHub doesn't return, deleted or out of your reach, is left out,
+ * also when gh exits 1 because its alias errs: gh still prints the others in `data`, and they are
+ * kept. A read with no usable answer fails, and the poller then keeps the last good ones. Never throws.
  */
 export async function fetchLinkedPullRequests(given: readonly PullRequestRef[], options: FetchOptions): Promise<LinkedResult> {
   const refs = linkedRefs(given);
@@ -559,6 +559,12 @@ export async function fetchLinkedPullRequests(given: readonly PullRequestRef[], 
   try {
     stdout = await options.runFile(options.ghBin ?? 'gh', linkedGhArgs(refs), { cwd, timeoutMs: options.timeoutMs ?? PRS_FETCH_TIMEOUT_MS, env, maxStdoutBytes: PRS_PAGE_MAX_BYTES });
   } catch (error) {
+    // gh exits 1 when any alias errs, a PR out of reach for one, and still prints the others in
+    // `data`, the failed one null: those are kept, so one bad link doesn't turn the read off.
+    if (error instanceof RunError && error.reason === 'exit' && error.exitCode === 1 && error.stdout !== undefined) {
+      const partial = parseLinkedResponse(error.stdout, refs);
+      if (partial !== undefined) return partial;
+    }
     const failed = failure(error);
     return failed.ok ? { ok: false, reason: 'error', error: FETCH_ERRORS.unreadable } : failed;
   }

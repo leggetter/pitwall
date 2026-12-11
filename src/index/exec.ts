@@ -37,13 +37,26 @@ export type RunFile = (file: string, args: readonly string[], options: RunOption
 export type RunErrorReason = 'not-found' | 'timeout' | 'exit' | 'signal' | 'too-large' | 'spawn' | 'aborted';
 
 export class RunError extends Error {
+  /**
+   * What the program printed on stdout before a non-zero exit, for the
+   * `exit` reason only, within the same size bound as a success. Some
+   * programs print a usable answer and still exit non-zero: `gh api graphql`
+   * exits 1 when any part of a query errors but prints the rest (W255).
+   * Not enumerable, so logging or inspecting the error never prints it.
+   */
+  declare readonly stdout?: string;
+
   constructor(
     readonly reason: RunErrorReason,
     message: string,
     readonly exitCode?: number,
+    stdout?: string,
   ) {
     super(message);
     this.name = 'RunError';
+    if (stdout !== undefined) {
+      Object.defineProperty(this, 'stdout', { value: stdout, enumerable: false, writable: false });
+    }
   }
 }
 
@@ -382,7 +395,9 @@ export const runFile: RunFile = (file, args, options) =>
 
     child.on('close', (code, signal) => {
       if (code === 0) settleBy(undefined, Buffer.concat(chunks).toString('utf8'));
-      else if (code !== null) settleBy(new RunError('exit', `exited with code ${code}`, code));
+      else if (code !== null) {
+        settleBy(new RunError('exit', `exited with code ${code}`, code, Buffer.concat(chunks).toString('utf8')));
+      }
       else settleBy(new RunError('signal', `was killed by ${signal ?? 'a signal'}`));
     });
   });

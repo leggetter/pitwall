@@ -191,8 +191,10 @@ function createUnplacedPoller(options: PrPollerOptions): PrSource {
     ((refs: readonly PullRequestRef[]) => fetchLinkedPullRequests(refs, { runFile, monotonicNow, ...(options.ghBin === undefined ? {} : { ghBin: options.ghBin }) }));
 
   /**
-   * W255: the PRs the recap engine asks for that `listed` doesn't have, read by number, or the last
-   * good ones with `asked` moved on when the read fails, or undefined when none is asked. Never throws.
+   * W255: the PRs the recap engine asks for that `listed`, this poll's search results, doesn't have,
+   * read by number; or the last good read, `asked` included, when the read fails, so a PR never read
+   * doesn't count as read (the engine takes a newly asked PR as what the recap saw); or undefined when
+   * none is asked. Never throws.
    */
   const readLinked = async (listed: readonly PullRequestSummary[], previous: LinkedPullRequests | undefined): Promise<LinkedPullRequests | undefined> => {
     let wanted: readonly PullRequestRef[];
@@ -211,7 +213,7 @@ function createUnplacedPoller(options: PrPollerOptions): PrSource {
     } catch {
       result = { ok: false, reason: 'error', error: 'unreadable' };
     }
-    if (!result.ok) return { fetchedAt: previous?.fetchedAt ?? new Date(now()).toISOString(), prs: previous?.prs ?? [], closed: previous?.closed ?? [], asked };
+    if (!result.ok) return { fetchedAt: previous?.fetchedAt ?? new Date(now()).toISOString(), prs: previous?.prs ?? [], closed: previous?.closed ?? [], asked: previous?.asked ?? [] };
     return { fetchedAt: new Date(now()).toISOString(), prs: result.prs, closed: result.closed, asked };
   };
 

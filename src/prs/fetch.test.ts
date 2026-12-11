@@ -735,6 +735,28 @@ describe('a read by number of PRs a waiting session links (W255)', () => {
     });
   });
 
+  it('keeps the PRs gh printed when it exits 1 because one alias erred, and fails on exit 1 with no data', async () => {
+    const printed = answer({ pr0: theirs(7), pr1: { pullRequest: null } });
+    const withErrors = JSON.stringify({ ...JSON.parse(printed), errors: [{ type: 'NOT_FOUND', path: ['pr1', 'pullRequest'], message: 'Could not resolve to a PullRequest with the number of 8.' }] });
+    const partial: RunFile = async () => {
+      throw new RunError('exit', 'exited with code 1', 1, withErrors);
+    };
+    const refs = [{ repo: 'example/other-app', number: 7 }, { repo: 'example/other-app', number: 8 }];
+    expect(await fetchLinkedPullRequests(refs, { runFile: partial })).toEqual({
+      ok: true,
+      prs: [expect.objectContaining({ repo: 'example/other-app', number: 7 })],
+      closed: [],
+    });
+    const noData: RunFile = async () => {
+      throw new RunError('exit', 'exited with code 1', 1, JSON.stringify({ data: null, errors: [{ message: 'boom' }] }));
+    };
+    expect(await fetchLinkedPullRequests(refs, { runFile: noData })).toMatchObject({ ok: false, reason: 'error' });
+    const auth: RunFile = async () => {
+      throw new RunError('exit', 'exited with code 4', 4, withErrors);
+    };
+    expect(await fetchLinkedPullRequests(refs, { runFile: auth })).toMatchObject({ ok: false, reason: 'gh-auth' });
+  });
+
   it('makes no call with nothing to read, and fails soft when gh fails', async () => {
     let called = 0;
     const failing: RunFile = async () => {

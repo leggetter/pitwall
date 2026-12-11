@@ -2119,8 +2119,8 @@ export interface PullRequestRef {
 /**
  * The PRs read by number (W255): the open ones, each a PullRequestSummary whose relation is 'authored'
  * when you opened it and 'mentioned' otherwise, and the merged or closed ones. After a read fails, the
- * last good PRs stay. `asked` is every ref the latest read asked for, as `owner/name#12`, whether it
- * worked or not, so the recaps can tell a PR not read yet from one read.
+ * last good PRs stay, with the `asked` of that read. `asked` is every ref the latest good read asked
+ * for, as `owner/name#12`, so the recaps can tell a PR not read yet from one read.
  */
 export interface LinkedPullRequests {
   fetchedAt: string;

@@ -508,4 +508,44 @@ describe('createPrPoller: PRs a waiting session links, read by number (W255)', (
     expect(poller.latest().linked).toEqual(good);
     poller.stop();
   });
+
+  it("keeps the last good read's asked when a read fails, so a PR never read doesn't count as read", async () => {
+    let wanted = [{ repo: 'example/other-app', number: 7 }];
+    const clock = fakeClock();
+    const fetch = fakeFetch();
+    const poller = createPrPoller({
+      fetch: fetch.fetch,
+      now: clock.now,
+      monotonicNow: clock.monotonic,
+      timers: clock.timers,
+      linked: () => wanted,
+      // The first read works; the read that adds #8 fails.
+      fetchLinked: async (refs) => (refs.length === 1 ? { ok: true, prs: [theirs], closed: [] } : { ok: false, reason: 'error', error: 'x' }),
+    });
+    poller.start();
+    await fetch.finish(fetched([mine]));
+    await flush();
+    expect(poller.latest().linked?.asked).toEqual(['example/other-app#7']);
+    wanted = [{ repo: 'example/other-app', number: 7 }, { repo: 'example/other-app', number: 8 }];
+    clock.advance(PRS_POLL_INTERVAL_MS);
+    await fetch.finish(fetched([mine]));
+    await flush();
+    expect(poller.latest().linked).toMatchObject({ prs: [theirs], asked: ['example/other-app#7'] });
+    poller.stop();
+  });
+
+  it('reads a PR by number in the poll where it drops out of a search', async () => {
+    const reviewMe = parsePullRequest(prNode({ repo: 'example/other-app', number: 7 }), 'review-requested')!;
+    const { clock, fetch, poller, reads } = linkedSetup([{ repo: 'example/other-app', number: 7 }], [{ ok: true, prs: [theirs], closed: [] }]);
+    poller.start();
+    await fetch.finish(fetched([mine, reviewMe]));
+    await flush();
+    expect(reads).toEqual([]);
+    clock.advance(PRS_POLL_INTERVAL_MS);
+    await fetch.finish(fetched([mine]));
+    await flush();
+    expect(reads).toEqual([[{ repo: 'example/other-app', number: 7 }]]);
+    expect(poller.latest()).toMatchObject({ prs: [mine], linked: { prs: [theirs], asked: ['example/other-app#7'] } });
+    poller.stop();
+  });
 });

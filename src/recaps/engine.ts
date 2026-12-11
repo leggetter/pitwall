@@ -188,8 +188,10 @@ export interface RecapEngine {
   /** Called when a recap lands, a call fails or the day turns. Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void;
   /**
-   * The PRs that sessions waiting on someone else link and no search lists (W255, input.ts
-   * unlistedLinks()), for the PR poller to read by number. Empty before start() and with no PR list. Never throws.
+   * The PRs that sessions waiting on someone else link (W255): each one's strong links with a
+   * number (input.ts unlistedLinks(), without a list), for the PR poller to read by number those its
+   * fresh searches don't list. Not filtered against the previous poll's list, so a PR that drops out
+   * of a search is read by number in the same poll. Empty before start() and with no PR list. Never throws.
    */
   linkedPrs(): PullRequestRef[];
   /** Stops scheduling, drops what's queued and stops running calls. Resolves within about 3 seconds. */
@@ -1177,7 +1179,8 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
           const recap = recaps.get(session.sessionId);
           // Only a wait on a person (W255): a wait on CI of a PR that isn't yours isn't in its key (W243's review).
           if (recap?.waitingOn !== 'someone else' || !waitsOnItsPrs(session, recap)) continue;
-          refs.push(...unlistedLinks(session.prLinks, list));
+          // Without the list: the poller filters against this poll's searches (W255's review).
+          refs.push(...unlistedLinks(session.prLinks, undefined));
         }
         return refs;
       } catch {

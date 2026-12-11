@@ -1936,9 +1936,9 @@ describe("a wait on a PR's author ends when they push or reply (W255)", () => {
   it('asks the poller for the PR while the session waits on someone else, and not once it waits on you', async () => {
     const { h, a } = await waitingSession();
     expect(h.engine.linkedPrs()).toEqual([{ repo: 'example/other-app', number: 7 }]);
-    // Once a search lists it, it isn't read by number.
+    // Still asked for once a search lists it: the poller leaves out what its fresh searches list.
     await h.setPrs([theirs({ commits: false, comments: false })], SURE);
-    expect(h.engine.linkedPrs()).toEqual([]);
+    expect(h.engine.linkedPrs()).toEqual([{ repo: 'example/other-app', number: 7 }]);
     await h.setPrs([], linked([theirs({ commits: true, comments: false })]));
     await h.poll([a]);
     await h.reply(h.calls.at(-1), envelope(answer({ ...waiting, todos: [{ text: 'Read what the author pushed to #7', owner: 'you' }], waitingOn: 'you' })));
@@ -1961,6 +1961,23 @@ describe("a wait on a PR's author ends when they push or reply (W255)", () => {
     await h.setPrs([], linked([theirs({ commits: true, comments: false })]));
     await h.poll([a]);
     expect(h.calls).toHaveLength(2);
+  });
+
+  it('asks for a listed PR too, so when it drops out of the review-requested search it is read in the same poll, with no PR-only update', async () => {
+    const h = harness();
+    h.start();
+    const a = h.add('a', { prLinks: LINKED_7 });
+    const listed = pullRequest({ url: 'https://github.com/example/other-app/pull/7', repo: 'example/other-app', repoLabel: 'example/other-app', number: 7, draft: false, relation: 'review-requested', review: 'changes-requested' });
+    await h.setPrs([listed], SURE);
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    await h.reply(h.calls[0], envelope(waiting));
+    // Listed now, but the poller filters against its own fresh searches, not this list.
+    expect(h.engine.linkedPrs()).toEqual([{ repo: 'example/other-app', number: 7 }]);
+    // The next poll: out of the search, read by number, the same state.
+    await h.setPrs([], linked([theirs({ commits: false, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
   });
 
   it('makes no call when a read by number fails and keeps what it had', async () => {
