@@ -93,13 +93,16 @@ describe('treeOf()', () => {
   });
 });
 
-/** A lineage stand-in: successors by hand, and its listeners. */
-function fakeLineage(successors: Record<string, string> = {}) {
+/** A lineage stand-in: successors by hand, each a `clear` unless `continues` names it, and its listeners. */
+function fakeLineage(successors: Record<string, string> = {}, continues: readonly string[] = []) {
   const listeners = new Set<() => void>();
+  // As LineageStore does (W259): a `continue` out of a session that still runs isn't followed.
+  const next = (id: string, running?: (id: string) => boolean): string | undefined => (continues.includes(id) && running?.(id) === true ? undefined : successors[id]);
   return {
     successors,
     linksOf: (id: string): SessionLineageLinks => (successors[id] === undefined ? {} : { to: successors[id] }),
-    soleSuccessorOf: (id: string): string | undefined => successors[id],
+    successorOf: (id: string, options: { running?: (id: string) => boolean } = {}): string | undefined => next(id, options.running),
+    soleSuccessorOf: (id: string, options: { running?: (id: string) => boolean } = {}): string | undefined => next(id, options.running),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -541,7 +544,7 @@ describe('LeadStore', () => {
         expect(store.reportTarget(B)).toBe(D);
         expect(store.trustedLead(A)).toBe(D);
         // Two claim A: the lineage stand-in answers none, as LineageStore.soleSuccessorOf() does.
-        const two = { ...fakeLineage(), linksOf: () => ({}), soleSuccessorOf: () => undefined };
+        const two = { ...fakeLineage(), linksOf: () => ({}), successorOf: () => undefined, soleSuccessorOf: () => undefined };
         const split = new LeadStore({ now, lineage: two, readDerived: none, readReport: noReport });
         split.mark(A, true);
         split.link(B, A, 'reported');
@@ -579,6 +582,81 @@ describe('LeadStore', () => {
       expect(store.expectWorker('00000000', A)).toBe(true);
       clock += WORKER_WAIT_MS;
       expect(store.expectWorker('ffffffff', A)).toBe(true);
+    });
+  });
+
+  describe('a session and the one that continued it while it still runs (W259)', () => {
+    /** A continued by B, by W168's card: a real lineage line. */
+    const continued = () => {
+      const lineage = new LineageStore({ now });
+      lineage.record({ from: A, to: B, how: 'continue' });
+      return new LeadStore({ readReport: noReport, now, lineage, readDerived: none });
+    };
+
+    it('lets A report to B while both run, and A reads as B again once it ends', async () => {
+      const store = continued();
+      expect(store.mark(B, true)).toEqual({ ok: true });
+      // Both running: two sessions, so A can report to B, in both trees.
+      let s = byId(store.decorate(snapshotOf(session(A), session(B))));
+      expect(store.link(A, B, 'reported')).toEqual({ ok: true });
+      s = byId(store.decorate(snapshotOf(session(A), session(B))));
+      expect(s.get(A)?.workerOf).toEqual({ lead: B, how: 'reported' });
+      expect(s.get(B)?.lead).toEqual({ workers: [A], marked: true, trusted: true });
+      expect(store.reportTarget(A)).toBe(B);
+      // A ends: the chain joins, A's link to B is dropped from the tree (B can't be its own worker), and B stays a lead.
+      s = byId(store.decorate(snapshotOf(session(A, { alive: false, finished: true, pid: undefined }), session(B))));
+      expect(s.get(A)?.workerOf).toBeUndefined();
+      expect(store.tree().leadOf.size).toBe(0);
+      expect(store.reportTarget(A)).toBeUndefined();
+      expect(s.get(B)?.lead).toEqual({ workers: [], marked: true, trusted: true });
+      await settle();
+    });
+
+    it('still refuses A reporting to B once A has ended, or isn’t listed', () => {
+      const store = continued();
+      store.mark(B, true);
+      store.decorate(snapshotOf(session(A, { alive: false, finished: true, pid: undefined }), session(B)));
+      expect(store.link(A, B, 'reported')).toEqual({ ok: false, error: 'A session can’t report to itself.' });
+      store.decorate(snapshotOf(session(B)));
+      expect(store.link(A, B, 'reported')).toEqual({ ok: false, error: 'A session can’t report to itself.' });
+      // Before any listing, nothing is known to run: the chain follows, as before W259.
+      const fresh = continued();
+      fresh.mark(B, true);
+      expect(fresh.link(A, B, 'reported')).toEqual({ ok: false, error: 'A session can’t report to itself.' });
+    });
+
+    it('reads a `clear` chain as one session even while the older id is listed running', () => {
+      const lineage = new LineageStore({ now });
+      lineage.record({ from: A, to: B, how: 'clear' });
+      const store = new LeadStore({ readReport: noReport, now, lineage, readDerived: none });
+      store.decorate(snapshotOf(session(A), session(B)));
+      expect(store.mark(A, true)).toEqual({ ok: true });
+      expect(store.tree().marked.has(B)).toBe(true);
+      expect(store.trustedLead(A)).toBe(B);
+      expect(store.link(A, B, 'reported')).toEqual({ ok: false, error: 'A session can’t report to itself.' });
+    });
+
+    it('keeps a lead mark and workers on the older session while it runs, and moves them to the newer once it ends', async () => {
+      const store = continued();
+      store.decorate(snapshotOf(session(A), session(B), session(C)));
+      expect(store.mark(A, true)).toEqual({ ok: true });
+      expect(store.link(C, A, 'reported')).toEqual({ ok: true });
+      // A still runs: the mark and C stay with A; B isn't a lead, and Report to… B is refused for that, not as A itself.
+      expect(store.tree().marked.has(A)).toBe(true);
+      expect(store.tree().leads.has(B)).toBe(false);
+      expect(store.reportTarget(C)).toBe(A);
+      expect(store.link(C, B, 'reported')).toEqual({ ok: false, error: 'That session isn’t a lead. Choose Make lead on it first.' });
+      // B, which continued A, can report to A while A runs.
+      expect(store.link(B, A, 'reported')).toEqual({ ok: true });
+      expect([...(store.tree().workersOf.get(A) ?? [])].sort()).toEqual([B, C]);
+      // A ends: its mark and C move to B, and B's own link to A is dropped (a lead isn't its own worker).
+      const s = byId(store.decorate(snapshotOf(session(A, { alive: false, finished: true, pid: undefined }), session(B), session(C))));
+      expect(store.tree().marked.has(B)).toBe(true);
+      expect(store.reportTarget(C)).toBe(B);
+      expect(store.tree().leadOf.has(B)).toBe(false);
+      expect(s.get(B)?.lead).toEqual({ workers: [C], marked: true, trusted: true });
+      expect(s.get(C)?.workerOf).toEqual({ lead: B, how: 'reported' });
+      await settle();
     });
   });
 

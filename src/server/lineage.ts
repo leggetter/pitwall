@@ -207,6 +207,15 @@ export interface LineageStoreOptions {
   configDir?: string;
 }
 
+/** Each session's successors by every line, by observed lines only, and by `clear` lines of each; and the observed lines into each session. */
+interface SuccessorMaps {
+  next: Map<string, Set<string>>;
+  observed: Map<string, Set<string>>;
+  clears: Map<string, Set<string>>;
+  observedClears: Map<string, Set<string>>;
+  into: Map<string, LineageLine[]>;
+}
+
 /** What observe() remembers of a listed session. */
 interface Seen {
   sessionId: string;
@@ -225,7 +234,8 @@ export class LineageStore {
   readonly #listeners = new Set<() => void>();
   #version = 0;
   #indexed: { version: number; index: LineIndex } | undefined;
-  #successors: { version: number; next: Map<string, Set<string>>; observed: Map<string, Set<string>>; into: Map<string, LineageLine[]> } | undefined;
+  #successors: ({ version: number } & SuccessorMaps) | undefined;
+  #clearIndexed: { version: number; index: LineIndex } | undefined;
   /** The last listing's background rows by job short id. */
   #jobs = new Map<string, Seen>();
   /** Jobs backfilled this run, by short id and the session id the listing gave. */
@@ -274,24 +284,44 @@ export class LineageStore {
    * `inferred: false`, only the lines pitwall saw happen count (the review's F1): an `inferred` line is
    * backfill()'s, built from a job's state.json and a transcript's opening, which a session can write.
    */
-  soleSuccessorOf(sessionId: string, options: { inferred?: boolean } = {}): string | undefined {
-    const found = (options.inferred === false ? this.#successorMaps().observed : this.#successorMaps().next).get(sessionId);
+  soleSuccessorOf(sessionId: string, options: { inferred?: boolean; running?: (sessionId: string) => boolean } = {}): string | undefined {
+    const maps = this.#successorMaps();
+    // A session that still runs isn't the session that continued it (W259): only its `clear` lines count.
+    const clearsOnly = options.running?.(sessionId) === true;
+    const found = (options.inferred === false ? (clearsOnly ? maps.observedClears : maps.observed) : clearsOnly ? maps.clears : maps.next).get(sessionId);
     return found?.size === 1 ? [...found][0] : undefined;
   }
 
-  #successorMaps(): { next: Map<string, Set<string>>; observed: Map<string, Set<string>>; into: Map<string, LineageLine[]> } {
+  /**
+   * The session that carries on from `sessionId`, nearest only: linksOf()'s `to`. With `running` saying
+   * `sessionId` still runs, a `continue` line out of it isn't followed, only a `clear` (W259): a session
+   * that handed off with Start new session… and keeps running is a separate session until it ends, while
+   * a `clear` is the same job or process under a new session id, so it always follows.
+   */
+  successorOf(sessionId: string, options: { running?: (sessionId: string) => boolean } = {}): string | undefined {
+    if (options.running?.(sessionId) !== true) return this.linksOf(sessionId).to;
+    if (this.#clearIndexed === undefined || this.#clearIndexed.version !== this.#version) this.#clearIndexed = { version: this.#version, index: indexLines(this.#lines.filter((line) => line.how === 'clear')) };
+    return this.#clearIndexed.index.byFrom.get(sessionId)?.to;
+  }
+
+  #successorMaps(): SuccessorMaps {
     if (this.#successors === undefined || this.#successors.version !== this.#version) {
       const next = new Map<string, Set<string>>();
       const observed = new Map<string, Set<string>>();
+      const clears = new Map<string, Set<string>>();
+      const observedClears = new Map<string, Set<string>>();
       const into = new Map<string, LineageLine[]>();
+      const add = (map: Map<string, Set<string>>, line: LineageLine) => map.set(line.from, (map.get(line.from) ?? new Set()).add(line.to));
       for (const line of this.#lines) {
-        next.set(line.from, (next.get(line.from) ?? new Set()).add(line.to));
+        add(next, line);
+        if (line.how === 'clear') add(clears, line);
         if (line.inferred !== true) {
-          observed.set(line.from, (observed.get(line.from) ?? new Set()).add(line.to));
+          add(observed, line);
+          if (line.how === 'clear') add(observedClears, line);
           into.set(line.to, [...(into.get(line.to) ?? []), line]);
         }
       }
-      this.#successors = { version: this.#version, next, observed, into };
+      this.#successors = { version: this.#version, next, observed, clears, observedClears, into };
     }
     return this.#successors;
   }
