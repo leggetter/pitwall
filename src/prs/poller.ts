@@ -16,6 +16,10 @@
 //                a change to the system clock can't open or close them; fetchedAt is wall time
 //   stop()       no more fetches; a fetch still running is left to its timeout, and what it finds
 //                is dropped. The server stops it on close()
+//   linked       after the searches, inside the same fetch (W255): the PRs `linked` asks for, those a
+//                waiting session links, that no search listed, read by number in one more gh call,
+//                at most PRS_LINKED_MAX; none asked, none made. A failed read keeps the last good
+//                ones. In PullRequestList.linked, for the recaps; the web UI doesn't show them
 //   places       with `index` (W105), every PR gets its place and the list its roots' owners
 //                (placed.ts): from the repos under the snapshot's roots, found again every 5 minutes,
 //                and `ownersByRoot` from the config file (W103). Without it, neither is set
@@ -29,12 +33,14 @@ import {
   PR_RELATIONS,
   PRS_POLL_INTERVAL_MS,
   PRS_REFRESH_MIN_MS,
+  type LinkedPullRequests,
   type PullRequestList,
+  type PullRequestRef,
   type PullRequestRelation,
   type PullRequestSearchState,
   type PullRequestSummary,
 } from '../shared/protocol.js';
-import { fetchPullRequests, mergeSearches, type FetchResult, type SearchResult } from './fetch.js';
+import { fetchLinkedPullRequests, fetchPullRequests, linkedRefs, mergeSearches, prRefKey, type FetchResult, type LinkedResult, type SearchResult } from './fetch.js';
 import type { OwnersByRoot } from './place.js';
 import { withPlaces } from './placed.js';
 
@@ -111,6 +117,13 @@ export interface PrPollerOptions {
   repos?: RepoDiscovery;
   /** For tests, with `index`: the home directory labels shorten to `~`. Default os.homedir(). */
   home?: string;
+  /**
+   * The PRs waiting sessions link (W255), from the recap engine: after each fetch, those no search
+   * listed are read by number, in one call, into PullRequestList.linked. None asked, no call.
+   */
+  linked?: () => readonly PullRequestRef[];
+  /** The read by number. Default fetchLinkedPullRequests() through `runFile`. */
+  fetchLinked?: (refs: readonly PullRequestRef[]) => Promise<LinkedResult>;
 }
 
 const realTimers: PrTimers = {
@@ -173,6 +186,37 @@ function createUnplacedPoller(options: PrPollerOptions): PrSource {
   const fetch =
     options.fetch ?? (() => fetchPullRequests({ runFile, monotonicNow, ...(options.ghBin === undefined ? {} : { ghBin: options.ghBin }) }));
 
+  const fetchLinked =
+    options.fetchLinked ??
+    ((refs: readonly PullRequestRef[]) => fetchLinkedPullRequests(refs, { runFile, monotonicNow, ...(options.ghBin === undefined ? {} : { ghBin: options.ghBin }) }));
+
+  /**
+   * W255: the PRs the recap engine asks for that `listed`, this poll's search results, doesn't have,
+   * read by number; or the last good read, `asked` included, when the read fails, so a PR never read
+   * doesn't count as read (the engine takes a newly asked PR as what the recap saw); or undefined when
+   * none is asked. Never throws.
+   */
+  const readLinked = async (listed: readonly PullRequestSummary[], previous: LinkedPullRequests | undefined): Promise<LinkedPullRequests | undefined> => {
+    let wanted: readonly PullRequestRef[];
+    try {
+      wanted = options.linked?.() ?? [];
+    } catch {
+      wanted = [];
+    }
+    const listedKeys = new Set(listed.map((pr) => prRefKey(pr)));
+    const refs = linkedRefs(wanted.filter((ref) => !listedKeys.has(prRefKey(ref))));
+    if (refs.length === 0) return undefined;
+    const asked = refs.map(prRefKey);
+    let result: LinkedResult;
+    try {
+      result = await fetchLinked(refs);
+    } catch {
+      result = { ok: false, reason: 'error', error: 'unreadable' };
+    }
+    if (!result.ok) return { fetchedAt: previous?.fetchedAt ?? new Date(now()).toISOString(), prs: previous?.prs ?? [], closed: previous?.closed ?? [], asked: previous?.asked ?? [] };
+    return { fetchedAt: new Date(now()).toISOString(), prs: result.prs, closed: result.closed, asked };
+  };
+
   let list = initialList();
   let content = JSON.stringify(list);
   const listeners = new Set<(list: PullRequestList) => void>();
@@ -215,7 +259,6 @@ function createUnplacedPoller(options: PrPollerOptions): PrSource {
       // fetchPullRequests never throws; an injected fetch might.
       result = undefined;
     }
-    fetching = false;
     if (stopped) return;
     const at = new Date(now()).toISOString();
     const searches: Partial<Record<PullRequestRelation, PullRequestSearchState>> = {};
@@ -247,12 +290,19 @@ function createUnplacedPoller(options: PrPollerOptions): PrSource {
     }
     if (worked) {
       const prs = mergeSearches(Object.fromEntries([...good].map(([relation, { prs }]) => [relation, prs])));
+      // Inside the fetch, so a refresh while it reads waits for it.
+      const linked = await readLinked(prs, list.linked);
+      fetching = false;
+      if (stopped) return;
       const next: PullRequestList = { fetchedAt: at, source: { ok: true }, refreshing: false, searches, prs };
       if ([...good.values()].some(({ truncated }) => truncated)) next.truncated = true;
+      if (linked !== undefined) next.linked = linked;
       update(next);
     } else if (failure !== undefined) {
+      fetching = false;
       update({ ...list, source: { ok: false, reason: failure.reason, error: failure.error }, refreshing: false, searches });
     }
+    fetching = false;
     timer = timers.setTimeout(() => {
       timer = undefined;
       if (!stopped && !fetching) void run();

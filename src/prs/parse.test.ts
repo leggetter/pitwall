@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { PR_FAILING_CHECKS_MAX, PR_RELATIONS, PR_TITLE_MAX, prNeedsAttention, type PullRequestSummary } from '../shared/protocol.js';
 import { checkRun, checkSuites, prNode, reviewRequests, rollup, searchPage, statusContext, VIEWER } from '../test/prs.js';
-import { byUpdatedNewestFirst, cleanText, isPullRequestUrl, parsePullRequest, parseSearchResponse, PRS_CONTEXTS_MAX, reviewRequestOf } from './parse.js';
+import { byUpdatedNewestFirst, cleanText, isPullRequestUrl, parsePullRequest, parseSearchResponse, PRS_CONTEXTS_MAX, reviewRequestOf, sinceYoursOf } from './parse.js';
 
 const parse = (overrides: Record<string, unknown> = {}) => parsePullRequest(prNode(overrides));
 
@@ -719,5 +719,52 @@ describe('stateHashOf: when a dismissed PR comes back (W188)', () => {
       expect(hash(theirs([{ __typename: 'SomethingNew', createdAt: first }]), 'mentioned')).toBeUndefined();
       expect(hash(theirs([requested(first)]), 'mentioned', null)).toBeUndefined();
     });
+  });
+});
+
+describe('sinceYoursOf: what is new on a PR that is not yours since your latest review or comment (W255)', () => {
+  const OID_A = 'a'.repeat(40);
+  const OID_B = 'b'.repeat(40);
+  const me = { __typename: 'User', login: VIEWER };
+  const author = { __typename: 'User', login: 'pr-author' };
+  const bot = { __typename: 'Bot', login: 'deploy-bot' };
+  const node = (extra: Record<string, unknown>) => ({
+    headRefOid: OID_A,
+    commits: { nodes: [{ commit: { oid: OID_A, committedDate: '2026-12-10T10:00:00+01:00' } }] },
+    viewerLatestReview: null,
+    sinceComments: { nodes: [] },
+    sinceReviews: { nodes: [] },
+    ...extra,
+  });
+  const reviewed = (oid: string) => ({ viewerLatestReview: { state: 'CHANGES_REQUESTED', submittedAt: '2026-12-10T12:00:00Z', commit: { oid } }, sinceReviews: { nodes: [{ submittedAt: '2026-12-10T12:00:00Z', author: me }] } });
+
+  it('is absent when you have neither reviewed nor commented, or the viewer is unknown', () => {
+    expect(sinceYoursOf(node({ sinceComments: { nodes: [{ createdAt: '2026-12-10T13:00:00Z', author }] } }), VIEWER)).toBeUndefined();
+    expect(sinceYoursOf(node(reviewed(OID_A)), undefined)).toBeUndefined();
+  });
+
+  it('counts commits against the commit your latest review was of', () => {
+    expect(sinceYoursOf(node(reviewed(OID_A)), VIEWER)).toEqual({ commits: false, comments: false });
+    expect(sinceYoursOf(node({ ...reviewed(OID_B) }), VIEWER)).toEqual({ commits: true, comments: false });
+  });
+
+  it("counts a person's comment or review after yours, never a bot's or your own", () => {
+    const comments = (...nodes: unknown[]) => ({ ...reviewed(OID_A), sinceComments: { nodes } });
+    expect(sinceYoursOf(node(comments({ createdAt: '2026-12-10T13:00:00Z', author })), VIEWER)).toEqual({ commits: false, comments: true });
+    expect(sinceYoursOf(node(comments({ createdAt: '2026-12-10T11:00:00Z', author })), VIEWER)).toEqual({ commits: false, comments: false });
+    expect(sinceYoursOf(node(comments({ createdAt: '2026-12-10T13:00:00Z', author: bot })), VIEWER)).toEqual({ commits: false, comments: false });
+    expect(sinceYoursOf(node(comments({ createdAt: '2026-12-10T13:00:00Z', author: null })), VIEWER)).toEqual({ commits: false, comments: true });
+  });
+
+  it("counts commits by the head commit's date, offset and all, when a comment of yours is your latest", () => {
+    const commented = (at: string) => ({ sinceComments: { nodes: [{ createdAt: at, author: me }] } });
+    // The head commit was made at 09:00Z (10:00+01:00).
+    expect(sinceYoursOf(node(commented('2026-12-10T08:30:00Z')), VIEWER)).toEqual({ commits: true, comments: false });
+    expect(sinceYoursOf(node(commented('2026-12-10T09:30:00Z')), VIEWER)).toEqual({ commits: false, comments: false });
+  });
+
+  it("is absent when what it needs can't be read", () => {
+    expect(sinceYoursOf(node({ ...reviewed(OID_A), sinceComments: { nodes: [{ createdAt: 'yesterday', author }] } }), VIEWER)).toBeUndefined();
+    expect(sinceYoursOf(node({ ...reviewed(OID_A), sinceReviews: undefined }), VIEWER)).toBeUndefined();
   });
 });

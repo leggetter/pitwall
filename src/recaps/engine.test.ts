@@ -358,6 +358,36 @@ describe('when a session is recapped', () => {
     expect(h.calls).toHaveLength(2);
   });
 
+  it("recaps a job that finished done within 7 days once, until it has new activity, and no older one (W252's review)", async () => {
+    const h = harness();
+    h.start();
+    const gone = { kind: 'background' as const, state: 'done' as const, finished: true, alive: false, pid: undefined };
+    const twoDays = new Date(h.clock.now - 2 * 24 * 60 * MINUTE).toISOString();
+    // Its transcript's last mark a turn that never ended: no process is left to end it.
+    const recent = h.add('recent', { ...gone, finishedRecently: true, lastActivityAt: twoDays }, { turnEnded: false });
+    const old = h.add('old', { ...gone, lastActivityAt: new Date(h.clock.now - 8 * 24 * 60 * MINUTE).toISOString() });
+    const stopped = h.add('stopped', { ...gone, state: 'stopped', finishedRecently: true, lastActivityAt: twoDays });
+    await h.poll([recent, old, stopped]);
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]!.input).toContain('Fix recent.');
+    // A failed call isn't tried again for the same activity, however long it waits.
+    await h.reply(h.calls[0], envelope('Sure! Here is your recap.'));
+    h.clock.now += 2 * RETRY_AFTER_FAILURE_MS;
+    await h.poll([recent, old, stopped]);
+    expect(h.calls).toHaveLength(1);
+    // New activity (a resume that ended again): one more, after the done job's wait.
+    const later = { ...recent, lastActivityAt: new Date(h.clock.now - RECAP_DONE_DEBOUNCE_MS).toISOString() };
+    h.pages.get('recent')!.push({ kind: 'assistant', text: 'Pushed. Merge it?', at: later.lastActivityAt });
+    await h.poll([later, old, stopped]);
+    expect(h.calls).toHaveLength(2);
+    await h.reply(h.calls[1], envelope(answer()));
+    expect(h.engine.recap(later)?.source).toBe('pitwall');
+    // Read: none again while nothing changes.
+    h.clock.now += RECAP_UPDATE_DEBOUNCE_MS;
+    await h.poll([later, old, stopped]);
+    expect(h.calls).toHaveLength(2);
+  });
+
   it("doesn't retry a finished session's failed recap until it has new activity (#130's review)", async () => {
     const h = harness();
     h.start();
@@ -1297,8 +1327,11 @@ describe('what the snapshot shows', () => {
       for (const state of ['working', 'blocked'] as const) expect(before.h.engine.decorate({ ...before.a, state }), state).not.toHaveProperty('needsYou');
       const mixed = await recapped({ todos: [handoff[0], { text: handoff[1]!.text, owner: 'you' }], waitingOn: 'CI' });
       expect(mixed.h.engine.decorate(mixed.a)).not.toHaveProperty('needsYou');
-      // Finished and stale sessions stay out whatever the to-dos say.
-      expect(h.engine.decorate({ ...a, finished: true })).not.toHaveProperty('needsYou');
+      // Stopped, failed and stale sessions stay out whatever the to-dos say; a job that finished done keeps its to-do for you (W252).
+      for (const state of ['stopped', 'failed'] as const) expect(h.engine.decorate({ ...a, alive: false, finished: true, state }), state).not.toHaveProperty('needsYou');
+      expect(other.h.engine.decorate({ ...other.a, alive: false, finished: true, finishedRecently: true }).needsYou).toEqual({ reason: 'recap', text: 'Push the hand-off commit' });
+      // Not once its last activity is over 7 days old (W252's review).
+      expect(other.h.engine.decorate({ ...other.a, alive: false, finished: true })).not.toHaveProperty('needsYou');
       expect(h.engine.decorate({ ...a, stale: true })).not.toHaveProperty('needsYou');
     });
 
@@ -1394,13 +1427,18 @@ describe('what the snapshot shows', () => {
     expect(h.engine.decorate(a)).not.toHaveProperty('needsYou');
   });
 
-  it('never for a working, stale or finished session, a stale recap, or one that waits on anyone else', async () => {
+  it('never for a working, stale, stopped or failed session, a stale recap, or one that waits on anyone else', async () => {
     const { h, a } = await recapped();
     const newer = new Date(Date.parse(a.lastActivityAt!) + 1000).toISOString();
     expect(h.engine.decorate({ ...a, lastActivityAt: newer })).toMatchObject({ recap: { stale: true } });
     expect(h.engine.decorate({ ...a, lastActivityAt: newer })).not.toHaveProperty('needsYou');
     expect(h.engine.decorate({ ...a, stale: true })).not.toHaveProperty('needsYou');
-    expect(h.engine.decorate({ ...a, finished: true })).not.toHaveProperty('needsYou');
+    for (const state of ['stopped', 'failed'] as const) expect(h.engine.decorate({ ...a, alive: false, finished: true, state }), state).not.toHaveProperty('needsYou');
+    // A job that finished done keeps its recap's to-do for you (W252), but not from a stale recap.
+    expect(h.engine.decorate({ ...a, alive: false, finished: true, finishedRecently: true }).needsYou).toMatchObject({ reason: 'recap' });
+    expect(h.engine.decorate({ ...a, alive: false, finished: true, finishedRecently: true, lastActivityAt: newer })).not.toHaveProperty('needsYou');
+    // Nor once its last activity is over 7 days old (W252's review: finishedRecently unset).
+    expect(h.engine.decorate({ ...a, alive: false, finished: true })).not.toHaveProperty('needsYou');
     h.facts.set('a', { file: '/made-up/projects/a.jsonl', turnEnded: false });
     h.engine.observe(new Map(h.facts));
     expect(h.engine.decorate(a)).not.toHaveProperty('needsYou');
@@ -1910,5 +1948,82 @@ describe("a wait on someone else or CI ends when the session's PRs change (W243)
     await h.poll([{ ...a, lastActivityAt: later }]);
     expect(h.calls).toHaveLength(2);
     expect(h.calls[1]!.input).not.toContain(PRS_CHANGED_TURNS);
+  });
+});
+
+describe("a wait on a PR's author ends when they push or reply (W255)", () => {
+  const SURE = { searches: { authored: { fetchedAt: '2026-10-29T12:00:00.000Z' } } };
+  /** Someone else's PR, which no search lists: not yours, not asking your review, not mentioning you. */
+  const LINKED_7 = [{ kind: 'linked' as const, repo: 'example/other-app', number: 7, lastAt: '2026-10-01T12:00:00.000Z' }];
+  const theirs = (sinceYours: { commits: boolean; comments: boolean }) =>
+    pullRequest({ url: 'https://github.com/example/other-app/pull/7', repo: 'example/other-app', repoLabel: 'example/other-app', number: 7, draft: false, relation: 'mentioned', review: 'changes-requested', sinceYours });
+  const linked = (prs: PullRequestSummary[]): Partial<PullRequestList> => ({ ...SURE, linked: { fetchedAt: '2026-10-29T12:00:00.000Z', prs, closed: [], asked: ['example/other-app#7'] } });
+  const waiting = answer({ summary: 'It posted your review on #7 and waits for the author to answer it.', todos: [{ text: 'The author answers the review on #7', owner: 'someone else' }], waitingOn: 'someone else' });
+
+  async function waitingSession() {
+    const h = harness();
+    h.start();
+    const a = h.add('a', { prLinks: LINKED_7 });
+    await h.setPrs([], SURE);
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    await h.reply(h.calls[0], envelope(waiting));
+    return { h, a };
+  }
+
+  it('asks the poller for the PR while the session waits on someone else, and not once it waits on you', async () => {
+    const { h, a } = await waitingSession();
+    expect(h.engine.linkedPrs()).toEqual([{ repo: 'example/other-app', number: 7 }]);
+    // Still asked for once a search lists it: the poller leaves out what its fresh searches list.
+    await h.setPrs([theirs({ commits: false, comments: false })], SURE);
+    expect(h.engine.linkedPrs()).toEqual([{ repo: 'example/other-app', number: 7 }]);
+    await h.setPrs([], linked([theirs({ commits: true, comments: false })]));
+    await h.poll([a]);
+    await h.reply(h.calls.at(-1), envelope(answer({ ...waiting, todos: [{ text: 'Read what the author pushed to #7', owner: 'you' }], waitingOn: 'you' })));
+    expect(h.engine.recap(a)?.waitingOn).toBe('you');
+    expect(h.engine.linkedPrs()).toEqual([]);
+  });
+
+  it('takes the first read by number as what the recap saw, then makes one PR-only update when the author pushes', async () => {
+    const { h, a } = await waitingSession();
+    await h.setPrs([], linked([theirs({ commits: false, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    await h.setPrs([], linked([theirs({ commits: true, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(2);
+    const input = h.calls[1]!.input!;
+    expect(input).toContain(PRS_CHANGED_TURNS);
+    expect(input).toContain('example/other-app#7: open, checks passing, changes requested, new commits since your review or comment. Title:');
+    // The same again: one call per change.
+    await h.setPrs([], linked([theirs({ commits: true, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it('asks for a listed PR too, so when it drops out of the review-requested search it is read in the same poll, with no PR-only update', async () => {
+    const h = harness();
+    h.start();
+    const a = h.add('a', { prLinks: LINKED_7 });
+    const listed = pullRequest({ url: 'https://github.com/example/other-app/pull/7', repo: 'example/other-app', repoLabel: 'example/other-app', number: 7, draft: false, relation: 'review-requested', review: 'changes-requested' });
+    await h.setPrs([listed], SURE);
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    await h.reply(h.calls[0], envelope(waiting));
+    // Listed now, but the poller filters against its own fresh searches, not this list.
+    expect(h.engine.linkedPrs()).toEqual([{ repo: 'example/other-app', number: 7 }]);
+    // The next poll: out of the search, read by number, the same state.
+    await h.setPrs([], linked([theirs({ commits: false, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it('makes no call when a read by number fails and keeps what it had', async () => {
+    const { h, a } = await waitingSession();
+    await h.setPrs([], linked([theirs({ commits: false, comments: false })]));
+    // A failed read keeps the last good PRs, asked the same.
+    await h.setPrs([], linked([theirs({ commits: false, comments: false })]));
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
   });
 });

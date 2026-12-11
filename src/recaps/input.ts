@@ -61,7 +61,9 @@ import {
   type PrLink,
   type PullRequestChecks,
   type PullRequestList,
+  type PullRequestRef,
   type PullRequestReview,
+  type PullRequestSinceYours,
 } from '../shared/protocol.js';
 import { todoOf, type RecapAnswer } from './prompt.js';
 
@@ -339,6 +341,8 @@ export type SessionPr =
       mine: boolean;
       /** For yours: how many reviews are asked for and not yet given (W243), when that could be read. */
       reviewersRequested?: number;
+      /** For one that isn't yours: what's new since your latest review or comment (W255), when that could be read. */
+      sinceYours?: PullRequestSinceYours;
     }
   | { repo: string; number: number; open: false };
 
@@ -390,7 +394,15 @@ export function sessionPrs(links: readonly PrLink[] | undefined, list: PullReque
   const named = new Set<string>();
   for (const link of newest) {
     if (prs.length >= RECAP_PRS_MAX) break;
-    const pr = list.prs.find((each) => prLinkMatches(link, each));
+    // A PR no search lists, read by number while the session waits (W255).
+    const pr = list.prs.find((each) => prLinkMatches(link, each)) ?? list.linked?.prs.find((each) => prLinkMatches(link, each));
+    if (pr === undefined && link.number !== undefined && list.linked?.closed.some((each) => each.repo === link.repo && each.number === link.number)) {
+      const key = `${link.repo}#${link.number}`;
+      if (named.has(key)) continue;
+      named.add(key);
+      prs.push({ repo: link.repo, number: link.number, open: false });
+      continue;
+    }
     if (pr !== undefined) {
       const key = `${pr.repo}#${pr.number}`;
       if (named.has(key)) continue;
@@ -405,6 +417,7 @@ export function sessionPrs(links: readonly PrLink[] | undefined, list: PullReque
         ...(pr.review === undefined ? {} : { review: pr.review }),
         mine: pr.relation === 'authored',
         ...(pr.relation === 'authored' && pr.reviewersRequested !== undefined ? { reviewersRequested: pr.reviewersRequested } : {}),
+        ...(pr.relation !== 'authored' && pr.sinceYours !== undefined ? { sinceYours: pr.sinceYours } : {}),
       });
       continue;
     }
@@ -457,11 +470,62 @@ function reviewersText(pr: Extract<SessionPr, { open: true }>): string[] {
   return pr.review === 'review-required' ? ['no reviewer requested'] : [];
 }
 
+/** What the input says of a PR that isn't yours with commits since your latest review or comment (W255). */
+export const NEW_COMMITS_SINCE_YOURS = 'new commits since your review or comment';
+
+/** What the input says of a PR that isn't yours with comments or reviews by someone else since yours (W255). */
+export const NEW_COMMENTS_SINCE_YOURS = 'new comments since yours';
+
+/** What's new on one that isn't yours since your latest review or comment (W255): what ends a wait on its author. */
+function sinceYoursText(pr: Extract<SessionPr, { open: true }>): string[] {
+  if (pr.mine || pr.sinceYours === undefined) return [];
+  return [...(pr.sinceYours.commits ? [NEW_COMMITS_SINCE_YOURS] : []), ...(pr.sinceYours.comments ? [NEW_COMMENTS_SINCE_YOURS] : [])];
+}
+
 /** One PR's state, without its title: `owner/name#12: open, draft, checks failing, changes requested`. */
 function prStateLine(pr: SessionPr): string {
   const label = `${plainLine(pr.repo, 201)}#${pr.number}`;
   if (!pr.open) return `${label}: ${NO_LONGER_OPEN}`;
-  return `${label}: ${['open', ...(pr.draft ? ['draft'] : []), CHECKS_TEXT[pr.checks], ...(pr.review === undefined ? [] : [REVIEW_TEXT[pr.review]]), ...reviewersText(pr)].join(', ')}`;
+  return `${label}: ${['open', ...(pr.draft ? ['draft'] : []), CHECKS_TEXT[pr.checks], ...(pr.review === undefined ? [] : [REVIEW_TEXT[pr.review]]), ...reviewersText(pr), ...sinceYoursText(pr)].join(', ')}`;
+}
+
+/**
+ * The PRs a session links that no search lists (W255): its strong links with a number, newest first,
+ * not in the list's `prs`, at most RECAP_PRS_MAX. What the engine asks the poller to read by number
+ * while the session waits on someone else.
+ */
+export function unlistedLinks(links: readonly PrLink[] | undefined, list: PullRequestList | undefined): PullRequestRef[] {
+  const at = (link: PrLink) => {
+    const ms = Date.parse(link.lastAt);
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  const out: PullRequestRef[] = [];
+  const seen = new Set<string>();
+  for (const link of [...(links ?? [])].filter(prLinkIsStrong).sort((a, b) => at(b) - at(a))) {
+    if (out.length >= RECAP_PRS_MAX) break;
+    if (link.number === undefined) continue;
+    const key = `${link.repo}#${link.number}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (list?.prs.some((pr) => pr.repo === link.repo && pr.number === link.number)) continue;
+    out.push({ repo: link.repo, number: link.number });
+  }
+  return out;
+}
+
+/**
+ * Which of a session's unlistedLinks() the list's latest read by number has asked for (W255), as a
+ * sorted `owner/name#12` list joined by spaces: when it gains one, the engine takes the session's PRs
+ * as they are now as what its recap saw, as W243 does at a first sighting, rather than make a call for
+ * a PR that was there all along.
+ */
+export function linkedRead(links: readonly PrLink[] | undefined, list: PullRequestList | undefined): string {
+  const asked = new Set(list?.linked?.asked ?? []);
+  return unlistedLinks(links, list)
+    .map((ref) => `${ref.repo}#${ref.number}`)
+    .filter((key) => asked.has(key))
+    .sort()
+    .join(' ');
 }
 
 /**

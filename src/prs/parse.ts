@@ -37,8 +37,10 @@ import {
   type PullRequestChecks,
   type PullRequestMergeable,
   type PullRequestRelation,
+  type PullRequestRef,
   type PullRequestReview,
   type PullRequestReviewRequest,
+  type PullRequestSinceYours,
   type PullRequestSummary,
 } from '../shared/protocol.js';
 
@@ -168,6 +170,39 @@ export function parseSearchResponse(stdout: string, relation: PullRequestRelatio
 }
 
 /**
+ * A read by number's answer (W255, fetch.ts linkedQuery()): alias `pr<i>` is `refs[i]`. An open PR is
+ * a summary, 'authored' when you opened it and 'mentioned' otherwise, with what's new since yours; a
+ * merged or closed one is its ref; one GitHub returned null for, or that isn't the PR asked for or
+ * can't be read, is left out. Undefined when the answer isn't one.
+ */
+export function parseLinkedResponse(stdout: string, refs: readonly PullRequestRef[]): { ok: true; prs: PullRequestSummary[]; closed: PullRequestRef[] } | undefined {
+  let json: unknown;
+  try {
+    json = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  const data = isRecord(json) && isRecord(json.data) ? json.data : undefined;
+  if (data === undefined) return undefined;
+  const login = isRecord(data.viewer) && typeof data.viewer.login === 'string' && LOGIN.test(data.viewer.login) ? data.viewer.login : undefined;
+  const prs: PullRequestSummary[] = [];
+  const closed: PullRequestRef[] = [];
+  refs.forEach((ref, i) => {
+    const repository = data[`pr${i}`];
+    const node = isRecord(repository) ? repository.pullRequest : undefined;
+    if (!isRecord(node)) return;
+    if (node.state === 'MERGED' || node.state === 'CLOSED') {
+      if (node.number === ref.number) closed.push({ repo: ref.repo, number: ref.number });
+      return;
+    }
+    if (node.state !== 'OPEN') return;
+    const pr = readPullRequest(node, node.viewerDidAuthor === true ? 'authored' : 'mentioned', login);
+    if (pr !== undefined && pr !== 'reviewed' && pr.repo === ref.repo && pr.number === ref.number) prs.push(pr);
+  });
+  return { ok: true, prs, closed };
+}
+
+/**
  * One search's page, its PRs with the search's relation, or undefined when it isn't one: without
  * `nodes`. `viewer` is your login, for whether a review request names you.
  */
@@ -239,6 +274,10 @@ function readPullRequest(node: unknown, relation: PullRequestRelation, viewer: s
     if (request === 'none') return 'reviewed';
     if (request !== undefined) pr.reviewRequest = request;
   }
+  if (relation !== 'authored') {
+    const since = sinceYoursOf(node, viewer);
+    if (since !== undefined) pr.sinceYours = since;
+  }
   const stateHash = stateHashOf(node, pr, viewer);
   if (stateHash !== undefined) {
     pr.stateHash = stateHash;
@@ -247,6 +286,70 @@ function readPullRequest(node: unknown, relation: PullRequestRelation, viewer: s
   }
   return pr;
 }
+
+/** One comment or review as sinceYoursOf() reads it: when, by whom (lowercase, undefined for a deleted account) and whether a bot. */
+interface Item {
+  atMs: number;
+  author: string | undefined;
+  bot: boolean;
+}
+
+/** A connection's nodes as Items, by the time field named, or undefined when one can't be read. */
+function itemsOf(connection: unknown, field: 'createdAt' | 'submittedAt'): Item[] | undefined {
+  if (!isRecord(connection) || !Array.isArray(connection.nodes)) return undefined;
+  const items: Item[] = [];
+  for (const node of connection.nodes) {
+    if (!isRecord(node)) return undefined;
+    const at = isoTime(node[field]);
+    if (at === undefined) return undefined;
+    // A deleted account's comment has no author: someone else's, and not a bot.
+    const author = isRecord(node.author) && typeof node.author.login === 'string' ? node.author.login.toLowerCase() : undefined;
+    if (node.author !== null && author === undefined) return undefined;
+    items.push({ atMs: Date.parse(at), author, bot: isRecord(node.author) && node.author.__typename === 'Bot' });
+  }
+  return items;
+}
+
+/**
+ * For a PR that isn't yours (W255): whether it has commits, or comments or reviews by a person other
+ * than you, newer than your latest review or comment on it (PullRequestSinceYours). Bots' comments,
+ * such as a deploy preview's on each push, don't count. Commits count against your latest review's
+ * commit when it's your latest, which a rebase or a push of older commits can't hide, else by the head
+ * commit's committedDate. Undefined when you haven't reviewed or commented in what's read
+ * (PRS_SINCE_ITEMS_MAX of each), or any of it can't be read.
+ */
+export function sinceYoursOf(node: Record<string, unknown>, viewer: string | undefined): PullRequestSinceYours | undefined {
+  if (viewer === undefined) return undefined;
+  const me = viewer.toLowerCase();
+  const comments = itemsOf(node.sinceComments, 'createdAt');
+  const reviews = itemsOf(node.sinceReviews, 'submittedAt');
+  if (comments === undefined || reviews === undefined) return undefined;
+  const all = [...comments, ...reviews];
+  const latest = node.viewerLatestReview;
+  const review = isRecord(latest) && latest.state !== 'PENDING' ? isoTime(latest.submittedAt) : undefined;
+  const reviewMs = review === undefined ? Number.NaN : Date.parse(review);
+  const yoursMs = Math.max(...all.filter((item) => item.author === me).map((item) => item.atMs), Number.isNaN(reviewMs) ? -Infinity : reviewMs);
+  if (yoursMs === -Infinity) return undefined;
+  const newComments = all.some((item) => item.author !== me && !item.bot && item.atMs > yoursMs);
+  const reviewed = isRecord(latest) && isRecord(latest.commit) && typeof latest.commit.oid === 'string' && OID.test(latest.commit.oid) ? latest.commit.oid : undefined;
+  const head = typeof node.headRefOid === 'string' && OID.test(node.headRefOid) ? node.headRefOid : headOidOf(node.commits);
+  if (!Number.isNaN(reviewMs) && reviewMs >= yoursMs && reviewed !== undefined && head !== undefined) return { commits: reviewed !== head, comments: newComments };
+  const committed = headCommittedOf(node.commits);
+  if (committed === undefined) return undefined;
+  return { commits: Date.parse(committed) > yoursMs, comments: newComments };
+}
+
+/** The head commit's committedDate, or undefined when it can't be read. */
+function headCommittedOf(commits: unknown): string | undefined {
+  const nodes = isRecord(commits) && Array.isArray(commits.nodes) ? commits.nodes : [];
+  const last: unknown = nodes[nodes.length - 1];
+  const commit = isRecord(last) ? last.commit : undefined;
+  const at = isRecord(commit) ? commit.committedDate : undefined;
+  // A GitTimestamp keeps the committer's offset rather than UTC's Z.
+  return typeof at === 'string' && GIT_TIME.test(at) && !Number.isNaN(Date.parse(at)) ? at : undefined;
+}
+
+const GIT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** A commit's oid: 40 hex digits, or 64 in a SHA-256 repo. */
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;

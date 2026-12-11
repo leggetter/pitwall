@@ -269,6 +269,13 @@ export interface SessionSummary {
    */
   finished: boolean;
   /**
+   * True for a finished session whose last activity (lastActivityAt, or startedAt when the transcript
+   * is unavailable) is at most 7 days old (STALE_AFTER_MS, the cutoff `stale` uses), set by the index
+   * when it lists it (W252's review). Only a job that finished `done` within it keeps its own Needs you
+   * reasons and shows Turn ended (keepsOwnNeeds()); an older one is plain Done, as before W252.
+   */
+  finishedRecently?: true;
+  /**
    * True for an interactive session that has ended (W66, spike 006): its
    * process has exited, as when its terminal closed or the machine restarted,
    * so `claude agents --all` no longer lists it, and pitwall found it from its
@@ -1929,6 +1936,14 @@ export interface PullRequestSummary {
    * is asked now. Absent when it couldn't be read.
    */
   reviewersRequested?: number;
+  /**
+   * For a PR that isn't yours (W255): whether it has commits, or comments or reviews by a person other
+   * than you, newer than your latest review or comment on it, so a session's wait on its author can
+   * end when they push or reply. Commits count against your latest review's commit when that is your
+   * latest, else by the head commit's date. Absent when you haven't reviewed or commented on it in
+   * what's read, or that couldn't be read. Never the commits' or comments' text.
+   */
+  sinceYours?: PullRequestSinceYours;
   mergeable: PullRequestMergeable;
   /** How it's yours (W101): you opened it, your review is requested, or it mentions you. */
   relation: PullRequestRelation;
@@ -2089,7 +2104,43 @@ export interface PullRequestList {
   truncated?: true;
   /** Which owners each root claims (RootOwners), so the UI can explain where a PR is and why one is hidden. */
   roots?: RootOwners[];
+  /**
+   * PRs a waiting session links that no search lists (W255), read by number for the recaps only; the
+   * web UI doesn't show them. Absent while no session waits on such a PR.
+   */
+  linked?: LinkedPullRequests;
 }
+
+/** What a PR that isn't yours has since your latest review or comment on it (W255). */
+export interface PullRequestSinceYours {
+  commits: boolean;
+  comments: boolean;
+}
+
+/** A PR to read by number (W255): lowercase `owner/name` and its number. */
+export interface PullRequestRef {
+  repo: string;
+  number: number;
+}
+
+/**
+ * The PRs read by number (W255): the open ones, each a PullRequestSummary whose relation is 'authored'
+ * when you opened it and 'mentioned' otherwise, and the merged or closed ones. After a read fails, the
+ * last good PRs stay, with the `asked` of that read. `asked` is every ref the latest good read asked
+ * for, as `owner/name#12`, so the recaps can tell a PR not read yet from one read.
+ */
+export interface LinkedPullRequests {
+  fetchedAt: string;
+  prs: PullRequestSummary[];
+  closed: PullRequestRef[];
+  asked: string[];
+}
+
+/**
+ * The most PRs one poll reads by number (W255): one gh call for all of them, made only while a
+ * session waits on someone else and links a PR no search lists.
+ */
+export const PRS_LINKED_MAX = 10;
 
 /** GET: the latest PullRequestList, with the same authorization as SNAPSHOT_PATH. */
 export const PRS_PATH = '/api/prs';

@@ -119,6 +119,28 @@ describe('a finished session that owns an open PR', () => {
   });
 });
 
+describe("a job that finished done and is in Needs you (W252's review)", () => {
+  const gone = { kind: 'background', alive: false, pid: undefined, status: undefined, state: 'done', finished: true, finishedRecently: true } as const;
+  const asked = session({ name: 'asked', ...gone, askedYou: { reason: 'question', excerpt: 'Merge it?' }, needsYou: { reason: 'asked' } });
+  const quiet = session({ name: 'quiet', ...gone });
+  const snoozed = session({ name: 'snoozed', ...gone, needsYou: { reason: 'asked' }, snoozed: { at: minutesAgo(10), until: '2099-01-01T00:00:00.000Z' } });
+  const live = session({ name: 'live' });
+  const demo = group({ key: DEMO, sessions: [live, asked, quiet, snoozed] });
+  const work = composeWork([live, asked, quiet, snoozed], []);
+
+  it('is listed with the rest, not in Finished, until you snooze it', () => {
+    expect([isDone(asked, work), isDone(quiet, work), isDone(snoozed, work)]).toEqual([false, true, true]);
+    const { current, finished } = listWork([demo], { kind: 'group', group: demo }, 'urgency', undefined, work);
+    expect(named(current)).toEqual(['asked', 'live']);
+    expect(named(finished).sort()).toEqual(['quiet', 'snoozed']);
+  });
+
+  it("keeps its group's label from being muted", () => {
+    expect(allDone(group({ key: DEMO, sessions: [asked, quiet] }), work)).toBe(false);
+    expect(allDone(group({ key: DEMO, sessions: [quiet, snoozed] }), work)).toBe(true);
+  });
+});
+
 describe('where a PR no session owns is listed', () => {
   const owned = pr({ number: 1 }, 5);
   const inDemo = { ...pr({ number: 2 }, 10), place: cloned(DEMO, 'demo-app') };

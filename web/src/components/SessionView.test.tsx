@@ -383,9 +383,10 @@ describe('SessionView: the badges a row has, with their explanations (W31)', () 
   });
 
   it('shows a finished session’s Asked you, outlined, with its explanation the same way', () => {
-    const finished = target({ kind: 'background', shortId: 'pt0d1', state: 'done', status: undefined, alive: false, pid: undefined, finished: true, askedYou: { reason: 'open-questions', excerpt: 'A made-up question?' } });
+    // Stopped: a job that finished done keeps its question in Needs you instead (W252).
+    const finished = target({ kind: 'background', shortId: 'pt0d1', state: 'stopped', status: undefined, alive: false, pid: undefined, finished: true, askedYou: { reason: 'open-questions', excerpt: 'A made-up question?' } });
     render(<SessionView session={finished} listed onClose={() => {}} />);
-    expect(badges()).toEqual(['Done', 'Asked you']);
+    expect(badges()).toEqual(['Stopped', 'Asked you']);
     expect(lineTwo().querySelector('.badge-outline')?.textContent).toBe('Asked you');
     expect(within(lineTwo()).getByRole('button', { name: FINISHED_ASKED_HINT })).toBeTruthy();
   });

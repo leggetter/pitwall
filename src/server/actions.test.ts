@@ -179,6 +179,7 @@ function fakeIndexer(latest: IndexSnapshot | null = snapshot()): Indexer {
     subagentConversation: async () => undefined,
     pollSoon: vi.fn(),
     noteRestart: vi.fn(),
+    noteStopped: vi.fn(),
     turnState: async () => 'unknown',
     runningSubagents: async () => undefined,
     stop: () => {},
@@ -754,6 +755,20 @@ describe('stop and remove', () => {
     expect(started.run.calls[0]?.file).toBe('claude');
     expect(started.run.calls[0]?.args).toEqual(['stop', 'b3899da0']);
     expect(started.run.calls[0]?.options.cwd).toBe(tmpdir());
+  });
+
+  it("records pitwall's stop for the index, since claude stop leaves a done job at done (W252); not a failed stop or a remove", async () => {
+    const at = Date.parse('2026-12-11T13:00:00.000Z');
+    const indexer = fakeIndexer();
+    const started = await start(fakeRunner(exited(0)), { now: () => at }, indexer);
+    expect((await postAsPage(started, stopPath(BG_ID))).status).toBe(200);
+    expect(indexer.noteStopped).toHaveBeenCalledWith(BG_ID, at);
+    expect((await postAsPage(started, removePath(BG_ID))).status).toBe(200);
+    expect(indexer.noteStopped).toHaveBeenCalledTimes(1);
+    const refused = fakeIndexer();
+    const failed = await start(fakeRunner(exited(1)), {}, refused);
+    expect((await postAsPage(failed, stopPath(BG_ID))).status).toBe(409);
+    expect(refused.noteStopped).not.toHaveBeenCalled();
   });
 
   it('removes a background session with claude rm and the short id only, never a discard or force flag', async () => {

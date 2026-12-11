@@ -98,6 +98,15 @@ describe('runFile', () => {
     expect(err.message).toBe('exited with code 3');
   });
 
+  it('keeps what a failing program printed on stdout, out of the error\'s message and inspection', async () => {
+    const err = await failure(runFile(node, ['-e', 'process.stdout.write("{\\"data\\":1}"); process.exitCode = 1'], { timeoutMs: 10_000 }));
+    expect(err.reason).toBe('exit');
+    expect(err.stdout).toBe('{"data":1}');
+    expect(err.message).not.toContain('data');
+    expect(Object.keys(err)).not.toContain('stdout');
+    expect(JSON.stringify(err)).not.toContain('data');
+  });
+
   it('rejects when the program is not found', async () => {
     const err = await failure(runFile('pitwall-test-no-such-binary', [], { timeoutMs: 10_000 }));
     expect(err.reason).toBe('not-found');

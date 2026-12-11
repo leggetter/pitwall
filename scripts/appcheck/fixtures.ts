@@ -1647,7 +1647,7 @@ export class World {
       job(NAMES.running2, { contextTokens: 245_000 }),
       job(NAMES.running3, { contextTokens: 612_000 }),
       job(NAMES.prompting, { status: 'waiting', state: 'blocked', waitingFor: 'permission prompt', needsYou: { reason: 'prompt' } }),
-      job(NAMES.finished, { state: 'done', alive: false, pid: undefined, finished: true, lastActivityAt: this.#ago(95) }),
+      job(NAMES.finished, { state: 'done', alive: false, pid: undefined, finished: true, finishedRecently: true, lastActivityAt: this.#ago(95) }),
       // With two roots it changed two repos under ~/oss most too, one with a long name, and runs 12 sub-agents (W149): Main repo still lists it
       // under api-server, in ~/code's tab, its line 2 ending "also in" that repo "+1", which gives way rather than overflow at 375.
       session(NAMES.fromRoot, {
