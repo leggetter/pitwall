@@ -46,9 +46,12 @@ const ODD_CHARACTER = /(?! )\p{Zs}|\p{Co}|\p{Cn}/u;
 /**
  * A name as the paragraph compares it with other sessions' names: ignoring case, and read as NFKC with
  * every space as U+0020, so another session whose name only looks like the lead's, such as one with a
- * no-break space, counts as sharing it (the review's F4). Stricter than the relay's nameKey(), so it fails safe.
+ * no-break space, counts as sharing it (the review's F4). Variation selectors (U+FE0E, U+FE0F) are dropped too, so
+ * "fix ⭐" and "fix ⭐️" count as the same name: they look alike, and a model copying one into SendMessage can add
+ * or drop the selector (W253's review). Stricter than the relay's nameKey(), so it fails safe.
  */
-export const lookAlikeKey = (name: string): string => name.normalize('NFKC').replace(/\p{Zs}/gu, ' ').toLowerCase();
+export const lookAlikeKey = (name: string): string =>
+  name.normalize('NFKC').replace(/[\uFE0E\uFE0F]/gu, '').replace(/\p{Zs}/gu, ' ').toLowerCase();
 
 /**
  * The characters a lead's name may have in the paragraph: letters, digits and combining marks of any script,

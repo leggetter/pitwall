@@ -171,7 +171,13 @@ function TellWorker({ session, leadName, onClose }: { session: SessionSummary; l
       }
     >
       <Alert tone="success" className="report-to-linked">
-        {leadName === undefined ? `pitwall now lists ${name} under the lead you picked.` : linkedPart(name, plainText(leadName))}
+        {leadName === undefined ? (
+          <>
+            pitwall now lists <bdi>{name}</bdi> under the lead you picked.
+          </>
+        ) : (
+          linkedPart(name, plainText(leadName))
+        )}
       </Alert>
       {brief.kind === 'loading' && (
         <p className="field-hint worker-brief-loading" data-worker-brief="loading">

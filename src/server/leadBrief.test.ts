@@ -180,4 +180,12 @@ describe('leadBrief() and workerBrief()', () => {
     const shared = snapshotOf(session(A, { name: 'pitwall-test-lead' }), session(B, { name: 'pitwall-test-lead' }));
     expect(leadBrief(store({ [A]: A }, {}), shared, A)).toMatchObject({ ok: false, error: expect.stringMatching(/Another running session/) });
   });
+
+  it('counts names that differ only by a variation selector as the same name (W253 review)', () => {
+    expect(lookAlikeKey('fix \u2B50')).toBe(lookAlikeKey('fix \u2B50\uFE0F'));
+    expect(lookAlikeKey('\u2764 lead')).toBe(lookAlikeKey('\u2764\uFE0F lead'));
+    expect(lookAlikeKey('lead')).toBe(lookAlikeKey('lead\uFE0E'));
+    const twins = snapshotOf(session(A, { name: 'pitwall-test-lead \u2B50' }), session(B, { name: 'pitwall-test-lead \u2B50\uFE0F' }));
+    expect(leadBrief(store({ [A]: A }, {}), twins, A)).toMatchObject({ ok: false, error: expect.stringMatching(/Another running session/) });
+  });
 });
