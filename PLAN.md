@@ -396,7 +396,7 @@ Phil, 2026-11-26: "When I try and orchestrate from one session to the other, I t
 
 ### M7 - Desktop app (Phil, 2026-12-01)
 
-A first-class desktop app for pitwall, with the browser still working (Phil, 2026-12-01: "The goal here is that we create a first class desktop application", and pitwall should still run from a browser). Planned, not started; where it goes in the order is Phil's call. Spike 023 picks the shell first, since Phil wants the alternatives to Electron looked at too.
+A first-class desktop app for pitwall, with the browser still working (Phil, 2026-12-01: "The goal here is that we create a first class desktop application", and pitwall should still run from a browser). Planned, not started. **Last on the roadmap** (Phil, 2026-12-11: "let's push the desktop to the back of the roadmap for now"), after M6 (Triage) and the open items; spike 023's findings stay for when it's picked up. Spike 023 picks the shell first, since Phil wants the alternatives to Electron looked at too.
 
 - **The shape: one server, two kinds of window.** pitwall already is a loopback server with browser clients. The app becomes the server's owner and one more client of it, so the web UI isn't forked.
   - **The server stays a loopback HTTP server, in its own process.** The supervisor's MCP server (`src/server/mcp.ts`), the plugin's hooks (through `server.json`, `src/server/serverFile.ts`) and the session links (`http://127.0.0.1:<port>/?session=…`) all need it. A separate process keeps sessions, recaps and the supervisor running when the window closes, and a server crash doesn't take the app down.
