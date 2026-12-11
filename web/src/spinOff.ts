@@ -259,6 +259,8 @@ export function clearWaitReason(session: Pick<SessionSummary, 'state' | 'status'
       return undefined;
     case 'tasks':
       if (tasks === undefined) return session.state === 'blocked' ? 'The job is waiting for you, but it still runs a task.' : 'The job still runs a task, such as a Monitor.';
+      // Listed working though state.json says the turn ended with only Monitors: the listing is the reason (W262 review).
+      if (tasks.turnEnded === true && session.state === 'working' && tasks.kinds?.every((kind) => kind === 'monitor') === true) return 'Claude Code still lists the job as working, so pitwall waits for it to settle.';
       return tasks.turnEnded === true ? `The job’s turn has ended, but it ${jobTasksText(tasks)}.` : `The job ${jobTasksText(tasks)}.`;
     case 'working':
       return 'The job is working on a turn.';
@@ -269,6 +271,20 @@ export function clearWaitReason(session: Pick<SessionSummary, 'state' | 'status'
     case 'not-idle':
       return `The job isn’t idle: Claude Code lists it as ${session.state ?? 'no state'} and ${session.status ?? 'no status'}.`;
   }
+}
+
+/**
+ * Beside an enabled Clear and continue when the job still runs only Monitors (W262): they keep running across
+ * the /clear, so their events reach the cleared session. Undefined otherwise, including a job with any other
+ * task or a queued prompt, whose button is off anyway.
+ */
+export function clearKeepsNote(session: Pick<SessionSummary, 'clearVerdict' | 'jobTasks'>): string | undefined {
+  const tasks = session.jobTasks;
+  if (session.clearVerdict !== 'ok' || tasks === undefined || tasks.running < 1 || (tasks.queued ?? 0) > 0) return undefined;
+  if (tasks.kinds.length === 0 || !tasks.kinds.every((kind) => kind === 'monitor')) return undefined;
+  return tasks.running === 1
+    ? 'The job’s Monitor keeps running after /clear, and its events go to the cleared session.'
+    : `The job’s ${tasks.running} Monitors keep running after /clear, and their events go to the cleared session.`;
 }
 
 /**

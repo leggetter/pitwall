@@ -21,6 +21,7 @@ import {
   clearFailedNote,
   autoContinueCardNote,
   clearWaitNote,
+  clearKeepsNote,
   clearWaitReason,
   checkSpinOff,
   continuationTitle,
@@ -166,6 +167,8 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
   const clearWait = canClear ? clearWaitReason(session) : undefined;
   // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
   const waitShown = clearWait !== undefined && !clearing;
+  // W262: on, with only Monitors running, which keep running after the /clear.
+  const clearKeeps = canClear && clearWait === undefined ? clearKeepsNote(session) : undefined;
   // End session on the old interactive session is offered beside Start, never done for you (W168).
   const canEnd = handoff && session.kind === 'interactive' && session.alive && session.ended !== true && !session.stale;
   const parts = spinOff.kind === 'proposal' ? visibleParts(spinOff.prompt) : [];
@@ -191,6 +194,11 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
           {waitShown && (
             <p className="approval-note" id={ids.wait} data-clear-wait>
               {clearWaitNote(clearWait)}
+            </p>
+          )}
+          {clearKeeps !== undefined && (
+            <p className="approval-note" data-clear-keeps>
+              {clearKeeps}
             </p>
           )}
           {autoContinueCardNote(session.autoContinue, spinOff.key, spinOff.kind === 'proposal' && spinOff.source === 'recap') !== undefined && (

@@ -47,6 +47,8 @@ export interface SpinOffBlockCardProps {
   continuable?: boolean | undefined;
   /** Why Clear and continue is off now (W232, clearWaitReason()), or undefined when the job is idle. */
   clearWait?: string | undefined;
+  /** While it's on, that the job's Monitors keep running after the /clear (W262, clearKeepsNote()). */
+  clearKeeps?: string | undefined;
   jobFolder?: string | undefined;
   onStart: (checked: CheckedSpinOff) => void;
   onOpenSession?: ((sessionId: string) => void) | undefined;
@@ -54,7 +56,7 @@ export interface SpinOffBlockCardProps {
   onCleared?: ((sessionId: string, key: string, from: string) => void) | undefined;
 }
 
-export function SpinOffBlockCard({ session, spinOff, settled, current, continuable, clearWait, jobFolder, trustedLead, isWorker, unconfirmedLead, onStart, onOpenSession, onCleared }: SpinOffBlockCardProps) {
+export function SpinOffBlockCard({ session, spinOff, settled, current, continuable, clearWait, clearKeeps: keepsNote, jobFolder, trustedLead, isWorker, unconfirmedLead, onStart, onOpenSession, onCleared }: SpinOffBlockCardProps) {
   const api = useContext(ApiContext);
   const ids = { heading: useId(), notes: useId(), wait: useId() };
   const [busy, setBusy] = useState(false);
@@ -69,6 +71,8 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
   const canClear = handoff && current === true && continuable === true && !endsWithBackslash(spinOff.prompt) && onCleared !== undefined && settled?.how !== 'started';
   // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
   const waitShown = clearWait !== undefined && !clearing;
+  // W262: on, with only Monitors running, which keep running after the /clear.
+  const clearKeeps = canClear && clearWait === undefined ? keepsNote : undefined;
   const parts = visibleParts(spinOff.prompt);
   const notes = [overflowing ? lengthNote(spinOff.prompt) : undefined, hiddenNote(parts), ...typedPromptNotes(spinOff.prompt)].filter((note) => note !== undefined);
 
@@ -108,6 +112,11 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
       {canClear && waitShown && (
         <p className="approval-note" id={ids.wait} data-clear-wait>
           {clearWaitNote(clearWait)}
+        </p>
+      )}
+      {clearKeeps !== undefined && (
+        <p className="approval-note" data-clear-keeps>
+          {clearKeeps}
         </p>
       )}
       <WorkerCardNote session={session} spinOff={spinOff} trustedLead={trustedLead === true} isWorker={isWorker === true} unconfirmedLead={unconfirmedLead === true} />

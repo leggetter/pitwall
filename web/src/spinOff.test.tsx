@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SessionSummary, SpinOff } from '../../src/shared/protocol.js';
 import type { StorageSource } from './groupState.js';
 import type { ApiClient } from './api.js';
-import { canClearAndContinue, clearWaitReason, folderDiffers, jobTasksText, openSpinOffs, readDismissed, sessionCanContinue, useDismissedSpinOffs, SPIN_OFFS_CAP, SPIN_OFFS_KEY, spinOffCount, spinOffId } from './spinOff.js';
+import { canClearAndContinue, clearKeepsNote, clearWaitReason, folderDiffers, jobTasksText, openSpinOffs, readDismissed, sessionCanContinue, useDismissedSpinOffs, SPIN_OFFS_CAP, SPIN_OFFS_KEY, spinOffCount, spinOffId } from './spinOff.js';
 import { NO_WORK } from './work.js';
 import { group, minutesAgo, session } from './test/fixtures.js';
 
@@ -142,6 +142,22 @@ describe('canClearAndContinue', () => {
     expect(canClearAndContinue(session({ alive: false }), proposal)).toBe(false);
     expect(canClearAndContinue(session({ kind: 'interactive' }), proposal)).toBe(false);
     expect(canClearAndContinue(session(), { ...proposal, prompt: 'Continues session 55555555-5555-4555-8555-555555555555.\nCarry on.' })).toBe(false);
+  });
+});
+
+describe('clearKeepsNote (W262)', () => {
+  it('says the Monitors keep running when Clear and continue is on and only Monitors run', () => {
+    expect(clearKeepsNote({ clearVerdict: 'ok', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } })).toBe('The job’s Monitor keeps running after /clear, and its events go to the cleared session.');
+    expect(clearKeepsNote({ clearVerdict: 'ok', jobTasks: { running: 2, kinds: ['monitor'], turnEnded: true } })).toBe('The job’s 2 Monitors keep running after /clear, and their events go to the cleared session.');
+  });
+
+  it('says nothing when it is off, nothing runs, another kind runs, or a prompt is queued', () => {
+    expect(clearKeepsNote({ clearVerdict: 'tasks', jobTasks: { running: 1, kinds: ['monitor'] } })).toBeUndefined();
+    expect(clearKeepsNote({ clearVerdict: 'ok' })).toBeUndefined();
+    expect(clearKeepsNote({ clearVerdict: 'ok', jobTasks: { running: 2, kinds: ['monitor', 'artifact_watch'] } })).toBeUndefined();
+    expect(clearKeepsNote({ clearVerdict: 'ok', jobTasks: { running: 1, kinds: [] } })).toBeUndefined();
+    expect(clearKeepsNote({ clearVerdict: 'ok', jobTasks: { running: 1, queued: 1, kinds: ['monitor'] } })).toBeUndefined();
+    expect(clearKeepsNote({ clearVerdict: 'ok', jobTasks: { running: 0, queued: 1, kinds: [] } })).toBeUndefined();
   });
 });
 

@@ -296,6 +296,8 @@ export interface TerminalHandoff {
   from: string;
   /** Why it's off now (clearWaitReason()), or undefined when the job is idle. */
   wait?: string | undefined;
+  /** While it's on: that the job's Monitors keep running after the /clear (W262, clearKeepsNote()). */
+  keeps?: string | undefined;
   onCleared: OnCleared;
   /** An `auto` thread's wait (W217 option A, the review's L1): when it continues, and the switch to Ask that stops it. */
   auto?: { at: string; onAsk: () => void } | undefined;
@@ -823,6 +825,11 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
       {handoff && handoffWaitShown && clearedKey !== handoff.key && (
         <p className="attach-handoff-note" id={handoffWaitId} data-clear-wait="">
           {clearResumeWaitNote(handoff.wait!)}
+        </p>
+      )}
+      {handoff && !handoffWaitShown && handoff.keeps !== undefined && clearedKey !== handoff.key && (
+        <p className="attach-handoff-note" data-clear-keeps="">
+          {handoff.keeps}
         </p>
       )}
       {handoff && clearError !== undefined && clearError.key === handoffKey && (

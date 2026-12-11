@@ -1485,7 +1485,7 @@ export class World {
     if (!session) return;
     const next: SessionSummary = { ...session, ...change };
     if (next.kind === 'background' && next.alive && !('clearVerdict' in change)) {
-      next.clearVerdict = clearVerdict({ state: next.state, status: next.status, waitingFor: next.waitingFor, replyWait: 'unknown', inFlight: next.jobTasks === undefined ? 'none' : 'some' });
+      next.clearVerdict = clearVerdict({ state: next.state, status: next.status, waitingFor: next.waitingFor, replyWait: 'unknown', inFlight: inFlightOfTasks(next.jobTasks) });
     }
     this.#sessions.set(sessionId, next);
   }
@@ -1940,4 +1940,11 @@ export function trustScreen(cwd: string, { cols, rows }: TerminalSize): string {
     `\u001b[2m${fit('Enter to confirm · Esc to cancel')}\u001b[0m`,
   ].slice(0, rows);
   return `\u001b[H\u001b[2J${lines.map((line, i) => `${at(i + 1)}${line}`).join('')}`;
+}
+
+/** What the adapter would say of these tasks (W262): Monitors alone once the turn ended are 'monitors'. */
+function inFlightOfTasks(tasks: SessionSummary['jobTasks']): 'none' | 'monitors' | 'some' {
+  if (tasks === undefined) return 'none';
+  const onlyMonitors = tasks.running > 0 && (tasks.queued ?? 0) === 0 && tasks.kinds.length > 0 && tasks.kinds.every((kind) => kind === 'monitor');
+  return onlyMonitors && tasks.turnEnded === true ? 'monitors' : 'some';
 }

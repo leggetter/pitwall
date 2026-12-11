@@ -310,6 +310,16 @@ const part: Part = {
       // No click here: the pointer would stay over the list and show a later step's tooltip at 375 px. A click on
       // the off button sending nothing is ClearAndContinue.test.tsx's.
       t.expectEqual(t.server.records.clears, [], 'nothing was sent');
+      // W262: once only a Monitor runs after the turn ended (listed done and busy), Clear and continue is on and says the Monitor keeps running.
+      t.server.world.need(job.sessionId, { state: 'done', status: 'busy', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } });
+      t.server.broadcast();
+      await page.waitFor('the Monitor note', `!!${card}?.querySelector('[data-clear-keeps]')`);
+      const monitor = await look();
+      const keeps = await page.evaluate<string | null>(`${card}.querySelector('[data-clear-keeps]')?.textContent ?? null`);
+      t.expect(monitor.wait === null && monitor.buttons.find((b) => b.text === 'Clear and continue')?.off === false, 'Clear and continue is on with only a Monitor running', monitor);
+      t.expectEqual(keeps, 'The job’s Monitor keeps running after /clear, and its events go to the cleared session.', 'the card says the Monitor keeps running');
+      t.expect(monitor.left >= 0 && monitor.right <= t.viewport.width, 'inside the window', monitor);
+      await t.shot('handoff-job-monitor');
       // Once the job is idle, the reason goes and Clear and continue is on.
       t.server.world.need(job.sessionId, { state: 'done', status: 'idle', jobTasks: undefined });
       t.server.broadcast();
