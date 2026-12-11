@@ -20,6 +20,15 @@ export function canFlag(session: SessionSummary): boolean {
   return indexNeedsYou(session) && session.flagged === undefined && session.alive && session.pid !== undefined;
 }
 
+/**
+ * A finished or ended session whose last message asked you something, while that doesn't put it in
+ * Needs you: its row and view add an outline "Asked you". Not a job that finished `done` (W252,
+ * keepsOwnNeeds()), whose question keeps it in Needs you, with the status badge "Asked you".
+ */
+export function finishedAsked(session: SessionSummary): boolean {
+  return session.finished && session.askedYou !== undefined && !indexNeedsYou(session);
+}
+
 /** Whether it can be snoozed (W154): it needs you, by the index, and isn't flagged or snoozed already. */
 export function canSnooze(session: SessionSummary): boolean {
   return indexNeedsYou(session) && session.flagged === undefined && session.snoozed === undefined;

@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionGroup, SessionSummary } from '../../src/shared/protocol.js';
 import {
+  finishedAsked,
   allFinished,
   compareSessions,
   FILTER_CHIPS,
@@ -121,6 +122,17 @@ describe('listScope', () => {
     // Every reason alike, by activity (W69): asked you was active most recently.
     expect(names(current)).toEqual(['asked', 'background-blocked', 'interactive-waiting']);
     expect(finished).toEqual([]);
+  });
+
+  it('keeps a job that finished done in Needs you for its question (W252), but not a stopped one; no outline Asked you beside the badge', () => {
+    const askedYou = { reason: 'question', excerpt: 'PR?' } as const;
+    const doneAsked = session({ name: 'done-asked', ...done, finishedRecently: true, shortId: 'b7', askedYou, needsYou: { reason: 'asked' } });
+    const stoppedAsked = session({ name: 'stopped-asked', ...done, state: 'stopped', shortId: 'b6', askedYou, needsYou: { reason: 'asked' } });
+    const more = group({ key: `${ROOT}/more`, label: 'more', sessions: [doneAsked, stoppedAsked] });
+    const { current } = listScope([more], { kind: 'needs-you' });
+    expect(names(current)).toEqual(['done-asked']);
+    expect(finishedAsked(doneAsked)).toBe(false);
+    expect(finishedAsked(stoppedAsked)).toBe(true);
   });
 
   it('lists only the starred sessions under Starred, from every group, each once, finished ones apart, in the order chosen (W53)', () => {

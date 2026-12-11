@@ -20,6 +20,11 @@
 //                   the page's Needs you counts it, W106), by the PR list start() is given (W128):
 //                   a recap of its latest activity, so it says what's left while it sits in Needs
 //                   you, and none again until its transcript changes. No turn check: none runs
+//   once finished   a background job that finished in state `done` within the last 7 days (keepsOwnNeeds(),
+//                   W252's review), with a readable transcript: as for its PR, a recap of its latest activity
+//                   once, when it has none or its recap is older than that activity, so its row's Turn ended
+//                   gives way to what the recap says; the done job's wait (waitAfterTurn()), so at most one
+//                   call every 5 minutes; a failure waits for new activity. Older ones show Done, unrecapped
 //   on demand       refresh(), for any listed session with a transcript, ended ones included
 //
 // At most two calls at a time. Each session is queued at most once: on-demand requests first, then
@@ -76,7 +81,7 @@
 // title, how many to-dos are yours and the first of them), its title from the recap, and Needs you's
 // 'recap' reason (protocol.ts NeedsYou), with that first to-do for you, when the recap is current,
 // says it's waiting on you, and no earlier reason holds; never for a working, stale or finished
-// session.
+// session, but for a job that finished `done` (W252), which keeps it.
 // Before pitwall's first recap of a session, and while the day's budget is spent, Claude Code's own
 // `away_summary` stands in for it (source 'claude-code'), which never sets Needs you.
 //
@@ -113,6 +118,7 @@ import { pitwallHome } from '../server/launch.js';
 import { modelRejectedMessage } from '../server/work.js';
 import { checkClaudeVersion, prepareRelayDir } from '../server/relay.js';
 import { recapHandoff } from './handoff.js';
+import { keepsOwnNeeds } from '../shared/needsYou.js';
 import { budgetFile, type BudgetStore } from './budget.js';
 import { runRecapCall, spawnRecapChild, type CallOutcome, type RecapSpawner } from './call.js';
 import { recapStoreDir, type RecapStore } from './store.js';
@@ -542,8 +548,10 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
 
   /** Whether the snapshot's `session` is due an automatic recap now. */
   function due(session: SessionSummary, nowMs: number, owners: ReadonlySet<string>): boolean {
-    const forPr = !recapsAutomatically(session) && recapsForItsPr(session, owners);
-    if ((!forPr && !recapsAutomatically(session)) || session.transcript !== 'ok') return false;
+    // Once per activity, with no turn check: a finished session for its PR (W128), or a job that finished
+    // `done` within 7 days (W252's review), whose row shows Turn ended until a recap reads its last reply.
+    const once = !recapsAutomatically(session) && (recapsForItsPr(session, owners) || keepsOwnNeeds(session));
+    if ((!once && !recapsAutomatically(session)) || session.transcript !== 'ok') return false;
     const activity = parseMs(session.lastActivityAt);
     if (Number.isNaN(activity)) return false;
     const previous = recaps.get(session.sessionId);
@@ -551,10 +559,10 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     const failed = failures.get(session.sessionId);
     // A finished session gets no new activity, so a call that keeps failing would retry every
     // RETRY_AFTER_FAILURE_MS all day (#130's review): for one, a failure waits for new activity, or a refresh.
-    if (failed !== undefined && failed.throughMs >= activity && (forPr || nowMs - failed.atMs < RETRY_AFTER_FAILURE_MS)) return false;
+    if (failed !== undefined && failed.throughMs >= activity && (once || nowMs - failed.atMs < RETRY_AFTER_FAILURE_MS)) return false;
     if (nowMs - activity < waitAfterTurn(session, previous, nowMs)) return false;
     // A finished session has no turn running, whatever its transcript's last mark says.
-    return forPr || turnOver(session);
+    return once || turnOver(session);
   }
 
   /**
@@ -623,7 +631,8 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
    * every 5 minutes, as one that woke every 6 minutes already was, whether its calls succeed or not.
    */
   function waitAfterTurn(session: SessionSummary, previous: SessionRecap | undefined, nowMs: number): number {
-    if (jobDone(session)) {
+    // A job that finished `done` within 7 days (W252's review) has handed back for good: the same wait.
+    if (jobDone(session) || keepsOwnNeeds(session)) {
       const recapAt = previous === undefined ? Number.NaN : parseMs(previous.at);
       const started = callStarts.get(session.sessionId);
       const lastCall = Math.max(Number.isNaN(recapAt) ? -Infinity : recapAt, started ?? -Infinity);
@@ -1063,7 +1072,8 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
 
   /** Needs you's 'recap' reason, when it holds and no earlier reason does (NeedsYou's order). */
   function needsYouOf(session: SessionSummary, recap: SessionRecap): NeedsYou | undefined {
-    if (recap.source !== 'pitwall' || recap.stale === true || session.stale || session.finished) return undefined;
+    // A job that finished `done` keeps its recap's to-do for you (W252, keepsOwnNeeds()); other finished sessions don't.
+    if (recap.source !== 'pitwall' || recap.stale === true || session.stale || (session.finished && !keepsOwnNeeds(session))) return undefined;
     // While its turn runs, only a step that is due whatever it waits on counts (W174): the session may be
     // about to ask you itself, so a waitingOn of 'you' alone isn't enough, as before.
     const next = working(session) ? dueNow(recap) : yourNext(recap);

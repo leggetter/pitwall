@@ -1,6 +1,7 @@
 // Turning validated rows and transcript fields into the contract's sessions and groups.
 
 import { isOwnHandoff } from '../shared/handoff.js';
+import { keepsOwnNeeds } from '../shared/needsYou.js';
 import { PR_LINKS_STRONG_MAX, type BackgroundState, type NeedsYou, type SessionGroup, type SessionKind, type SessionSummary } from '../shared/protocol.js';
 import type { AgentRow } from './agents.js';
 import { groupLabel, type GroupKey } from './grouping.js';
@@ -18,6 +19,12 @@ export function isStale(row: AgentRow, lastActivityAt: string | undefined, nowMs
   if (row.kind !== 'background' || row.state !== 'blocked') return false;
   const activity = Date.parse(lastActivityAt ?? row.startedAt);
   return Number.isFinite(activity) && nowMs - activity > STALE_AFTER_MS;
+}
+
+/** Activity at `iso` is at most STALE_AFTER_MS old (W252's review); false when it can't be read. */
+function isRecent(iso: string, nowMs: number): boolean {
+  const activity = Date.parse(iso);
+  return Number.isFinite(activity) && nowMs - activity <= STALE_AFTER_MS;
 }
 
 /**
@@ -85,6 +92,8 @@ export function toSessionSummary(
     transcript: transcript.transcript,
   };
   if (extras.ended === true) summary.ended = true;
+  // The cutoff a blocked job goes stale at also ends a finished job's own Needs you reasons (W252's review).
+  if (summary.finished && isRecent(transcript.lastActivityAt ?? row.startedAt, nowMs)) summary.finishedRecently = true;
   if (extras.cwdMissing === true) summary.cwdMissing = true;
   if (row.shortId !== undefined) summary.shortId = row.shortId;
   if (row.pid !== undefined) summary.pid = row.pid;
@@ -117,7 +126,8 @@ export function toSessionSummary(
 
 /**
  * Why the session needs you (NeedsYou), the first reason that holds, in the contract's order; never
- * on a stale or finished session (spike 007's recommendation).
+ * on a stale or finished session (spike 007's recommendation), except 'asked' on a job that finished
+ * `done` (W252, keepsOwnNeeds()), whose process ending doesn't answer its question.
  * 1. 'prompt': Claude Code shows a prompt, status 'waiting'.
  * 2. 'claude-code': the job's `state.json` has a `needs` line that isn't the start placeholder.
  * 3. 'asked': askedYou is set, so the last turn ended asking you something.
@@ -131,7 +141,9 @@ export function toSessionSummary(
  * So `state: 'blocked'` alone no longer counts when the job's file was read and asks nothing.
  */
 function needsYouOf(row: AgentRow, summary: SessionSummary, transcript: TranscriptInfo, extras: SummaryExtras): NeedsYou | undefined {
-  if (summary.stale || summary.finished) return undefined;
+  if (summary.stale) return undefined;
+  // A job that finished `done` keeps a question its last turn asked (W252): no process is left for the other reasons.
+  if (summary.finished) return keepsOwnNeeds(summary) && summary.askedYou !== undefined ? { reason: 'asked' } : undefined;
   if (row.status === 'waiting') return { reason: 'prompt' };
   if (extras.job?.kind === 'needs') return { reason: 'claude-code', text: extras.job.text };
   if (summary.askedYou !== undefined) return { reason: 'asked' };

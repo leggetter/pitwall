@@ -269,6 +269,13 @@ export interface SessionSummary {
    */
   finished: boolean;
   /**
+   * True for a finished session whose last activity (lastActivityAt, or startedAt when the transcript
+   * is unavailable) is at most 7 days old (STALE_AFTER_MS, the cutoff `stale` uses), set by the index
+   * when it lists it (W252's review). Only a job that finished `done` within it keeps its own Needs you
+   * reasons and shows Turn ended (keepsOwnNeeds()); an older one is plain Done, as before W252.
+   */
+  finishedRecently?: true;
+  /**
    * True for an interactive session that has ended (W66, spike 006): its
    * process has exited, as when its terminal closed or the machine restarted,
    * so `claude agents --all` no longer lists it, and pitwall found it from its

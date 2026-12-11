@@ -4,7 +4,7 @@
 // no text from a session beyond what the badge's label carries.
 import { CONTEXT_LIMIT_DEFAULT, contextHighOf, type RecapWaitingOn, type SessionSummary } from './protocol.js';
 import { isOwnHandoff } from './handoff.js';
-import { indexNeedsYou, isBusy, needsAttention } from './needsYou.js';
+import { indexNeedsYou, isBusy, keepsOwnNeeds, needsAttention } from './needsYou.js';
 
 /**
  * A session that needs you, by the index, but that you flagged as not needing you (W153), for what
@@ -86,15 +86,18 @@ export function isHandedOff(session: SessionSummary): boolean {
 }
 
 /**
- * A running background job that Claude Code calls done, whose newest reply no recap of pitwall's has read
+ * A background job that Claude Code calls done, whose newest reply no recap of pitwall's has read
  * yet (W249): it has no recap, Claude Code's away_summary in its place (which says nothing of what's
  * left), or one older than its newest activity (stale, as the engine sets it from `throughAt`). Claude
  * Code's `done` means the job ended its turn and handed back, not that the work is finished, so until a
- * recap has read that reply pitwall can't tell Done from a question or a step for you. Never a finished
- * or ended session, whose process is gone. With `--no-recaps` no recap is ever made, so it stays so.
+ * recap has read that reply pitwall can't tell Done from a question or a step for you. A running job,
+ * or since W252 one that finished `done` (keepsOwnNeeds()): its process ending says nothing of its
+ * reply either, and one that exits before its recap went straight to a green Done (W249's review).
+ * Never a stopped, failed or ended one. With `--no-recaps` no recap is ever made, so it stays so.
  */
 export function isTurnEnded(session: SessionSummary): boolean {
-  if (session.state !== 'done' || !session.alive || session.finished || session.ended === true) return false;
+  if (session.state !== 'done' || session.ended === true) return false;
+  if (!(session.alive && !session.finished) && !keepsOwnNeeds(session)) return false;
   const recap = session.recap;
   return recap === undefined || recap.source !== 'pitwall' || recap.stale === true;
 }
@@ -152,11 +155,12 @@ export interface StatusBadge {
  * ended", subtle and neutral, in Done's place (W249, isTurnEnded()): Claude Code's done means it ended its
  * turn, and the reply may ask you something or promise more work (Phil, 2026-12-09: "it clearly wasn't
  * done"). Once a recap has read it, the recap decides, as above; Done is left for a recap that names no
- * one, or for a finished job.
+ * one. A job that finished `done` (W252) is read the same way: its question or its recap's to-do for
+ * you keeps it in Needs you, and with no recap that has read its last reply it shows Turn ended.
  * A blocked job that needs nothing of you shows as its process does: idle, with no badge in the list
  * and "Idle" in the session view, or Busy, or Not running. A stale one keeps its "Blocked" text,
- * outlined. A finished session shows its state (done, stopped or failed) even when it asked
- * something; its row shows that separately, as an outline badge. An ended interactive session
+ * outlined. A finished session shows its state (stopped or failed) even when it asked
+ * something; its row shows that separately, as an outline badge. Not a job that finished `done` (W252), above. An ended interactive session
  * (W67), whose process has exited, shows Ended, as a stopped one shows Stopped: it has no status or
  * state.
  *
@@ -235,9 +239,9 @@ export const STATUS_RULES: Readonly<Record<SessionStatus, string>> = {
   failed: "Claude Code's background state is failed.",
   'handed-off': "Its newest message is its own hand-off (spinOff is its own, from a `Continues session <id>.` block or its recap's word-for-word quote), whatever Claude Code's state, but not failed or stopped. It carries on after /clear, so it isn't done. It is in Needs you itself (reason 'handed-off', W225), with its card, until your next prompt, the job's new session id, or the proposal is started or dismissed.",
   'waiting-on': "Claude Code says done, but pitwall's own current recap says it waits on CI, another session or someone else.",
-  'turn-ended': "Claude Code's background state is done and its process is running (not finished or ended), but no recap of pitwall's has read its newest reply: there is none (as with --no-recaps), only Claude Code's away_summary, or it is older than the newest activity. Claude Code's done means the turn ended, not that the work is finished.",
-  done: "Claude Code's background state is done, and its recap doesn't say it waits on anyone else: a running job's recap of pitwall's has read its newest reply, or the job has finished.",
-  stopped: "Claude Code's background state is stopped.",
+  'turn-ended': "Claude Code's background state is done, its process is running or it finished by itself (not stopped, failed or ended), but no recap of pitwall's has read its newest reply: there is none (as with --no-recaps), only Claude Code's away_summary, or it is older than the newest activity. Claude Code's done means the turn ended, not that the work is finished.",
+  done: "Claude Code's background state is done, nothing it asked or its recap's to-do for you holds, and a recap of pitwall's has read its newest reply and doesn't say it waits on anyone else, whether its process runs or has ended.",
+  stopped: "Claude Code's background state is stopped, or pitwall's Stop ended a job Claude Code still calls done (claude stop leaves a done job at done). A stopped job never needs you itself.",
   'not-running': 'Its process is not alive, and it is not done, failed or stopped.',
   busy: "Claude Code's process status is busy.",
   working: "Claude Code's background state is working, while the process is alive and not busy or idle.",

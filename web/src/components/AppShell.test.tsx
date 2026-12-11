@@ -887,7 +887,7 @@ describe('session rows', () => {
           sessions: [
             session({ name: 'a', status: 'busy' }),
             session({ name: 'b', status: 'idle' }),
-            session({ name: 'c', kind: 'background', shortId: 'c1', state: 'done', alive: false, status: undefined, finished: true }),
+            session({ name: 'c', kind: 'background', shortId: 'c1', state: 'done', alive: false, status: undefined, finished: true, finishedRecently: true }),
             session({ name: 'd', kind: 'background', shortId: 'd1', state: 'failed', alive: false, status: undefined, finished: true }),
             session({ name: 'e', kind: 'background', shortId: 'e1', state: 'stopped', alive: false, status: undefined, finished: true }),
             session({ name: 'f', alive: false, status: undefined }),
@@ -901,7 +901,7 @@ describe('session rows', () => {
     expect(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((name) => badges(name).join(', '))).toEqual([
       'Busy',
       '',
-      'Done',
+      'Turn ended', // finished done, and no recap has read it (W252)
       'Failed',
       'Stopped',
       'Not running',
@@ -1212,7 +1212,7 @@ describe('finished sessions', () => {
         sessions: [
           session({ name: 'live-one', status: 'busy' }),
           session({ name: 'idle-done', kind: 'background', shortId: 'bg1', state: 'done', status: 'idle' }),
-          session({ name: 'done-one', ...finished, shortId: 'bg2', state: 'done', askedYou: { reason: 'question', excerpt: 'Open the PR?' } }),
+          session({ name: 'done-one', ...finished, finishedRecently: true, shortId: 'bg2', state: 'done', askedYou: { reason: 'question', excerpt: 'Open the PR?' } }),
           session({ name: 'failed-one', ...finished, shortId: 'bg3', state: 'failed' }),
         ],
       }),
@@ -1306,7 +1306,8 @@ describe('finished sessions', () => {
     expect(done.className).toContain('finished');
     expect(done.className).not.toContain('attention');
     expect(done.dataset.attention).toBeUndefined();
-    expect(badges('done-one')).toEqual(['Done', 'Asked you']);
+    // Finished done with no recap that has read it: Turn ended (W252). The fixture has no index reason, so the question stays an outline.
+    expect(badges('done-one')).toEqual(['Turn ended', 'Asked you']);
     const asked = within(done).getByText('Asked you').closest('.badge')!;
     expect(asked.className).toContain('badge-outline');
     expect(asked.hasAttribute('data-status')).toBe(false);
