@@ -37,6 +37,7 @@ const KEY = '0123456789abcdef';
 const PROMPT = 'Tidy the made-up README.\n\nKeep the install steps as they are.';
 const PROPOSAL: SpinOff = { kind: 'proposal', key: KEY, folder: DOCS, name: 'tidy-readme', prompt: PROMPT };
 const ASKER_ID = '00000000-0000-4000-8000-000000163001';
+const OTHER_LEAD_ID = '00000000-0000-4000-8000-000000163099';
 const STARTED = { shortId: 'so163', name: 'tidy-readme' } as const;
 
 const asker = (spinOff: SpinOff | null): SessionSummary => session({ sessionId: ASKER_ID, name: 'export-work', cwd: DEMO, ...(spinOff === null ? {} : { spinOff }) });
@@ -62,6 +63,7 @@ function fakeServer(check: [number, unknown] = [200, { ok: true, cwd: DOCS, name
       return new Response(JSON.stringify({ ok: false, error: 'not in this test' }), { status: 409 });
     }
     if (url === leadBriefPath(ASKER_ID)) return new Response(JSON.stringify(brief), { status: 200 });
+    if (url === leadBriefPath(OTHER_LEAD_ID)) return new Response(JSON.stringify({ ok: true, leadId: OTHER_LEAD_ID, leadName: 'other-lead', text: 'Your lead is the session named "other-lead".' }), { status: 200 });
     return new Response(JSON.stringify({ sessionId: 'x', entries: [] }), { status: 200 });
   });
   return { fetch, posts: () => posts };
@@ -275,6 +277,22 @@ describe('a spin-off proposal that reports back', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
     expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toEqual({ cwd: DOCS, name: 'tidy-readme', prompt: PROMPT, lead: ASKER_ID, leadName: 'export-work' });
     await waitFor(() => expect(server.posts().find((post) => post.url === workerStartedPath(ASKER_ID))?.body).toEqual({ shortId: STARTED.shortId }));
+  });
+
+  it('links the worker to the lead picked in Reports to when it isn’t the one that proposed it (W261 review)', async () => {
+    const server = fakeServer(CHECKED);
+    const trusted = { lead: { workers: [], marked: true as const, trusted: true as const } };
+    const other = session({ sessionId: OTHER_LEAD_ID, name: 'other-lead', cwd: DOCS, ...trusted });
+    renderAppShell(server, snapshot([group({ key: DEMO, label: 'demo-app', root: ROOT, sessions: [{ ...asker(WORKER), ...trusted }, other] })], { roots: [ROOT] }));
+    fireEvent.click(within(card()).getByRole('button', { name: 'Start…' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).not.toBeNull());
+    fireEvent.change(within(dialog()).getByLabelText('Reports to'), { target: { value: OTHER_LEAD_ID } });
+    await waitFor(() => expect(dialog().querySelector('[data-worker-brief="ok"]')?.textContent).toContain('other-lead'));
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toMatchObject({ lead: OTHER_LEAD_ID, leadName: 'other-lead' });
+    await waitFor(() => expect(server.posts().find((post) => post.url === workerStartedPath(OTHER_LEAD_ID))?.body).toEqual({ shortId: STARTED.shortId }));
+    expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
   });
 
   const snapOf = (extra: Partial<SessionSummary>, spinOff: SpinOff = WORKER) =>
