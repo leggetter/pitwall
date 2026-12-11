@@ -422,6 +422,8 @@ export interface ResetOptions {
   supervisorQueued?: boolean;
   /** Whether New conversation is refused as if another tab had pressed Start in between: a refusal the snapshot didn't show (W136). */
   supervisorRaced?: boolean;
+  /** Whether pitwall started the conversation shown by itself (W179), the last one being over the supervisor's limit. */
+  supervisorRestart?: boolean;
   /** Whether NAMES.cloned is listed too (W145), a session that started in docs-site and worked in sdk-cli alone. */
   cloned?: boolean;
   /**
@@ -503,6 +505,7 @@ export class World {
   /** A message of yours waits for its next start (W136's refusal). */
   #supervisorQueued = false;
   #supervisorRaced = false;
+  #supervisorRestart = false;
   /** Each made-up turn's number: Stop and a reset end the one running, so its later steps do nothing. */
   #supervisorTurn = 0;
 
@@ -557,6 +560,7 @@ export class World {
     this.#supervisorContext = history ? SUPERVISOR_CONTEXT : undefined;
     this.#supervisorQueued = options.supervisorQueued ?? false;
     this.#supervisorRaced = options.supervisorRaced ?? false;
+    this.#supervisorRestart = options.supervisorRestart ?? false;
   }
 
   // --- The supervisor (W114) ---------------------------------------------------------------------
@@ -572,6 +576,7 @@ export class World {
     if (this.#supervisorCost > 0) state.costUsd = this.#supervisorCost;
     if (this.#handoffs.length > 0) state.handoffs = [...this.#handoffs];
     if (this.#supervisorContext !== undefined) state.contextTokens = this.#supervisorContext;
+    if (this.#supervisorRestart) state.restart = { reason: 'limit', contextTokens: 132_000, limit: 100_000, at: this.#ago(6) };
     return state;
   }
 

@@ -446,6 +446,19 @@ describe('its context and New conversation (W136)', () => {
     expect(meta.querySelector('[data-supervisor-context] .badge')?.textContent).toBe('Context 412K, over 400K');
   });
 
+  it('says, as a status, when pitwall started a new conversation by itself and why (W179), and nothing otherwise', async () => {
+    const { update } = renderAppShell(snap({ status: 'idle', approvals: [] }), { search: '?view=all&supervisor' });
+    await settle();
+    const note = () => view()!.querySelector<HTMLElement>('.supervisor-restart')!;
+    expect(note().getAttribute('role')).toBe('status');
+    expect(note().textContent).toBe('');
+    update(snap({ status: 'working', approvals: [], restart: { reason: 'limit', contextTokens: 120_000, limit: 100_000, at: minutesAgo(1) } }));
+    await settle();
+    expect(note().dataset.supervisorRestart).toBe('limit');
+    expect(note().textContent).toMatch(/^pitwall started a new conversation at .+: the last one had 120K of context, over the supervisor's limit of 100K\. /);
+    expect(note().textContent).toContain("The last conversation's transcript stays on disk.");
+  });
+
   it('asks in the page first: Cancel takes focus, and Cancel or Escape sends nothing, keeps the view and gives focus back', async () => {
     const fetch = fakeServer({ page });
     renderAppShell(snap({ status: 'idle', sessionId: 'sup-1', approvals: [], lastTurnAt: minutesAgo(2) }), { fetch, search: '?view=all&supervisor' });

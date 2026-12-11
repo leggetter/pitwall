@@ -810,6 +810,12 @@ export interface ContextLimits {
   handoff: number;
   /** A sub-agent's context, at which it's told to finish and a message to a finished one is refused; twice it is the second level. */
   subagents: number;
+  /**
+   * The supervisor's own conversation (W179): a message you send while its context is over this starts
+   * a new conversation first, and one that asks about a session the conversation hasn't been about does
+   * so over half of it (supervisorSessionLimitOf()). SUPERVISOR_CONTEXT_LIMIT_DEFAULT unless set.
+   */
+  supervisor: number;
 }
 
 /** pitwall's own limit for both, W133's 200K. */
@@ -819,16 +825,33 @@ export const CONTEXT_LIMIT_MIN = 50_000;
 /** The largest: Claude Code's largest context window is 1M tokens, so a limit over it would never be reached. */
 export const CONTEXT_LIMIT_MAX = 1_000_000;
 
-export const CONTEXT_LIMITS_DEFAULT: Readonly<ContextLimits> = Object.freeze({ handoff: CONTEXT_LIMIT_DEFAULT, subagents: CONTEXT_LIMIT_DEFAULT });
+/**
+ * The supervisor's limit unless set (W179's entry: "100K to start"). Its conversation is one you ask
+ * questions in, not a session doing work, and every question re-reads all of it.
+ */
+export const SUPERVISOR_CONTEXT_LIMIT_DEFAULT = 100_000;
+
+export const CONTEXT_LIMITS_DEFAULT: Readonly<ContextLimits> = Object.freeze({
+  handoff: CONTEXT_LIMIT_DEFAULT,
+  subagents: CONTEXT_LIMIT_DEFAULT,
+  supervisor: SUPERVISOR_CONTEXT_LIMIT_DEFAULT,
+});
 
 /** The keys, in the order Preferences shows them. */
-export const CONTEXT_LIMIT_KINDS = ['handoff', 'subagents'] as const satisfies readonly (keyof ContextLimits)[];
+export const CONTEXT_LIMIT_KINDS = ['handoff', 'subagents', 'supervisor'] as const satisfies readonly (keyof ContextLimits)[];
 export type ContextLimitKind = (typeof CONTEXT_LIMIT_KINDS)[number];
 
 /** True for a whole number from CONTEXT_LIMIT_MIN to CONTEXT_LIMIT_MAX. */
 export function isContextLimit(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= CONTEXT_LIMIT_MIN && value <= CONTEXT_LIMIT_MAX;
 }
+
+/**
+ * The lower limit (W179): when a message asks about a session the supervisor's conversation hasn't
+ * been about, it starts a new one over half the supervisor's limit, since little of what it holds is
+ * about the new question.
+ */
+export const supervisorSessionLimitOf = (limit: number): number => Math.floor(limit / 2);
 
 /** The second level of a limit: twice it (W246; the hooks' levelOf()). */
 export const contextHighOf = (limit: number): number => 2 * limit;
@@ -2858,6 +2881,39 @@ export interface SupervisorState {
    * conversation. The web UI flags it over the hand-off limit and twice it (ContextLimits, W246).
    */
   contextTokens?: number;
+  /**
+   * W179: pitwall started the conversation shown by itself, when you sent a message, because the one
+   * before it had grown long. Kept for the rest of the run, until the next such start or your New
+   * conversation. The one before stays on disk, as New conversation leaves it.
+   */
+  restart?: SupervisorRestart;
+}
+
+/**
+ * Why pitwall started a new supervisor conversation by itself (W179): `limit`, the one before carried
+ * more than the supervisor's context limit; `session`, your message asked about a session the one
+ * before hadn't been about, and it carried more than half the limit. `contextTokens` is the one
+ * before's newest call, `limit` the limit it passed, `at` when (ISO 8601).
+ */
+export interface SupervisorRestart {
+  reason: 'limit' | 'session';
+  contextTokens: number;
+  limit: number;
+  at: string;
+}
+
+/**
+ * The session ids a message to the supervisor asks about, as Ask the supervisor (W178) fills the box:
+ * `About the session "<name>" (id <uuid>): ` (web/src/supervisor.ts' askAboutSession()). Each id once,
+ * lower case, in order. W179 reads them to tell when a message is about a different session.
+ */
+export function askedSessionIds(text: string): string[] {
+  const ids: string[] = [];
+  for (const match of text.matchAll(/About the session "[^\n]*?" \(id ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi)) {
+    const id = match[1]!.toLowerCase();
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
 }
 
 /**

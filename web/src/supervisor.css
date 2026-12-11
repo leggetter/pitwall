@@ -41,6 +41,18 @@
   padding: var(--pw-space-2) var(--pw-space-4);
 }
 
+/* W179: pitwall started this conversation by itself. Always there, as a live region; no room while empty. */
+.supervisor-view > .supervisor-restart {
+  flex: none;
+  padding: var(--pw-space-2) var(--pw-space-4);
+  border-block-end: 1px solid var(--pw-border);
+}
+
+.supervisor-view > .supervisor-restart:empty {
+  padding: 0;
+  border: 0;
+}
+
 .supervisor-note {
   color: var(--pw-text-muted);
   font-size: var(--pw-text-s);

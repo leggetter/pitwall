@@ -798,7 +798,7 @@ describe('why_state (W178)', () => {
   });
 
   it('uses the hand-off limit the snapshot carries (W246), for the large-context list and why_state', async () => {
-    const limits = { handoff: 400_000, subagents: 300_000 };
+    const limits = { handoff: 400_000, subagents: 300_000, supervisor: 100_000 };
     const sessions = [session('a', { contextTokens: 300_000 }), session('b', { contextTokens: 900_000 })];
     const { json } = await call(tools({ sessions, contextLimits: limits, usage: { report: async () => undefined as never } }).get_usage!);
     expect(json.largeContext).toMatchObject({ overTokens: 400_000, sessions: [{ id: 'b', level: 'high' }] });

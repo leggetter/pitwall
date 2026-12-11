@@ -781,7 +781,9 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
   if (command.supervisor && claudeAiConnectors.length > 0) {
     console.error(`pitwall: the supervisor's claude.ai connectors, read-only: ${claudeAiConnectors.map((connector) => connector.name).join(', ')}. --no-connectors turns them off.`);
   }
-  const supervisor = command.supervisor ? createSupervisor({ work: () => work.choice('supervisor'), connectors, claudeAiConnectors }) : undefined;
+  const supervisor = command.supervisor
+    ? createSupervisor({ work: () => work.choice('supervisor'), connectors, claudeAiConnectors, contextLimit: () => contextLimits.limits().supervisor })
+    : undefined;
   // The Usage view's source (W158): reads the transcripts and the plan's week from `/usage` (W157) only
   // when the view asks, and the header's run rate (W159) when a visible page asks, against the config
   // file's weekend reserve. The index leaves its `/usage` call out, as it does a recap call. With

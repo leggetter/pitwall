@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, sy
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseSupervisorRecord, supervisorStateFile } from './state.js';
+import { parseSupervisorRecord, SUPERVISOR_ABOUT_MAX, supervisorStateFile } from './state.js';
 
 const SESSION = 'aaaaaaaa-0000-4000-8000-000000000001';
 let tmp: string;
@@ -39,6 +39,30 @@ describe('parseSupervisorRecord()', () => {
       expect(parseSupervisorRecord(text)).toBeUndefined();
     }
   });
+
+  it('takes its context and the sessions asked about too (W179), each strictly, and nothing else', () => {
+    const OTHER = 'bbbbbbbb-0000-4000-8000-000000000002';
+    expect(parseSupervisorRecord(JSON.stringify({ sessionId: SESSION, promptVersion: 1, contextTokens: 84_000, about: [OTHER] }))).toEqual({
+      sessionId: SESSION,
+      promptVersion: 1,
+      contextTokens: 84_000,
+      about: [OTHER],
+    });
+    expect(parseSupervisorRecord(JSON.stringify({ sessionId: SESSION, promptVersion: 1, contextTokens: 0 }))).toEqual({ sessionId: SESSION, promptVersion: 1, contextTokens: 0 });
+    for (const extra of [
+      { contextTokens: -1 },
+      { contextTokens: 1.5 },
+      { contextTokens: '84000' },
+      { contextTokens: 10_000_001 },
+      { about: OTHER },
+      { about: ['deploy'] },
+      { about: [OTHER.toUpperCase()] },
+      { about: Array.from({ length: SUPERVISOR_ABOUT_MAX + 1 }, (_, i) => `bbbbbbbb-0000-4000-8000-${String(i).padStart(12, '0')}`) },
+      { about: [OTHER], name: 'a session' },
+    ]) {
+      expect(parseSupervisorRecord(JSON.stringify({ sessionId: SESSION, promptVersion: 1, ...extra }))).toBeUndefined();
+    }
+  });
 });
 
 describe('supervisorStateFile()', () => {
@@ -51,6 +75,12 @@ describe('supervisorStateFile()', () => {
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ sessionId: SESSION, promptVersion: 1 });
     expect(store.read()).toEqual({ sessionId: SESSION, promptVersion: 1 });
+    // W179's two, written only when there: numbers and session ids, still well under the read limit.
+    const about = Array.from({ length: SUPERVISOR_ABOUT_MAX }, (_, i) => `bbbbbbbb-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    expect(store.write({ sessionId: SESSION, promptVersion: 1, contextTokens: 120_000, about })).toBe(true);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(statSync(file).size).toBeLessThan(1024);
+    expect(store.read()).toEqual({ sessionId: SESSION, promptVersion: 1, contextTokens: 120_000, about });
   });
 
   it('counts a symbolic link, a folder, a big file or another shape as none', () => {

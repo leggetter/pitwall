@@ -12,6 +12,7 @@ import {
   CONTEXT_LIMIT_KINDS,
   CONTEXT_LIMITS_PATH,
   contextHighOf,
+  supervisorSessionLimitOf,
   isContextLimit,
   type ContextLimitKind,
   type ContextLimits,
@@ -29,14 +30,19 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** The choices each select offers, besides the default. A value from the config file outside them is added. */
 export const CONTEXT_LIMIT_CHOICES: readonly number[] = [100_000, 150_000, 200_000, 250_000, 300_000, 400_000, 500_000, 600_000, 800_000, 1_000_000];
 
+/** The supervisor's (W179) adds smaller ones: its default is 100K, and a question rarely needs more. */
+export const SUPERVISOR_LIMIT_CHOICES: readonly number[] = [50_000, 75_000, ...CONTEXT_LIMIT_CHOICES.filter((choice) => choice <= 400_000)];
+
 export const CONTEXT_LIMIT_LABELS: Readonly<Record<ContextLimitKind, string>> = {
   handoff: 'Sessions',
   subagents: 'Sub-agents',
+  supervisor: 'Supervisor',
 };
 
 export const CONTEXT_LIMIT_HINTS: Readonly<Record<ContextLimitKind, string>> = {
   handoff: 'Told to hand off; flagged in the list',
   subagents: 'Told to finish; no more messages once done',
+  supervisor: 'Starts a new conversation; half this for another session',
 };
 
 export const CONTEXT_LIMIT_DETAILS: Readonly<Record<ContextLimitKind, string>> = {
@@ -44,10 +50,12 @@ export const CONTEXT_LIMIT_DETAILS: Readonly<Record<ContextLimitKind, string>> =
     "Past this many tokens of context, pitwall's hand-off hook tells a session to finish to a safe point and hand off, and again past twice it. The context badge flags it in warning over the limit and in red over twice it, and the supervisor lists it as large.",
   subagents:
     "Past this many tokens of context, pitwall's hooks tell a sub-agent to finish its piece and report, and again past twice it, and refuse a SendMessage to a finished one, so the next piece goes to a fresh sub-agent.",
+  supervisor:
+    "Past this many tokens of context, the next message you send the supervisor begins a new conversation, and past half of it, so does one that asks about a session the conversation hasn't been about. Never while it works or a draft waits for you. The panel says when pitwall did it, and the conversation it left stays on disk.",
 };
 
 export const CONTEXT_LIMIT_TEXT = {
-  intro: 'When a session or a sub-agent is told to wrap up. Every call sends the whole context again, so a big one costs on every turn.',
+  intro: 'When a session or a sub-agent is told to wrap up, and when the supervisor starts a new conversation. Every call sends the whole context again, so a big one costs on every turn.',
   overridesNote:
     "PITWALL_HANDOFF_THRESHOLD and PITWALL_SUBAGENT_THRESHOLD in a session's environment still beat these in its hooks. A choice here lasts for this run; contextLimits in the config file keeps one.",
   loading: 'Loading the limits…',
@@ -65,7 +73,8 @@ export const CONTEXT_LIMIT_TEXT = {
 export const contextLimitResetText = (kind: ContextLimitKind): string => `Reset ${CONTEXT_LIMIT_LABELS[kind]} to the default`;
 
 /** A limit as an option says it: "400K, then 800K". */
-export const limitText = (limit: number): string => `${formatTokens(limit)}, then ${formatTokens(contextHighOf(limit))}`;
+export const limitText = (limit: number, kind?: ContextLimitKind): string =>
+  kind === 'supervisor' ? `${formatTokens(limit)}, ${formatTokens(supervisorSessionLimitOf(limit))} for another session` : `${formatTokens(limit)}, then ${formatTokens(contextHighOf(limit))}`;
 
 /** The settings in a server's answer, or undefined when it isn't one. */
 export function readContextLimitSettings(body: unknown): ContextLimitSettings | undefined {
@@ -126,7 +135,7 @@ function LimitRow({ kind, settings, onChange }: RowProps) {
   const fromConfig = settings.config[kind];
   const fallback = fromConfig ?? settings.builtIn[kind];
   const source = fromConfig !== undefined ? CONTEXT_LIMIT_TEXT.fromConfig : CONTEXT_LIMIT_TEXT.builtIn;
-  const choices = [...new Set([...CONTEXT_LIMIT_CHOICES, ...(fromConfig === undefined ? [] : [fromConfig]), ...(value === undefined ? [] : [value])])].sort((a, b) => a - b);
+  const choices = [...new Set([...(kind === 'supervisor' ? SUPERVISOR_LIMIT_CHOICES : CONTEXT_LIMIT_CHOICES), ...(fromConfig === undefined ? [] : [fromConfig]), ...(value === undefined ? [] : [value])])].sort((a, b) => a - b);
   const shown = value ?? fallback;
   const from = value !== undefined ? CONTEXT_LIMIT_TEXT.changed : `${CONTEXT_LIMIT_TEXT.fromDefault} · ${source}`;
   return (
@@ -170,16 +179,16 @@ function LimitRow({ kind, settings, onChange }: RowProps) {
                 onChange(kind, picked === '' ? undefined : Number(picked));
               }}
             >
-              <option value="">{`Default: ${limitText(fallback)} (${source})`}</option>
+              <option value="">{`Default: ${limitText(fallback, kind)} (${source})`}</option>
               {choices.map((choice) => (
                 <option key={choice} value={String(choice)}>
-                  {limitText(choice)}
+                  {limitText(choice, kind)}
                 </option>
               ))}
             </select>
             {/* For the eye: the select's own option says the same, which a screen reader reads. */}
             <span className="work-select-value" aria-hidden="true">
-              <span className="work-select-main">{limitText(shown)}</span>
+              <span className="work-select-main">{limitText(shown, kind)}</span>
               <span className="work-select-from">{from}</span>
             </span>
             <Icon name="select" className="select-icon" />

@@ -3,7 +3,7 @@
 // to a request means. Made-up sessions, ids and text only.
 
 import { describe, expect, it, vi } from 'vitest';
-import { SUPERVISOR_MESSAGE_PATH, SUPERVISOR_NEW_CONVERSATION_PATH, supervisorApprovalPath, WORK_PROFILES_TOTAL_MAX, type ConversationEntry, type SupervisorApproval } from '../../src/shared/protocol.js';
+import { askedSessionIds, SUPERVISOR_MESSAGE_PATH, SUPERVISOR_NEW_CONVERSATION_PATH, supervisorApprovalPath, WORK_PROFILES_TOTAL_MAX, type ConversationEntry, type SupervisorApproval } from '../../src/shared/protocol.js';
 import { createApiClient, type FetchLike } from './api.js';
 import { supervisorStripText } from './components/AppStrip.js';
 import { withPr } from './openPr.js';
@@ -11,7 +11,9 @@ import { supervisorLast, withSession } from './openSession.js';
 import {
   APPROVAL_GONE,
   approvalTitle,
+  askAboutSession,
   asSupervisorState,
+  restartText,
   codeParts,
   costText,
   decideApproval,
@@ -86,6 +88,24 @@ describe('its place in the URL', () => {
   });
 });
 
+describe('pitwall’s own new conversation (W179)', () => {
+  it('says what pitwall did, why in numbers, and that the last one is kept', () => {
+    expect(restartText({ reason: 'limit', contextTokens: 120_000, limit: 100_000, at: AT }, '14:02')).toBe(
+      "pitwall started a new conversation at 14:02: the last one had 120K of context, over the supervisor's limit of 100K. It doesn't remember what was said before. The last conversation's transcript stays on disk. Change the limit in Preferences, Context limits.",
+    );
+    expect(restartText({ reason: 'session', contextTokens: 62_000, limit: 50_000, at: AT }, '14:02')).toContain(
+      'you asked about a different session, and the last one had 62K of context, over 50K, half the supervisor\'s limit.',
+    );
+  });
+
+  it('reads the session Ask the supervisor fills the box with, as the server does', () => {
+    const id = 'cccccccc-0000-4000-8000-00000000000a';
+    expect(askedSessionIds(`${askAboutSession({ name: 'fix "the" build\nnow', sessionId: id })}why Busy?`)).toEqual([id]);
+    expect(askedSessionIds(`${askAboutSession({ name: 'fix the build', sessionId: id })}why Busy?`)).toEqual([id]);
+    expect(askedSessionIds('what needs me?')).toEqual([]);
+  });
+});
+
 describe('the snapshot’s state, read defensively', () => {
   it('keeps what it knows how to show', () => {
     expect(asSupervisorState({ status: 'idle', sessionId: 's1', approvals: [message, spawn, resume], lastTurnAt: AT, costUsd: 0.04 })).toEqual({
@@ -95,6 +115,14 @@ describe('the snapshot’s state, read defensively', () => {
       lastTurnAt: AT,
       costUsd: 0.04,
     });
+  });
+
+  it('keeps why pitwall started the conversation by itself (W179), and leaves out one that isn’t well formed', () => {
+    const restart = { reason: 'limit', contextTokens: 120_000, limit: 100_000, at: AT };
+    expect(asSupervisorState({ status: 'idle', approvals: [], restart })?.restart).toEqual(restart);
+    for (const bad of [{ ...restart, reason: 'bored' }, { ...restart, contextTokens: -1 }, { ...restart, limit: '100000' }, { ...restart, at: 'soon' }, 'limit']) {
+      expect(asSupervisorState({ status: 'idle', approvals: [], restart: bad })?.restart).toBeUndefined();
+    }
   });
 
   it('is no supervisor for anything that isn’t a state, as with --no-supervisor', () => {

@@ -243,9 +243,10 @@ const part: Part = {
       const limitRow = (name: string) => `[...${panel}.querySelectorAll('.work-row')].find((r) => r.querySelector('.work-row-name > span')?.textContent === ${q(name)})`;
       const limitSelect = (name: string) => `${limitRow(name)}?.querySelector('select')`;
       const cell = (name: string) => `(() => { const v = ${limitRow(name)}?.querySelector('.work-select-value'); return [v?.querySelector('.work-select-main')?.textContent, v?.querySelector('.work-select-from')?.textContent]; })()`;
-      t.expectEqual(await page.evaluate(`[...${panel}.querySelectorAll('.work-row-name > span')].map((n) => n.textContent)`), ['Sessions', 'Sub-agents'], 'a row for each limit');
+      t.expectEqual(await page.evaluate(`[...${panel}.querySelectorAll('.work-row-name > span')].map((n) => n.textContent)`), ['Sessions', 'Sub-agents', 'Supervisor'], 'a row for each limit');
       t.expectEqual(await page.evaluate(cell('Sessions')), ['200K, then 400K', "Default · pitwall's own"], "Sessions: pitwall's own 200K");
       t.expectEqual(await page.evaluate(cell('Sub-agents')), ['300K, then 600K', 'Default · config file'], "Sub-agents: the config file's 300K");
+      t.expectEqual(await page.evaluate(cell('Supervisor')), ['100K, 50K for another session', "Default · pitwall's own"], "Supervisor (W179): pitwall's own 100K, and half for another session");
       t.expectEqual(await page.evaluate(chooseOption(limitSelect('Sessions'), '400000')), '400000', 'Sessions at 400K');
       await page.settle(300);
       t.expectEqual(server.records.contextLimitPosts, [{ overrides: { handoff: 400_000 }, status: 200 }], 'the whole set of overrides, sent once');
