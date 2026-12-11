@@ -18,6 +18,12 @@
 // session's are merged from its files, newest first: at most PR_LINKS_STRONG_MAX strong links and
 // PR_LINKS_MAX mentioned ones.
 //
+// W241, for the supervisor's search: the main transcript's first prompt (promptTextOf(), looked for
+// in its first FIRST_PROMPT_LINES lines only, plain and cut to FIRST_PROMPT_MAX), and when each file
+// had entries, as the set of ACTIVITY_BUCKET_MS buckets its lines' top-level `"timestamp":"` fall
+// in (the last such key on the line, found from its end), at most ACTIVITY_MAX_BUCKETS a file. Both
+// come from the same pass and read nothing more; in memory only, like the rest.
+//
 // The poll never waits on it. The index calls track() with the sessions it lists and reads
 // workedIn() and prLinks() synchronously. The first sight of a session queues a full scan of its
 // files, one at a time, a chunk at a time, yielding to the event loop between chunks; after that,
@@ -71,6 +77,7 @@ import {
   type PrRef,
 } from './prLinks.js';
 import { isWithin, matchRoot } from './roots.js';
+import { plainLine } from './text.js';
 import { placesOf, slugsIn, type CallPlaces } from './toolCalls.js';
 import { assistantTextOf, promptTextOf, queuedEntryOf } from './transcripts.js';
 
@@ -107,6 +114,16 @@ export interface WorkedInScanner {
    * when it has none; undefined until it has been scanned, and after a failure.
    */
   prLinks(sessionId: string): readonly PrLink[] | undefined;
+  /**
+   * The session's first prompt (W241), plain and cut to FIRST_PROMPT_MAX, from its main transcript's first
+   * FIRST_PROMPT_LINES lines. Undefined until it has been scanned, after a failure, and when there's none.
+   */
+  firstPrompt?(sessionId: string): string | undefined;
+  /**
+   * Whether any of the session's files has an entry in an ACTIVITY_BUCKET_MS bucket that overlaps
+   * `fromMs` to `toMs` (W241). Undefined until it has been scanned and after a failure.
+   */
+  activeIn?(sessionId: string, fromMs: number, toMs: number): boolean | undefined;
   /** Resolves once nothing is queued or running. For tests and the benchmark. */
   settled(): Promise<void>;
   /** What the scanner has done so far. */
@@ -174,6 +191,15 @@ const USE_TAIL = Buffer.from('use"');
 const RESULT_TAIL = Buffer.from('result"');
 /** Both on a line of the main transcript, which may then have a PR URL in a prompt or in Claude's text. */
 const GITHUB_MARK = Buffer.from('github.com/');
+/** W241: a user entry, the first prompt's candidates, and an entry's time. */
+const USER_MARK = Buffer.from('"type":"user"');
+const TIMESTAMP_MARK = Buffer.from('"timestamp":"');
+/** The lines of a main transcript looked through for its first prompt, and the most of it kept (W241). */
+export const FIRST_PROMPT_LINES = 200;
+export const FIRST_PROMPT_MAX = 2_000;
+/** How finely a file's activity is kept, and the most buckets a file keeps (W241): ten minutes, about 139 days of them. */
+export const ACTIVITY_BUCKET_MS = 10 * 60_000;
+export const ACTIVITY_MAX_BUCKETS = 20_000;
 const PULL_MARK = Buffer.from('/pull/');
 /** How a line holding Claude Code's own `pr-link` entry starts. */
 const PR_LINK_HEAD = Buffer.from(PR_LINK_PREFIX);
@@ -239,6 +265,10 @@ interface FileState {
   lines: number;
   /** This file's PR links, the newest of each (linkKey()). */
   links: Map<string, FoundLink>;
+  /** The main transcript's first prompt (W241), once found. */
+  firstPrompt?: string;
+  /** The ACTIVITY_BUCKET_MS buckets this file has entries in (W241), as bucket numbers. */
+  active: Set<number>;
 }
 
 interface SessionState {
@@ -612,8 +642,11 @@ export function createWorkedInScanner(options: WorkedInScannerOptions = {}): Wor
    */
   function take(file: FileState, line: Buffer, calls: RawCall[]): void {
     file.lines++;
+    noteActivity(file, line);
     if (startsAt(line, PR_LINK_HEAD, 0) && claudeLink(file, line)) return;
     const mark = toolMark(line);
+    // W241: the first prompt, parsed once a file, from a user line that isn't a tool's result.
+    if (mark === undefined && file.main && file.firstPrompt === undefined && file.lines <= FIRST_PROMPT_LINES && line.indexOf(USER_MARK) !== -1) noteFirstPrompt(file, line);
     if (mark === 'result') {
       if (!awaits(file, line)) return;
     } else if (mark === undefined && (!file.main || line.indexOf(GITHUB_MARK) === -1 || line.indexOf(PULL_MARK) === -1)) {
@@ -655,6 +688,31 @@ export function createWorkedInScanner(options: WorkedInScannerOptions = {}): Wor
     // A prompt you typed, by lastUserPrompt's rule: no cross-session messages, meta lines or tool results.
     const prompt = file.main ? promptTextOf(entry) : undefined;
     if (prompt !== undefined && mayNamePr(prompt)) for (const pr of prUrlsIn(prompt)) link(file, 'prompted', pr, at);
+  }
+
+  /** The bucket of the line's time (W241): the last `"timestamp":"` on it, which is the entry's own, after its message. */
+  function noteActivity(file: FileState, line: Buffer): void {
+    if (file.active.size >= ACTIVITY_MAX_BUCKETS) return;
+    const at = line.lastIndexOf(TIMESTAMP_MARK);
+    if (at === -1) return;
+    const start = at + TIMESTAMP_MARK.length;
+    const end = line.indexOf(0x22, start);
+    if (end === -1 || end - start > 40) return;
+    const ms = Date.parse(line.toString('latin1', start, end));
+    if (Number.isFinite(ms)) file.active.add(Math.floor(ms / ACTIVITY_BUCKET_MS));
+  }
+
+  /** The main transcript's first prompt (W241), by lastUserPrompt's rule, as the PR links' 'prompted' are. */
+  function noteFirstPrompt(file: FileState, line: Buffer): void {
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line.toString('utf8'));
+    } catch {
+      return;
+    }
+    if (!isRecord(entry) || entry.type !== 'user') return;
+    const prompt = promptTextOf(entry);
+    if (prompt !== undefined && prompt.trim() !== '') file.firstPrompt = plainLine(prompt, FIRST_PROMPT_MAX);
   }
 
   /**
@@ -778,7 +836,7 @@ export function createWorkedInScanner(options: WorkedInScannerOptions = {}): Wor
       if (!info.isFile()) throw new Error('not a file');
       let known = state.files.get(file);
       if (known === undefined || known.dev !== info.dev || known.ino !== info.ino || info.size < known.offset) {
-        known = { main: file === state.main, sessionId: state.sessionId, dev: info.dev, ino: info.ino, offset: 0, carry: [], carryBytes: 0, skip: false, calls: 0, repos: new Map(), pending: new Map(), lines: 0, links: new Map() };
+        known = { main: file === state.main, sessionId: state.sessionId, dev: info.dev, ino: info.ino, offset: 0, carry: [], carryBytes: 0, skip: false, calls: 0, repos: new Map(), pending: new Map(), lines: 0, links: new Map(), active: new Set() };
         state.files.set(file, known);
       }
       const end = info.size;
@@ -928,6 +986,25 @@ export function createWorkedInScanner(options: WorkedInScannerOptions = {}): Wor
     },
     prLinks(sessionId) {
       return sessions.get(sessionId)?.links;
+    },
+    firstPrompt(sessionId) {
+      const state = sessions.get(sessionId);
+      if (state?.result === undefined) return undefined;
+      return state.files.get(state.main)?.firstPrompt;
+    },
+    activeIn(sessionId, fromMs, toMs) {
+      const state = sessions.get(sessionId);
+      if (state?.result === undefined) return undefined;
+      const first = Math.floor(fromMs / ACTIVITY_BUCKET_MS);
+      const last = Math.floor(toMs / ACTIVITY_BUCKET_MS);
+      for (const file of state.files.values()) {
+        if (last - first > file.active.size) {
+          for (const bucket of file.active) if (bucket >= first && bucket <= last) return true;
+        } else {
+          for (let bucket = first; bucket <= last; bucket++) if (file.active.has(bucket)) return true;
+        }
+      }
+      return false;
     },
     async settled() {
       while (running !== undefined) await running;
