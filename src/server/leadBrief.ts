@@ -16,11 +16,14 @@
 // the relay's checkName() does, every row of the last `claude agents --json --all` with a pid,
 // pitwall's own and the relay's left out (F4). Otherwise there's no paragraph, with why.
 import type { AgentRow } from '../index/agents.js';
-import { hiddenCharacter } from '../shared/hiddenText.js';
+import { describeCodePoint, hiddenCharacter } from '../shared/hiddenText.js';
 import type { IndexSnapshot, LeadBriefResult, SessionSummary } from '../shared/protocol.js';
 import type { LeadStore } from './leads.js';
 import { isAddressable } from './relayPrompt.js';
 import { findSession } from './sessions.js';
+
+/** What a refusal says to do after /rename: run the menu item that asked again. */
+export const LEAD_AGAIN = { reportTo: 'run Report to… again.', startWorker: 'choose Start a worker… again.' } as const;
 
 /** The longest name SendMessage's `to` takes. */
 export const LEAD_NAME_MAX = 300;
@@ -47,8 +50,40 @@ const ODD_CHARACTER = /(?! )\p{Zs}|\p{Co}|\p{Cn}/u;
  */
 export const lookAlikeKey = (name: string): string => name.normalize('NFKC').replace(/\p{Zs}/gu, ' ').toLowerCase();
 
-/** The characters a lead's name may have in the paragraph: letters, digits and combining marks of any script, space, `.`, `_` and `-`, with at least one letter or digit (W226's review and fix check). */
-const LEAD_NAME_ALLOWED = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N}\p{M} ._-]+$/u;
+/**
+ * The characters a lead's name may have in the paragraph: letters, digits and combining marks of any script,
+ * emoji (Extended_Pictographic, such as ⭐, W253), space, `.`, `_` and `-`, with at least one letter or digit
+ * (W226's review and fix check). An emoji's variation selector (U+FE0F) is a mark, allowed only straight after a
+ * character that shows (hiddenCharacter()); the zero-width joiner that builds 👩‍💻 is a format character, refused,
+ * as are the bidi controls. No Extended_Pictographic character is a quote, `<`, `>`, `:`, `/`, `\`, `*`, `@` or
+ * `[`, or becomes one under NFKC, so an emoji can't close the paragraph's quotes or make a SendMessage address;
+ * the unassigned code points Extended_Pictographic reserves stay refused as \p{Cn} (ODD_CHARACTER).
+ */
+const LEAD_NAME_CHARACTER = /^[\p{L}\p{N}\p{M}\p{Extended_Pictographic} ._-]$/u;
+const LEAD_NAME_ALLOWED = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N}\p{M}\p{Extended_Pictographic} ._-]+$/u;
+
+/** A character a refusal can show as itself, beside its code: punctuation or a symbol of no one script, outside the right-to-left Siyaq numbers. */
+const SHOWABLE = /^(?![\u{1ec70}-\u{1ecbf}\u{1ed00}-\u{1ed4f}])(?=[\p{P}\p{S}])\p{scx=Zyyy}$/u;
+
+/**
+ * The first character of `name` a lead's name can't have, as a refusal names it: “:” (U+003A), or, for one
+ * that wouldn't show as itself or could reorder the text around it (a bidi control, a zero-width or other
+ * invisible character, a space other than U+0020, a letter of another script's punctuation), its code alone,
+ * U+200D ZERO WIDTH JOINER. Undefined when every character is one a lead's name can have.
+ */
+export function leadNameCharacter(name: string): string | undefined {
+  const hidden = hiddenCharacter(name);
+  let index = 0;
+  for (const char of name) {
+    const codePoint = char.codePointAt(0)!;
+    if (index === hidden?.index || !LEAD_NAME_CHARACTER.test(char) || ODD_CHARACTER.test(char) || char === '"') {
+      const code = describeCodePoint(codePoint);
+      return index !== hidden?.index && !ODD_CHARACTER.test(char) && SHOWABLE.test(char) ? `“${char}” (${code})` : code;
+    }
+    index += char.length;
+  }
+  return undefined;
+}
 
 /** The paragraph, naming the lead by `leadName`, which is its address. Plain text, one line. */
 export function workerBriefText(leadName: string): string {
@@ -63,14 +98,19 @@ export function workerBriefText(leadName: string): string {
  * Why `lead`'s name can't be the paragraph's address, in pitwall's words, or undefined when it can.
  * With `live`, a name another live row has counts too, and no listing yet is a refusal.
  */
-export function leadNameProblem(snapshot: IndexSnapshot, lead: SessionSummary, live?: LiveNames): string | undefined {
+export function leadNameProblem(snapshot: IndexSnapshot, lead: SessionSummary, live?: LiveNames, again: string = LEAD_AGAIN.reportTo): string | undefined {
   const name = lead.name;
-  const unquotable = "pitwall can’t name that lead in a message: a lead’s name can have only letters, digits, spaces, “.”, “_” and “-”, can’t carry a SendMessage address, and must have a letter or digit. Rename it with /rename.";
+  const rename = `Rename the lead with /rename, then ${again}`;
+  const unquotable = (why: string) => `pitwall can’t name that lead in a message: ${why}. ${rename}`;
   if (name.length > LEAD_BRIEF_NAME_MAX) {
-    return `pitwall names a lead in a worker’s first prompt only when its name is at most ${LEAD_BRIEF_NAME_MAX} characters, and this one has ${name.length}. Rename it with /rename.`;
+    return `pitwall names a lead in a worker’s first prompt only when its name is at most ${LEAD_BRIEF_NAME_MAX} characters, and this one has ${name.length}. ${rename}`;
   }
-  if (name.trim() === '' || name !== name.trim() || name.length > LEAD_NAME_MAX) return unquotable;
-  if (!LEAD_NAME_ALLOWED.test(name) || /["\n\r\t]/.test(name) || /\[[0-9a-z]{1,32}\]$/i.test(name) || hiddenCharacter(name) !== undefined || ODD_CHARACTER.test(name) || !isAddressable(name)) return unquotable;
+  if (name.trim() === '') return unquotable('it has no name');
+  if (name !== name.trim()) return unquotable('its name starts or ends with a space');
+  const character = leadNameCharacter(name);
+  if (character !== undefined) return unquotable(`its name has ${character}, and a lead’s name can have only letters, digits, emoji, spaces, “.”, “_” and “-”`);
+  if (!LEAD_NAME_ALLOWED.test(name)) return unquotable('its name needs a letter or digit');
+  if (/\[[0-9a-z]{1,32}\]$/i.test(name) || !isAddressable(name)) return unquotable('SendMessage would read its name as an address or a reference, not a name');
   const key = lookAlikeKey(name);
   const shared = `Another running session is also named ${name}, so a report could reach the wrong one. Rename one with /rename.`;
   for (const group of snapshot.groups) {
@@ -112,26 +152,26 @@ export function workerNameProblem(snapshot: IndexSnapshot | undefined, liveRows:
   return undefined;
 }
 
-function briefFor(snapshot: IndexSnapshot | undefined, leadId: string | undefined, live: LiveNames | undefined): LeadBriefResult {
+function briefFor(snapshot: IndexSnapshot | undefined, leadId: string | undefined, live: LiveNames | undefined, again: string): LeadBriefResult {
   if (snapshot === undefined) return { ok: false, error: "pitwall hasn't listed the sessions yet. Try again in a moment." };
   if (leadId === undefined) {
     return { ok: false, error: 'pitwall names only a lead you set, with Make lead, Report to… or Start a worker…, and the sessions that carry it on. Choose Make lead on the lead first, or Confirm as lead if it shows as a lead already.' };
   }
   const lead = findSession(snapshot, leadId);
   if (lead === undefined) return { ok: false, error: "That session's lead isn't in pitwall's list." };
-  const problem = leadNameProblem(snapshot, lead, live);
+  const problem = leadNameProblem(snapshot, lead, live, again);
   if (problem !== undefined) return { ok: false, error: problem };
   return { ok: true, leadId: lead.sessionId, leadName: lead.name, text: workerBriefText(lead.name) };
 }
 
 /** Start a worker…'s paragraph for lead `leadId`, the session its menu was on. */
 export function leadBrief(store: Pick<LeadStore, 'trustedLead'>, snapshot: IndexSnapshot | undefined, leadId: string, live?: LiveNames): LeadBriefResult {
-  return briefFor(snapshot, store.trustedLead(leadId), live);
+  return briefFor(snapshot, store.trustedLead(leadId), live, LEAD_AGAIN.startWorker);
 }
 
 /** Report to…'s paragraph for worker `workerId`: the lead it reports to. */
 export function workerBrief(store: Pick<LeadStore, 'reportTarget'>, snapshot: IndexSnapshot | undefined, workerId: string, live?: LiveNames): LeadBriefResult {
   const lead = store.reportTarget(workerId);
   if (lead === undefined) return { ok: false, error: 'pitwall doesn’t have a lead you set for that session, so it has nothing to tell it.' };
-  return briefFor(snapshot, lead, live);
+  return briefFor(snapshot, lead, live, LEAD_AGAIN.reportTo);
 }

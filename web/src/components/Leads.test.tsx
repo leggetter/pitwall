@@ -16,7 +16,7 @@ import { createShortcutsStore, ShortcutsStoreContext } from '../shortcuts.js';
 import { group, minutesAgo, NOW, pr, prLink, prList, session, snapshot } from '../test/fixtures.js';
 import { toastMessages } from '../test/toasts.js';
 import { AppShell } from './AppShell.js';
-import { REPORT_TO_CONFIRM, REPORT_TO_TITLE, TELL_WORKER_COPY, TELL_WORKER_NOT_NOW, TELL_WORKER_SEND, TELL_WORKER_TITLE } from './ReportToDialog.js';
+import { linkedText, REPORT_TO_CONFIRM, REPORT_TO_TITLE, TELL_WORKER_COPY, TELL_WORKER_NOT_NOW, TELL_WORKER_SEND, TELL_WORKER_TITLE } from './ReportToDialog.js';
 import type { TerminalHandle } from './Terminal.js';
 
 class QuietTerminal implements TerminalHandle {
@@ -394,6 +394,27 @@ describe("the worker's paragraph (W218 piece 2)", () => {
     expect(dialog.querySelector('.tell-worker-refused')?.textContent).toBe('pitwall can’t name the lead it reports to.');
     expect(within(dialog).queryByRole('button', { name: TELL_WORKER_SEND })).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Done' })).toBeTruthy();
+  });
+
+  it('says first that the link is saved, then the refusal that names the character, with nothing to send (W253)', async () => {
+    const refusal = 'pitwall can’t name that lead in a message: its name has “:” (U+003A), and a lead’s name can have only letters, digits, emoji, spaces, “.”, “_” and “-”. Rename the lead with /rename, then run Report to… again.';
+    const fetch = briefServer({ brief: { status: 409, body: { ok: false, error: refusal } } });
+    const dialog = await reportNotes({ fetch });
+    await waitFor(() => expect(dialog.querySelector('.tell-worker-refused')).not.toBeNull());
+    const linked = dialog.querySelector('.report-to-linked');
+    expect(linked?.textContent).toBe(linkedText('notes', 'design'));
+    expect(linked?.querySelectorAll('bdi')).toHaveLength(2);
+    // The confirmation comes before the refusal.
+    expect(linked!.compareDocumentPosition(dialog.querySelector('.tell-worker-refused')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dialog.querySelector('.tell-worker-refused')?.textContent).toBe(refusal);
+    expect(within(dialog).queryByRole('button', { name: TELL_WORKER_SEND })).toBeNull();
+  });
+
+  it('says the link is saved above the paragraph too (W253)', async () => {
+    const fetch = briefServer({});
+    const dialog = await reportNotes({ fetch });
+    await waitFor(() => expect(dialog.querySelector('[data-worker-brief="ok"]')).not.toBeNull());
+    expect(dialog.querySelector('.report-to-linked')?.textContent).toBe(linkedText('notes', 'design'));
   });
 
   it('a relay that fails says so in the dialog and keeps Send', async () => {
