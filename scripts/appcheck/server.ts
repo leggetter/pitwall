@@ -67,6 +67,7 @@ type ContextLimitsModule = typeof import('../../src/server/contextLimits.js');
 type ClaudeDefaultsModule = typeof import('../../src/server/claudeDefaults.js');
 type LinkCodesModule = typeof import('../../src/server/linkCodes.js');
 type TrustModule = typeof import('../../src/server/trust.js');
+type LeadBriefModule = typeof import('../../src/server/leadBrief.js');
 
 /** pitwall's own modules, from the build. */
 export interface Built {
@@ -83,12 +84,14 @@ export interface Built {
   linkCodes: LinkCodesModule;
   /** The trust terminal's message parser, key filter and busy answer (W214), so the fake takes and drops what the real one does. */
   trust: TrustModule;
+  /** The lead's name check (W226, W253), so the fake refuses the names the real server does, in its words. */
+  leadBrief: LeadBriefModule;
 }
 
 /** Imports the modules the fake server uses from a server build, such as dist. */
 export async function importBuilt(dist: string): Promise<Built> {
   const load = (path: string) => import(pathToFileURL(join(dist, path)).href);
-  const [security, staticFiles, protocol, work, claudeDefaults, linkCodes, trust, contextLimits] = await Promise.all([
+  const [security, staticFiles, protocol, work, claudeDefaults, linkCodes, trust, contextLimits, leadBrief] = await Promise.all([
     load('server/security.js'),
     load('server/static.js'),
     load('shared/protocol.js'),
@@ -97,8 +100,9 @@ export async function importBuilt(dist: string): Promise<Built> {
     load('server/linkCodes.js'),
     load('server/trust.js'),
     load('server/contextLimits.js'),
+    load('server/leadBrief.js'),
   ]);
-  return { security: security as Security, static: staticFiles as Static, protocol: protocol as Protocol, work: work as Work, contextLimits: contextLimits as ContextLimitsModule, claudeDefaults: claudeDefaults as ClaudeDefaultsModule, linkCodes: linkCodes as LinkCodesModule, trust: trust as TrustModule };
+  return { security: security as Security, static: staticFiles as Static, protocol: protocol as Protocol, work: work as Work, contextLimits: contextLimits as ContextLimitsModule, claudeDefaults: claudeDefaults as ClaudeDefaultsModule, linkCodes: linkCodes as LinkCodesModule, trust: trust as TrustModule, leadBrief: leadBrief as LeadBriefModule };
 }
 
 export interface Records {
@@ -565,6 +569,8 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     if ((route === 'lead-brief' || route === 'worker-brief') && method === 'GET') {
       const lead = route === 'lead-brief' ? session : session.workerOf ? world.session(session.workerOf.lead) : undefined;
       if (lead?.lead?.trusted !== true) return json(res, 409, { ok: false, error: 'Made up: pitwall can’t name the lead it reports to.' } satisfies LeadBriefResult);
+      const problem = built.leadBrief.leadNameProblem(world.snapshot(), lead, undefined, route === 'lead-brief' ? built.leadBrief.LEAD_AGAIN.startWorker : built.leadBrief.LEAD_AGAIN.reportTo);
+      if (problem !== undefined) return json(res, 409, { ok: false, error: problem } satisfies LeadBriefResult);
       return json(res, 200, { ok: true, leadId: lead.sessionId, leadName: lead.name, text: briefText(lead.name) } satisfies LeadBriefResult);
     }
     if (route === 'relay' && method === 'POST') {
