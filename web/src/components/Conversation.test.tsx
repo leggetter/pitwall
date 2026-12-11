@@ -9,7 +9,7 @@ import type { AskedQuestion, ConversationEntry, ConversationPage, SessionSummary
 import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { AttachContext } from '../attach.js';
 import { absoluteTime, clockTime } from '../format.js';
-import { clearedText, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE } from '../spinOff.js';
+import { clearedText, SECOND_SESSION_NOTE, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE } from '../spinOff.js';
 import { NOW, fakeSockets, minutesAgo, session, withoutSubagents } from '../test/fixtures.js';
 import { fingerprint } from '../../../src/shared/fingerprint.js';
 import { hover, pass, shownTooltip, tooltipText, unhover } from '../test/tooltips.js';
@@ -1260,6 +1260,8 @@ describe('Conversation: spin-off blocks', () => {
       expect(buttons(view)).toEqual(['Clear and continue', 'Start new session…']);
       const note = view.body.querySelector('.spin-off-block [data-clear-wait]');
       expect(note?.textContent).toMatch(/^The job’s turn has ended, but it still runs 1 monitor\. /);
+      // W217 (2026-12-09): Start new session… is named as a second session on the same work, not the way round the wait.
+      expect(note?.textContent?.endsWith(SECOND_SESSION_NOTE)).toBe(true);
       const clear = within(view.body).getByRole('button', { name: /Clear and continue/ });
       expect(clear.getAttribute('aria-disabled')).toBe('true');
       expect(clear.getAttribute('aria-describedby')).toBe(note?.id);

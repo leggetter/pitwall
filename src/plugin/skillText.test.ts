@@ -11,6 +11,11 @@ describe('plugin/skills/pitwall/SKILL.md', () => {
     expect(skill).toMatch(/no pitwall note, write no line/);
   });
 
+  it('has a hand-off link line that continues, not starts, and no other proposal in the hand-off turn (W217, 2026-12-09)', () => {
+    expect(skill).toContain('Continue it in pitwall: <pitwall URL>/?session=<your session id>&spinoff=latest');
+    expect(skill).toMatch(/No other proposal in the turn that hands off/);
+  });
+
   it('tells the session not to repeat a proposal to keep its card', () => {
     expect(skill).toMatch(/don't repeat a proposal in a later message/);
   });
@@ -28,5 +33,13 @@ describe('plugin/skills/pitwall/SKILL.md', () => {
     expect(skill).toMatch(/goes to the lead or worker, with your recommendation, not to the user/);
     expect(skill).toMatch(/say it's done and suggest ending the session/);
     expect(skill).toMatch(/directly, not back through this session/);
+  });
+});
+
+describe('.claude/skills/handoff/SKILL.md', () => {
+  const handoff = readFileSync(new URL('../../.claude/skills/handoff/SKILL.md', import.meta.url), 'utf8');
+  it('has the continue link line and no other proposal in the hand-off turn (W217, 2026-12-09)', () => {
+    expect(handoff).toContain("Continue it in pitwall: <pitwall URL>/?session=<this session's id>&spinoff=latest");
+    expect(handoff).toMatch(/No other spin-off proposal in the hand-off's turn/);
   });
 });

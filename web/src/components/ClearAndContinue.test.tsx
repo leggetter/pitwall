@@ -141,7 +141,8 @@ describe('a hand-off’s card', () => {
     fireEvent.click(within(card()).getByRole('button', { name: 'Clear and continue' }));
     await waitFor(() => expect(within(card()).queryByRole('alert')).not.toBeNull());
     expect(within(card()).getByRole('alert').textContent).toContain('the prompt was not typed.');
-    expect(within(card()).getByRole('alert').textContent).toContain('Start new session…');
+    // W217 (2026-12-09): it says Start new session… duplicates the work, rather than offering it as the way round.
+    expect(within(card()).getByRole('alert').textContent).toContain('Start new session… would start a second session on this same work while this job keeps running.');
     expect(cards()).toHaveLength(1);
     expect(buttons()).toContain('Start new session…');
   });
@@ -195,7 +196,7 @@ describe('a hand-off’s card while the job is busy (W232)', () => {
     const server = fakeServer();
     renderAppShell(server, busySnap({ state: 'working', status: 'busy', clearVerdict: 'tasks', jobTasks: { running: 2, kinds: ['monitor', 'artifact_watch'], turnEnded: true } }));
     const note = card().querySelector('[data-clear-wait]');
-    expect(note?.textContent).toBe('The job’s turn has ended, but it still runs 1 monitor and 1 artifact watch. Clear and continue works once the job is idle or waiting on your reply; Start new session… starts a separate session now.');
+    expect(note?.textContent).toBe('The job’s turn has ended, but it still runs 1 monitor and 1 artifact watch. Clear and continue works once the job is idle or waiting on your reply. Start new session… would start a second session on this same work while this job keeps running.');
     expect(clearButton().getAttribute('aria-disabled')).toBe('true');
     expect(clearButton().getAttribute('aria-describedby')).toBe(note?.id);
     fireEvent.click(clearButton());

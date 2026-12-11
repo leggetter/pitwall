@@ -30,6 +30,8 @@ Leave the repo so the next session can start from `NOW.md` alone. Do the steps i
 
    - **This session's id** is the one in the pitwall note at the start of this session (its `?session=` link). The prompt's first line must be exactly `Continues session <id>.`: pitwall shows the block as a card with Clear and continue only for that line.
    - **Leave out `name:`.** For a background job, Clear and continue keeps the job's name.
+   - **The link line before the block reads `Continue it in pitwall: <pitwall URL>/?session=<this session's id>&spinoff=latest`,** not `Start it in pitwall:`: the card's main button carries on in this job, and Start new session… would start a second session on the same work.
+   - **No other spin-off proposal in the hand-off's turn, and no step asking Phil to start one.** The link opens the newest block, so after the hand-off a link to an earlier proposal opens the hand-off's card (W217, 2026-12-09). Put the other proposal in `NOW.md` for the next context to propose.
    - **Don't type `/clear` yourself and don't start anything.** pitwall's card does it when the user clicks, and the prompt is typed as one message.
    - **No block if pitwall isn't running** (the session has no pitwall note), or you can't find your id: end with "run `/clear`, then start the next session with 'Read NOW.md'" instead.
 
