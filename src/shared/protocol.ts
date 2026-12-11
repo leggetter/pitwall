@@ -2313,7 +2313,12 @@ export type AttachServerMessage =
   | { type: 'needs-restart' }
   | { type: 'attached' }
   | { type: 'exit'; code: number | null }
-  | { type: 'error'; error: string };
+  /**
+   * retry: the refusal is for now only (pitwall hasn't listed the sessions yet, or the session is
+   * still starting), and the socket closes with 1013. A Terminal tab that's reconnecting tries again
+   * (W206); a first attach shows the error, as before.
+   */
+  | { type: 'error'; error: string; retry?: true };
 
 // ---------------------------------------------------------------------------
 // Trust a folder (W214, spike 020): a WebSocket carrying a PTY that runs a bare
@@ -2540,6 +2545,18 @@ export const RECAP_EFFORT: EffortLevel = 'low';
 
 /** How long a session with no recap yet must be idle after a turn ends before it's recapped (spike 010: trailing, 5 minutes). */
 export const RECAP_DEBOUNCE_MS = 5 * 60 * 1000;
+
+/**
+ * How long a background job that has handed back (Claude Code says `done`, or `working` with its
+ * turn marked ended, its process alive: the engine's jobDone(), W162, W225) must be idle after its
+ * turn ends before it's recapped, first recap or update (W257). Until then its row shows "Turn ended"
+ * (W249), and a reply with steps for you isn't in Needs you. A job that handed back takes no turn
+ * until you answer, so the 5 minutes batch nothing. 30 seconds, not 0: a job can start a turn of its
+ * own just after one ends (a background task's result, a monitor's event, a hook), and six of the
+ * index's 5-second polls let that show first. The engine still waits RECAP_DEBOUNCE_MS from the job's
+ * previous call, so a job that keeps waking itself is recapped no more often than before.
+ */
+export const RECAP_DONE_DEBOUNCE_MS = 30 * 1000;
 
 /**
  * How long a session with a recap must be idle after a turn ends before the recap is updated (W132):

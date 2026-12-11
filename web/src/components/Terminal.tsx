@@ -32,9 +32,23 @@
 // opened on by stepping (j, k, ↑, ↓) waits --pw-delay-attach before it attaches, so a session only
 // passed through is never attached, and doesn't take focus when it does, so the next step is still a
 // step (W54). It shows "Attaching…" while it waits.
+//
+// Reconnecting (W206, spike 024): once attached, a connection that drops without saying why, as when
+// pitwall restarts or the Mac sleeps, is opened again by itself with the page connection's backoff
+// (startReconnectingAttach, attach.ts). The badge says "Reconnecting…" and the screen keeps the last
+// picture until the new attach repaints it. A reconnect never takes focus: focus in the screen when it
+// drops goes to the Terminal tab, as F6 sends it, and keys go nowhere, while it reconnects and after,
+// until you click the screen or Tab to it (the review's M1), so a stray Enter can't approve a permission
+// prompt raised while it was away (W57's intent). When reconnecting gives up, or the connection closed
+// before the first attach, a click in the screen that isn't the end of a drag-select, or a key while it
+// has focus, does what Attach again does: that key is swallowed and counts as the gesture (focusGesture.ts).
+//
+// Keys that detach (W206): `claude attach` detaches on Ctrl+Z, and on a second Ctrl+C or Ctrl+D. In
+// pitwall, leaving the tab is the detach (Phil, 2026-12-10), so Ctrl+Z never reaches the session, and
+// a Ctrl+C or Ctrl+D within DETACH_WINDOW_MS of one that did is swallowed. The first still interrupts.
 
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ATTACH_COMMAND, attachSocketUrl, endMessage, startAttach, type AttachEnd, type AttachEnv, type AttachSession, type AttachStatus, type EndNotice } from '../attach.js';
+import { ATTACH_COMMAND, attachSocketUrl, endMessage, startReconnectingAttach, type AttachEnd, type AttachEnv, type AttachSession, type AttachStatus, type EndNotice } from '../attach.js';
 import { isComposing } from '../composing.js';
 import { plainText } from '../format.js';
 import type { BadgeLook } from '../sessions.js';
@@ -80,6 +94,8 @@ export interface TerminalHandle {
   /** Resizes the terminal to fill its container. */
   fit(): void;
   focus(): void;
+  /** Whether text is selected in it, so a click that ends a drag-select doesn't attach again (W206 review, L1). */
+  hasSelection?(): boolean;
   dispose(): void;
 }
 
@@ -112,6 +128,7 @@ function NoticeText({ notice }: { notice: EndNotice }): ReactNode {
 /** The bar's status badge for each attach status (4: Terminal). */
 export const STATUS_BADGES: Record<AttachStatus['kind'], { label: string; look: BadgeLook; lead?: BadgeProps['lead'] }> = {
   connecting: { label: 'Attaching…', look: 'subtle-neutral', lead: 'spinner' },
+  reconnecting: { label: 'Reconnecting…', look: 'subtle-neutral', lead: 'spinner' },
   attached: { label: 'Attached', look: 'subtle-success', lead: 'dot' },
   ended: { label: 'Detached', look: 'subtle-neutral' },
   'confirm-restart': { label: 'Not running', look: 'outline' },
@@ -123,7 +140,47 @@ export const STATUS_BADGES: Record<AttachStatus['kind'], { label: string; look: 
  * failing, too many attached, the proof refused, or the connection lost.
  */
 export function noticeTone(end: AttachEnd): 'neutral' | 'danger' {
-  return end.kind === 'detached' || (end.kind === 'exit' && (end.code === null || end.code === 0)) ? 'neutral' : 'danger';
+  return end.kind === 'detached' || end.kind === 'not-running' || (end.kind === 'exit' && (end.code === null || end.code === 0)) ? 'neutral' : 'danger';
+}
+
+/**
+ * Whether a click in the screen, or a key while it has focus, attaches again after this end (W206): a
+ * connection that closed, a reconnect that found the process gone (which then asks before restarting),
+ * or `claude attach` ending cleanly. Not a failure that would fail the same way again.
+ */
+export function attachesOnGesture(end: AttachEnd): boolean {
+  return end.kind === 'closed' || end.kind === 'not-running' || (end.kind === 'exit' && (end.code === null || end.code === 0));
+}
+
+/**
+ * How long after a Ctrl+C or Ctrl+D reaches the session another is swallowed (W206), since `claude
+ * attach` detaches on the second ("ctrl+c again to detach"). Claude Code doesn't document its own
+ * window; this is longer than a double press, so the one that would detach never gets through.
+ */
+export const DETACH_WINDOW_MS = 5_000;
+
+/** The physical keys for Ctrl+Z, Ctrl+C and Ctrl+D, for a layout whose letters aren't Latin. */
+const CTRL_CODES: Readonly<Record<string, string>> = { KeyZ: 'z', KeyC: 'c', KeyD: 'd' };
+
+/**
+ * Ctrl with Z, C or D and no other modifier, not while an input method composes. A Latin letter is
+ * read from `key`, so Dvorak's or AZERTY's letters count where they are; any other, such as a Cyrillic
+ * or Greek layout's, from `code`, the physical key, since xterm.js sends the control character for it
+ * from the key's code too (W206 review, L3).
+ */
+function ctrlLetter(event: KeyboardEvent): string | undefined {
+  if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || isComposing(event)) return undefined;
+  const key = event.key.toLowerCase();
+  if (/^[a-z]$/.test(key)) return key === 'z' || key === 'c' || key === 'd' ? key : undefined;
+  return Object.hasOwn(CTRL_CODES, event.code) ? CTRL_CODES[event.code] : undefined;
+}
+
+/** How far the pointer may move between press and click for the click to attach again (W206 review, L1), in CSS pixels. */
+const CLICK_SLOP_PX = 4;
+
+/** A key that never attaches again by itself: a modifier alone, Tab, Escape (which leaves), or one with ⌘, the browser's. F6 leaves. */
+function isGestureKey(event: KeyboardEvent): boolean {
+  return !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab', 'Escape'].includes(event.key) && !event.metaKey && !isComposing(event);
 }
 
 /** Ignores F6 with a modifier, which goes to the terminal like any other key. */
@@ -138,6 +195,9 @@ function isLeaveKey(event: KeyboardEvent): boolean {
  * return for Enter with or without Shift, and that submits.
  */
 export const NEW_LINE = '\n';
+
+/** RIS, a full reset, written before a reconnect's repaint (W206). */
+const RESET = new TextEncoder().encode('\u001bc');
 
 /**
  * Shift+Enter with no other modifier, and not while an input method composes. With Ctrl, Alt or ⌘
@@ -242,6 +302,30 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
   // The open terminal, for a paste from outside it (W151).
   const screenTerminal = useRef<TerminalHandle | undefined>(undefined);
   const [status, setStatus] = useState<AttachStatus>({ kind: 'connecting' });
+  // For the screen's key handler, which is set once.
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  // When the last Ctrl+C or Ctrl+D reached the session (W206).
+  const lastInterrupt = useRef<number | undefined>(undefined);
+  // After a dropped connection, keys go nowhere until you click the screen or Tab to it once it has
+  // attached again (W206 review, M1). W57's rule for a first attach is that only a gesture in this page
+  // puts keys into the session; a reconnect is no gesture, and the screen it repaints may show a prompt,
+  // a permission one too, raised while it was away. Without this, a key typed just before the repaint,
+  // or an Enter before you've read the new screen, would go in, and could approve something.
+  const [held, setHeld] = useState(false);
+  const heldRef = useRef(false);
+  const hold = (on: boolean) => {
+    heldRef.current = on;
+    setHeld(on);
+  };
+  const holdRef = useRef(hold);
+  holdRef.current = hold;
+  /** Sends keys to the session, unless they're held after a reconnect. */
+  const sendRef = useRef((data: string) => {
+    if (!heldRef.current) session.current?.input(data);
+  });
+  // Where the last press in the screen was, so a click that ends a drag doesn't attach again (L1).
+  const pressedAt = useRef<{ x: number; y: number } | undefined>(undefined);
   const onStatusRef = useRef(onStatus);
   onStatusRef.current = onStatus;
   const onLeaveRef = useRef(onLeave);
@@ -260,6 +344,13 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
   // Confirmed, and waiting for the attach to start or fail.
   const [restarting, setRestarting] = useState(false);
   const attachAgain = useRef<HTMLButtonElement>(null);
+  // Attach again, from the button, or a click or key in the screen after a dropped connection (W206): asked for, so it may take focus.
+  const reattach = () => {
+    onAskRef.current?.(container.current ?? undefined);
+    setAttempt((count) => count + 1);
+  };
+  const reattachRef = useRef(reattach);
+  reattachRef.current = reattach;
   const phase: RestartPhase | undefined =
     status.kind === 'confirm-restart' ? 'asking' : restarting && status.kind === 'connecting' ? 'restarting' : undefined;
   const onRestartRef = useRef(onRestartChange);
@@ -289,6 +380,8 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
     setStatus({ kind: 'connecting' });
     // A new screen, which has no focus yet: the last one's went with it, with or without a blur.
     setFocused(false);
+    // A new attach was asked for: nothing to hold.
+    holdRef.current(false);
     // Only the first attempt waits: Attach again is asked for.
     quiet.current = attempt === 0 && waits.current;
 
@@ -297,7 +390,7 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
       const created = terminal;
       if (disposed || started || !waited || !created) return;
       started = true;
-      session.current = startAttach({
+      session.current = startReconnectingAttach({
         url: attachSocketUrl(env.host),
         token: env.token,
         sessionId,
@@ -306,11 +399,29 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
         onStatus: (next) => {
           if (disposed) return;
           setStatus(next);
+          if (next.kind === 'reconnecting') {
+            // Hold keys from here until a click or Tab after the attach (M1), and take focus off the
+            // screen, to the Terminal tab as F6 does, so the next key you type can't go to it.
+            holdRef.current(true);
+            const active = document.activeElement;
+            if (active !== null && element.contains(active)) {
+              if (onLeaveRef.current) onLeaveRef.current();
+              else if (active instanceof HTMLElement) active.blur();
+            }
+          }
           if (next.kind === 'attached') {
+            // A new `claude attach` process, whose double-press count starts over (W206 review, L2):
+            // a Ctrl+C sent to the last one doesn't swallow the first one to this one.
+            lastInterrupt.current = undefined;
+            // A first attach, or a confirmed restart, was asked for: nothing to hold.
+            if (!next.reconnected) holdRef.current(false);
+            // A reconnect repaints the whole screen: start it from a clean one (RIS), not on top of the old picture.
+            if (next.reconnected) created.write(RESET);
             // The panel may have changed size while the socket was opening.
             created.fit();
             session.current?.resize(created.cols, created.rows);
-            if (!quiet.current && (canFocusRef.current?.() ?? true)) created.focus();
+            // A reconnect never takes focus (W206); focus the screen already had stays.
+            if (!next.reconnected && !quiet.current && (canFocusRef.current?.() ?? true)) created.focus();
           }
         },
         onOutput: (data) => created.write(data),
@@ -348,7 +459,7 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
           terminal = created;
           screenTerminal.current = created;
           // Keys before the attach has started go nowhere, as every key does then.
-          created.onData((data) => session.current?.input(data));
+          created.onData((data) => sendRef.current(data));
           if (typeof ResizeObserver !== 'undefined') {
             observer = new ResizeObserver(() => {
               created.fit();
@@ -381,6 +492,28 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
     // own listener on its textarea. Cancelling the keydown also stops the keypress and the textarea's
     // input that would follow it.
     const onScreenKey = (event: KeyboardEvent) => {
+      const current = statusRef.current;
+      if (current.kind === 'ended' && attachesOnGesture(current.end) && !isLeaveKey(event) && isGestureKey(event)) {
+        // The fallback (W206): this key attaches again, as Attach again does, and goes no further.
+        event.preventDefault();
+        event.stopPropagation();
+        reattachRef.current();
+        return;
+      }
+      const letter = ctrlLetter(event);
+      if (letter !== undefined) {
+        const now = Date.now();
+        const second = (letter === 'c' || letter === 'd') && lastInterrupt.current !== undefined && now - lastInterrupt.current < DETACH_WINDOW_MS;
+        if (letter === 'z' || second) {
+          // Ctrl+Z, and a second Ctrl+C or Ctrl+D, would detach `claude attach`: they never reach the session (W206).
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        // The first Ctrl+C or Ctrl+D goes on to xterm.js, and to the session if it's attached and keys aren't held.
+        if (current.kind === 'attached' && !heldRef.current) lastInterrupt.current = now;
+        return;
+      }
       if (isLeaveKey(event)) {
         // F6 never reaches the session.
         event.preventDefault();
@@ -392,7 +525,7 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
         // or after it has ended, it goes nowhere, as every key does then.
         event.preventDefault();
         event.stopPropagation();
-        session.current?.input(NEW_LINE);
+        sendRef.current(NEW_LINE);
       } else {
         // ⌘+Backspace, ⌘+← and ⌘+→, as a Mac text field has them (W151); before the attach has
         // started, or after it has ended, they go nowhere, as every key does then.
@@ -400,7 +533,7 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
         if (edit === undefined) return;
         event.preventDefault();
         event.stopPropagation();
-        session.current?.input(edit);
+        sendRef.current(edit);
       }
     };
     // Escape belongs to the terminal (it interrupts Claude), so it doesn't close the view.
@@ -433,6 +566,8 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
       const text = event.clipboardData?.getData('text/plain') ?? '';
       if (text === '') return;
       event.preventDefault();
+      // A paste is a gesture of its own: it ends a hold after a reconnect (M1).
+      holdRef.current(false);
       terminal.paste(text);
       terminal.focus();
     };
@@ -445,12 +580,14 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
   }, [attached]);
 
   const ended = status.kind === 'ended';
+  const gestureAttaches = ended && attachesOnGesture(status.end);
   const notice = ended ? endMessage(status.end) : undefined;
   const tone = ended ? noticeTone(status.end) : 'neutral';
   const badge = STATUS_BADGES[status.kind];
   // How to type to it while it's attached and the screen doesn't have focus; F6 otherwise, as before,
   // since the screen takes every key, attached or not.
-  const typeHint = status.kind === 'attached' && !focused;
+  // Keys held after a reconnect show it too, with focus in the screen or not (M1).
+  const typeHint = status.kind === 'attached' && (!focused || held);
 
   return (
     <div className="attach">
@@ -531,7 +668,28 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
       */}
       <div
         className="attach-terminal"
-        onFocus={() => setFocused(true)}
+        data-reattach={gestureAttaches || undefined}
+        onPointerDown={(event) => {
+          pressedAt.current = { x: event.clientX, y: event.clientY };
+          // A press in the screen once it has attached again is the gesture that ends a hold (M1).
+          if (statusRef.current.kind === 'attached') hold(false);
+        }}
+        onClick={(event) => {
+          // The fallback (W206): a click in the screen does what Attach again does. Not one that ends a
+          // drag-select, or leaves text selected, which you meant to copy (W206 review, L1).
+          if (!gestureAttaches) return;
+          const from = pressedAt.current;
+          pressedAt.current = undefined;
+          const moved = from !== undefined && Math.hypot(event.clientX - from.x, event.clientY - from.y) > CLICK_SLOP_PX;
+          if (moved || screenTerminal.current?.hasSelection?.() === true) return;
+          reattachRef.current();
+        }}
+        onFocus={() => {
+          setFocused(true);
+          // Tabbing or clicking to the screen once it has attached again ends a hold (M1). Nothing in a
+          // reconnect focuses it: focus that arrives then came from you.
+          if (statusRef.current.kind === 'attached') hold(false);
+        }}
         onBlur={(event) => setFocused(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))}
       >
         <div className="attach-terminal-fit" ref={container} />

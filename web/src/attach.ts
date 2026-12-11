@@ -12,6 +12,13 @@
 //   server  exit / error     then the server closes
 //
 // Closing the socket detaches. The session keeps running.
+//
+// startReconnectingAttach() (W206, spike 024) wraps startAttach(): once an attach has been attached,
+// a socket that closes without saying why (pitwall restarting, sleep and wake) is opened again with
+// the page connection's backoff, while the Terminal tab stays open. It shows `reconnecting` meanwhile.
+// It never reconnects after a failed exit, the server refusing, too many attached or the proof refused,
+// since a retry fails the same way; and a session whose process exited meanwhile isn't restarted: the
+// reconnect declines needs-restart and ends as `not-running`, so Restart and attach stays a choice you make.
 
 import { createContext } from 'react';
 import {
@@ -23,7 +30,7 @@ import {
   type AttachClientMessage,
   type AttachServerMessage,
 } from '../../src/shared/protocol.js';
-import type { SocketFactory, SocketLike } from './connection.js';
+import { backoffDelay, type SocketFactory, type SocketLike } from './connection.js';
 import { computeProof, parseChallenge, type Prover } from './proof.js';
 
 /** The terminal sizes the server accepts (src/server/attach.ts). The page clamps to them. */
@@ -41,16 +48,21 @@ export const INPUT_CHUNK = 8192;
 export type AttachEnd =
   /** `claude attach` exited. */
   | { kind: 'exit'; code: number | null }
-  /** The server refused or failed, with its own message, which the notice shows in code style. */
-  | { kind: 'server'; reason: string }
+  /**
+   * The server refused or failed, with its own message, which the notice shows in code style. retry:
+   * the refusal was for now only, which a reconnect tries again (W206).
+   */
+  | { kind: 'server'; reason: string; retry?: true }
   /** The page couldn't do its part, such as the handshake, in pitwall's own words. */
   | { kind: 'error'; error: string }
   /** MAX_ATTACHED sessions are already attached. */
   | { kind: 'too-many' }
   /** The server refused the proof. */
   | { kind: 'unauthorized' }
-  /** The connection closed without saying why. */
-  | { kind: 'closed' }
+  /** The connection closed without saying why. attempts: the reconnects that failed after it, if any (W206). */
+  | { kind: 'closed'; attempts?: number }
+  /** A reconnect found the session's process had exited: attaching would restart it, which you ask for (W206). */
+  | { kind: 'not-running' }
   /** The page detached, or the user declined the restart. */
   | { kind: 'detached' };
 
@@ -58,7 +70,10 @@ export type AttachStatus =
   | { kind: 'connecting' }
   /** The session has finished or its process has exited: attaching restarts it. Waits for confirmRestart() or detach(). */
   | { kind: 'confirm-restart' }
-  | { kind: 'attached' }
+  /** reconnected: this attach is a reconnect (W206), which never takes focus. */
+  | { kind: 'attached'; reconnected?: true }
+  /** The connection closed while attached, and the attach is being opened again (W206). Keys are dropped meanwhile. */
+  | { kind: 'reconnecting' }
   | { kind: 'ended'; end: AttachEnd };
 
 /** The command a notice names, which the terminal shows in code style wherever it's in the text. */
@@ -89,7 +104,14 @@ export function endMessage(end: AttachEnd): EndNotice | undefined {
         text: 'pitwall refused the sign-in proof. Reopen pitwall from the link it printed, or, if PITWALL_TOKEN is set, add #token= and that token to the address.',
       };
     case 'closed':
-      return { text: 'The connection to pitwall closed, so this terminal is detached.' };
+      return {
+        text:
+          end.attempts === undefined
+            ? 'The connection to pitwall closed, so this terminal is detached. Click it, or press a key in it, to attach again.'
+            : `The connection to pitwall closed, and ${end.attempts} tries to reconnect failed, so this terminal is detached. Click it, or press a key in it, to attach again.`,
+      };
+    case 'not-running':
+      return { text: "The session's process exited while this terminal was reconnecting. Attach again to restart it." };
     case 'detached':
       return undefined;
   }
@@ -169,7 +191,8 @@ export function parseAttachMessage(data: unknown): AttachServerMessage | undefin
       }
       return undefined;
     case 'error':
-      return typeof candidate.error === 'string' ? { type: 'error', error: candidate.error } : undefined;
+      if (typeof candidate.error !== 'string') return undefined;
+      return candidate.retry === true ? { type: 'error', error: candidate.error, retry: true } : { type: 'error', error: candidate.error };
     default:
       return undefined;
   }
@@ -280,7 +303,7 @@ export function startAttach(options: AttachOptions): AttachSession {
           return;
         case 'error':
           // The server's own words, kept apart from the page's, so the notice can show them as its detail.
-          end({ kind: 'server', reason: message.error });
+          end(message.retry === true ? { kind: 'server', reason: message.error, retry: true } : { kind: 'server', reason: message.error });
           return;
       }
     };
@@ -315,6 +338,129 @@ export function startAttach(options: AttachOptions): AttachSession {
     },
     detach() {
       end({ kind: 'detached' });
+    },
+  };
+}
+
+/** How many reconnects in a row before the Terminal tab gives up and waits for a click or a key: about 75 s with backoffDelay (W206). */
+export const RECONNECT_ATTEMPTS = 10;
+
+export interface ReconnectingAttachOptions extends AttachOptions {
+  /** The wait before reconnect `attempt` (0-based). Default backoffDelay, the page connection's (connection.ts). */
+  delay?: (attempt: number) => number;
+  /** Default RECONNECT_ATTEMPTS. */
+  attempts?: number;
+}
+
+/** Whether an attach that ended this way is opened again, by a reconnect or by a click or a key in the screen (W206). */
+export function reconnects(end: AttachEnd, reconnecting: boolean): boolean {
+  return end.kind === 'closed' || (reconnecting && end.kind === 'server' && end.retry === true);
+}
+
+/**
+ * startAttach(), opened again after a dropped connection (W206). Only an attach that got to
+ * `attached` reconnects: its job's process was alive then. Each reconnect is a new socket and a new
+ * handshake, so a proof refused, a non-zero exit or any other end stops it, as does needs-restart.
+ */
+export function startReconnectingAttach(options: ReconnectingAttachOptions): AttachSession {
+  const delay = options.delay ?? backoffDelay;
+  const limit = options.attempts ?? RECONNECT_ATTEMPTS;
+  let inner: AttachSession | undefined;
+  // Each startAttach() has its own generation, so a stale one's statuses are ignored.
+  let generation = 0;
+  let status: AttachStatus | undefined;
+  let everAttached = false;
+  let reconnecting = false;
+  let attempt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const setStatus = (next: AttachStatus) => {
+    status = next;
+    options.onStatus(next);
+  };
+
+  const retryLater = () => {
+    if (attempt >= limit) {
+      reconnecting = false;
+      setStatus({ kind: 'ended', end: { kind: 'closed', attempts: attempt } });
+      return;
+    }
+    const wait = delay(attempt);
+    attempt += 1;
+    timer = setTimeout(() => {
+      timer = undefined;
+      connect();
+    }, wait);
+  };
+
+  const connect = () => {
+    const mine = ++generation;
+    inner = startAttach({
+      ...options,
+      onStatus: (next) => {
+        if (mine !== generation) return;
+        if (next.kind === 'attached') {
+          const again = reconnecting;
+          everAttached = true;
+          reconnecting = false;
+          attempt = 0;
+          setStatus(again ? { kind: 'attached', reconnected: true } : next);
+          return;
+        }
+        if (reconnecting) {
+          // Still reconnecting while the new socket connects.
+          if (next.kind === 'connecting') return;
+          if (next.kind === 'confirm-restart') {
+            // The process exited meanwhile: decline, and leave the restart to you.
+            reconnecting = false;
+            const current = inner;
+            generation += 1;
+            inner = undefined;
+            current?.detach();
+            setStatus({ kind: 'ended', end: { kind: 'not-running' } });
+            return;
+          }
+          if (next.kind === 'ended' && reconnects(next.end, true)) {
+            retryLater();
+            return;
+          }
+          reconnecting = false;
+          setStatus(next);
+          return;
+        }
+        if (next.kind === 'ended' && everAttached && reconnects(next.end, false)) {
+          reconnecting = true;
+          attempt = 0;
+          setStatus({ kind: 'reconnecting' });
+          retryLater();
+          return;
+        }
+        setStatus(next);
+      },
+    });
+  };
+
+  connect();
+
+  return {
+    input(data) {
+      inner?.input(data);
+    },
+    resize(cols, rows) {
+      inner?.resize(cols, rows);
+    },
+    confirmRestart() {
+      inner?.confirmRestart();
+    },
+    detach() {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      reconnecting = false;
+      const current = inner;
+      generation += 1;
+      inner = undefined;
+      current?.detach();
+      if (status?.kind !== 'ended') setStatus({ kind: 'ended', end: { kind: 'detached' } });
     },
   };
 }
