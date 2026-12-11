@@ -100,6 +100,7 @@ import {
   SPAWN_PROMPT_MAX,
   stopPath,
   type ActionResult,
+  LEAD_ROLE_BRIEF,
   type LeadBriefResult,
   type ResumeResult,
   type SessionLaunch,
@@ -138,6 +139,12 @@ export interface ActionOptions {
    * `lead`. Without it, a request with `lead` gets 409 and nothing starts.
    */
   workerBrief?: (leadId: string) => LeadBriefResult;
+  /**
+   * New session's Role, Lead (W261): told the short id of a job the spawn route just started with `role: 'lead'`,
+   * so it's marked a lead once listed (LeadStore.expectLead()). False when it couldn't note it. Without it, a
+   * request with `role` gets 409 and nothing starts.
+   */
+  leadStarted?: (shortId: string) => boolean;
   /** The server's token. Any variable whose value contains it is left out of a child's environment. */
   token?: string;
   /** Records each short id a spawn or a resume reports, so attach knows the session is starting (attach.ts). */
@@ -1056,6 +1063,14 @@ export function registerActions(app: Hono, indexer: Pick<Indexer, 'latest' | 'po
       // Start a worker… (W218 piece 2): the lead's paragraph from the server's own reading of it, never the page's text.
       let spawn = validation.spawn;
       const lead = (body as Record<string, unknown>).lead;
+      // New session's Role (W261): a lead gets the server's own paragraph on a lead's rules, never the page's text.
+      const role = (body as Record<string, unknown>).role;
+      if (role !== undefined) {
+        if (role !== 'lead') return spawnResult(c, { ok: false, error: 'The role must be lead, or left out.' }, 400);
+        if (lead !== undefined) return spawnResult(c, { ok: false, error: 'A session can’t start as a lead and as a worker.' }, 400);
+        if (options.leadStarted === undefined) return spawnResult(c, { ok: false, error: 'pitwall can’t mark a lead here.' }, 409);
+        spawn = { ...spawn, brief: LEAD_ROLE_BRIEF };
+      }
       if (lead !== undefined) {
         if (typeof lead !== 'string' || !isSessionUuid(lead)) return spawnResult(c, { ok: false, error: 'The lead must be a session id.' }, 400);
         const brief = options.workerBrief?.(lead) ?? { ok: false as const, error: 'pitwall can’t name a lead here.' };
@@ -1072,6 +1087,10 @@ export function registerActions(app: Hono, indexer: Pick<Indexer, 'latest' | 'po
         spawn = { ...spawn, brief: brief.text };
       }
       const started = await spawner.start(spawn);
+      // The mark waits for the listing, keyed by the short id this spawn's own `claude --bg` reported: no other job can be named.
+      if (role === 'lead' && started.result.ok && options.leadStarted?.(started.result.shortId) !== true) {
+        console.warn(`pitwall: couldn't note ${started.result.shortId} as a lead to mark; choose Make lead on it.`);
+      }
       if (started.retryAfterSeconds !== undefined) c.header('Retry-After', String(started.retryAfterSeconds));
       return spawnResult(c, started.result, started.status);
     },

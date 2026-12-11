@@ -12,6 +12,9 @@
 //     you set: the same Start a worker… dialog and POST workerStartedPath() as the menu's, for the session that
 //     proposed it (W218 piece 3).
 //   - Report to… on a session's actions menu: a link to a lead you pick.
+//   - New session's Role, Lead (W261): the spawn route asks expectLead() for the short id `claude --bg`
+//     reported for that very spawn, and the session gets a mark of its own once the snapshot lists its job,
+//     as Make lead would give it. New session's Worker of a lead is Start a worker…'s link, above.
 //   - Claude Code's `derived-from` entry with `via: "launch"` in a session's transcript (undocumented,
 //     spike 021 finding 2, read behind src/index/lineageSources.ts): the session was started with
 //     `claude --bg` from the launcher's shell. It counts only when the launcher is a lead already, by a
@@ -254,6 +257,8 @@ export class LeadStore {
   readonly #retry = new Map<string, number>();
   /** Sessions started from Start a worker…, by short id, waiting for the listing (expectWorker()). */
   readonly #expected = new Map<string, { lead: string; at: number }>();
+  /** Sessions started from New session as a lead (W261), by short id, with when, waiting for the listing (expectLead()). */
+  readonly #expectedLeads = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
   #version = 0;
   #tree: { version: number; tree: LeadTree } | undefined;
@@ -401,6 +406,21 @@ export class LeadStore {
     return true;
   }
 
+  /**
+   * Remembers that the background job `shortId`, just started from New session with the role Lead (W261), is
+   * to be marked a lead, and marks it once a snapshot lists the job, as Make lead does. Only the spawn route
+   * calls it, with the short id its own `claude --bg` reported, so no page can name another job. Held for
+   * WORKER_WAIT_MS, at most WORKER_EXPECTED_MAX at once. False when the id isn't valid, or the table is full.
+   */
+  expectLead(shortId: string): boolean {
+    if (!SHORT_ID.test(shortId)) return false;
+    const now = this.#now().getTime();
+    for (const [key, at] of this.#expectedLeads) if (now - at >= WORKER_WAIT_MS) this.#expectedLeads.delete(key);
+    if (!this.#expectedLeads.has(shortId) && this.#expectedLeads.size >= WORKER_EXPECTED_MAX) return false;
+    this.#expectedLeads.set(shortId, now);
+    return true;
+  }
+
   /** `on: false` entries for every link held, and every launch read, whose ids are `match`'s in the tree now. */
   #unlinks(at: string, match: (lead: string, worker: string) => boolean): LeadLink[] {
     const offs: LeadLink[] = [];
@@ -443,6 +463,7 @@ export class LeadStore {
     for (const group of snapshot.groups) for (const session of group.sessions) listed.set(session.sessionId, session);
     this.#noteRunning(listed);
     this.#takeStarted(listed);
+    this.#takeLeads(listed);
     this.#readNew(listed);
     const tree = this.tree();
     if (tree.leads.size === 0) return snapshot;
@@ -488,6 +509,30 @@ export class LeadStore {
     if (running.size === this.#running.size && [...running].every((id) => this.#running.has(id))) return;
     this.#running = running;
     this.#version += 1;
+  }
+
+  /** Marks the sessions started as leads (W261) that the listing now has. */
+  #takeLeads(listed: ReadonlyMap<string, SessionSummary>): void {
+    if (this.#expectedLeads.size === 0) return;
+    const now = this.#now().getTime();
+    for (const [shortId, since] of [...this.#expectedLeads]) {
+      if (now - since >= WORKER_WAIT_MS) {
+        this.#expectedLeads.delete(shortId);
+        continue;
+      }
+      const rows = [...listed.values()].filter((session) => session.shortId === shortId);
+      if (rows.length !== 1) continue;
+      this.#expectedLeads.delete(shortId);
+      const id = rows[0]!.sessionId;
+      // A worker can't be a lead (one level): a started worker's link, or a launch read already, wins.
+      if (!isId(id) || this.tree().leadOf.has(this.#newest(id))) continue;
+      const at = this.#now().toISOString();
+      this.#marks.set(id, { id, at, on: true });
+      this.#write(at);
+      // Told after this decoration, which already has it.
+      this.#version += 1;
+      queueMicrotask(() => this.#tell());
+    }
   }
 
   /** Links the started workers the listing now has. */

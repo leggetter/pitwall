@@ -16,6 +16,7 @@ import type { Indexer } from '../index/index.js';
 import {
   removePath,
   resumePath,
+  LEAD_ROLE_BRIEF,
   SPAWN_PATH,
   stopPath,
   WORK_PATH,
@@ -2118,3 +2119,35 @@ describe('spawn: a worker’s paragraph about its lead (W218 piece 2)', () => {
     expect((await spawnAsPage(started, { ...valid(), name: 'pitwall-test-interactive' })).status).toBe(201);
   });
 });
+
+describe('spawn: New session’s role, Lead (W261)', () => {
+  const LEAD = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a';
+
+  it('adds the server’s lead paragraph after the prompt and notes the short id its own claude --bg reported, never text from the page', async () => {
+    const noted: string[] = [];
+    const started = await start(fakeRunner(backgrounded()), { leadStarted: (shortId) => (noted.push(shortId), true) });
+    const res = await spawnAsPage(started, { ...valid(), role: 'lead', brief: 'text from the page' });
+    expect(res.status).toBe(201);
+    expect(started.run.calls[0]?.args.at(-1)).toBe(`Reply with: ready\n\n${LEAD_ROLE_BRIEF}`);
+    expect(JSON.stringify(started.run.calls[0]?.args)).not.toContain('text from the page');
+    expect(noted).toEqual([(res.json as { shortId: string }).shortId]);
+  });
+
+  it('notes nothing for a plain spawn, or one that fails', async () => {
+    const noted: string[] = [];
+    const plain = await start(fakeRunner(backgrounded()), { leadStarted: (shortId) => (noted.push(shortId), true) });
+    expect((await spawnAsPage(plain, valid())).status).toBe(201);
+    expect(plain.run.calls[0]?.args.at(-1)).toBe('Reply with: ready');
+    const failing = await start(fakeRunner(exited(1, '', 'boom')), { leadStarted: (shortId) => (noted.push(shortId), true) });
+    expect((await spawnAsPage(failing, { ...valid(), role: 'lead' })).status).toBe(502);
+    expect(noted).toEqual([]);
+  });
+
+  it('answers 400 for another role, or a lead that is also a worker, starting nothing', async () => {
+    const started = await start(fakeRunner(backgrounded()), { leadStarted: () => true, workerBrief: (id) => ({ ok: true, leadId: id, leadName: 'pitwall-test-lead', text: 'made-up' }) });
+    for (const role of ['worker', 'Lead', 42, null, true]) expect((await spawnAsPage(started, { ...valid(), role })).status, String(role)).toBe(400);
+    expect((await spawnAsPage(started, { ...valid(), role: 'lead', lead: LEAD, leadName: 'pitwall-test-lead' })).status).toBe(400);
+    expect(started.run.calls).toHaveLength(0);
+  });
+});
+

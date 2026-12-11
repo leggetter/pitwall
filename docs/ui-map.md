@@ -67,6 +67,13 @@ Three columns from 1,200 px wide:
 | **View foot** | The message box for a live session, or Resume for an ended one. | `.session-view-foot`, `EndedFooter` |
 | **Message box** | Where you type a message to the session. | `MessageBox` |
 
+## Dialogs
+
+| Name | What it is | Code |
+|---|---|---|
+| **New session** | The dialog that starts a background session: Directory, Name, Role, Profile, Model, Effort, Sub-agents and First prompt. Opened from the header, a repo or a view, Start a worker…, a spin-off card or a pull request. | `NewSessionDialog` |
+| **Role control** | New session's Role, after Name (W261): Session, Lead or Worker of, as radio tiles; with Worker of, the Reports to list of the leads you set, the rule and the paragraph about the lead; with Lead, the lead's paragraph. Start a worker… opens with Worker of its lead chosen. Not in New session for a pull request, a plain spin-off or a hand-off. | `NewSessionRoleDialog`, `StartWorkerDialog` (`StartWorkerDialog.tsx`), `.session-role` |
+
 ## Naming rules
 
 - **One region, one name.** A new region gets a name here in the same PR that adds it, and its component and CSS class use that name.

@@ -506,7 +506,7 @@ export async function startServerWithInternals(
     registerPrDismissals(app, { prs, store: prDismissals });
     clone.register(app);
     registerAttachments(app, attachments);
-    registerActions(app, indexer, { ...actionOptions, spawner, resumer, workerBrief: actionOptions.workerBrief ?? ((leadId) => leadBrief(leads, snapshots.latest(), leadId, liveNames())) });
+    registerActions(app, indexer, { ...actionOptions, spawner, resumer, workerBrief: actionOptions.workerBrief ?? ((leadId) => leadBrief(leads, snapshots.latest(), leadId, liveNames())), leadStarted: actionOptions.leadStarted ?? ((shortId) => leads.expectLead(shortId)) });
     registerEditors(app, indexer, { token, ...(options.defaultEditor === undefined ? {} : { defaultEditor: options.defaultEditor }), ...internals.editors, slots: commandSlots });
     registerEndSession(app, indexer, {
       isRelay: (row) => relay.isRelay(row) || recaps?.isOwn(row) === true,

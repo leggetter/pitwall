@@ -226,9 +226,9 @@ import { RepoDrawer } from './RepoDrawer.js';
 import { RepoList } from './RepoList.js';
 import { olderText, SessionList, type SessionListHeading } from './SessionList.js';
 import { useLeadsOpen } from './LeadRows.js';
-import { arrangeLeads, leadActions, leadChoices, leadDoneText, makeLead, reportedText, reportTo, startWorkerSubtitle, workerStarted, type LeadAction, type LeadScope } from '../leads.js';
+import { arrangeLeads, leadActions, leadChoices, leadDoneText, leadPicks, makeLead, reportedText, reportTo, workerStarted, type LeadAction, type LeadScope } from '../leads.js';
 import { ReportToDialog } from './ReportToDialog.js';
-import { StartWorkerDialog } from './StartWorkerDialog.js';
+import { NewSessionRoleDialog, StartWorkerDialog } from './StartWorkerDialog.js';
 import { SessionView, UnlistedSessionView, WaitingSessionView, type Tab as SessionTab } from './SessionView.js';
 import { RESUME_FOLLOW_MS } from './EndedSession.js';
 import { SupervisorOffPanel, SupervisorPanel } from './SupervisorPanel.js';
@@ -583,6 +583,16 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   // Leads and their workers (W218, leads.ts): each lead's workers indented under it, in a repo group
   // with those listed under other groups too, and a pointer where a worker's lead is listed elsewhere.
   const everyListedById = useMemo(() => new Map(listedOnce(groups, grouped.home).map((each) => [each.session.sessionId, each])), [groups, grouped.home]);
+  // New session's Worker of (W261): the leads you set, as Report to… lists them.
+  // Over every session, the older ended ones too, so Start a worker… on a lead Show older hides still has it (W261 review).
+  const rolePicks = useMemo(() => leadPicks(listedOnce(groupedAll.groups, groupedAll.home)), [groupedAll]);
+  /** A worker started from New session's Worker of or Start a worker…: the server links the job to the lead picked once a snapshot lists it. */
+  const noteWorkerStarted = (session: StartedSession, leadId: string | undefined) => {
+    if (!api || leadId === undefined) return;
+    void workerStarted(api, leadId, session.shortId).then((error) => {
+      if (error !== undefined) toasts.show({ tone: 'error', key: leadKey(leadId), message: error });
+    });
+  };
   const leadScope: LeadScope | undefined = prsSelected ? { kind: 'prs' } : scope === undefined ? undefined : scope.kind === 'group' ? { kind: 'group', group: scope.group } : { kind: scope.kind };
   const arranged = useMemo(
     () =>
@@ -2490,19 +2500,15 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
           prefill: { cwd: spinOffStart.cwd, prompt: spinOffStart.prompt, ...(spinOffStart.name === undefined ? {} : { name: spinOffStart.name }) },
           subtitle: spinOffSubtitle(spinOffStart.from),
           onClose: () => setSpinOffStart(undefined),
-          onStarted: (session: StartedSession, request: SpawnRequest) => {
+          onStarted: (session: StartedSession, request: SpawnRequest, workerOf?: string) => {
             // Started: its card goes, as a dismissed one does. A hand-off's session continues the old one (W168): the server records it.
             if (api && spinOffStart.handoff === true) {
               void noteContinued(api, spinOffStart.sessionId, session.shortId);
             }
-            // A worker is linked to its lead as Start a worker…'s is: the server links it once a snapshot lists the job.
-            // Only when the request carried the lead: a refused paragraph starts a plain session, which isn't linked.
-            if (api && asWorker && request.lead === spinOffStart.sessionId) {
-              const lead = spinOffStart;
-              void workerStarted(api, lead.sessionId, session.shortId).then((error) => {
-                if (error !== undefined) toasts.show({ tone: 'error', key: leadKey(lead.sessionId), message: error });
-              });
-            }
+            // A worker is linked to the lead picked in Reports to, which the dialog lets you change from the one that
+            // proposed it (W261 review), as Start a worker…'s is: the server links it once a snapshot lists the job.
+            // Only when the request carried that lead: a refused paragraph starts a plain session, which isn't linked.
+            if (asWorker && workerOf !== undefined && request.lead === workerOf) noteWorkerStarted(session, workerOf);
             dismissedSpinOffs.start(spinOffStart.sessionId, spinOffStart.key);
             setSpinOffStart(undefined);
             started.wait(session);
@@ -2510,7 +2516,7 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
           },
         };
         const key = `spin-off:${spinOffStart.sessionId}:${spinOffStart.key}`;
-        if (asWorker) return <StartWorkerDialog key={key} leadId={spinOffStart.sessionId} {...props} />;
+        if (asWorker) return <StartWorkerDialog key={key} leadId={spinOffStart.sessionId} leads={rolePicks} {...props} />;
         return (
           <NewSessionDialog
             key={key}
@@ -2540,19 +2546,13 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
         <StartWorkerDialog
           key={`worker:${workerFor.sessionId}`}
           leadId={workerFor.sessionId}
+          leads={rolePicks}
           snapshot={dialogSnapshot ?? snapshot}
           tab={tab}
           prefill={{ cwd: workerFor.cwd }}
-          subtitle={startWorkerSubtitle(plainText(workerFor.name))}
           onClose={() => setWorkerFor(undefined)}
-          onStarted={(session) => {
-            // Within 30 seconds of the spawn: the server links the job to its lead once a snapshot lists it.
-            if (api) {
-              const lead = workerFor;
-              void workerStarted(api, lead.sessionId, session.shortId).then((error) => {
-                if (error !== undefined) toasts.show({ tone: 'error', key: leadKey(lead.sessionId), message: error });
-              });
-            }
+          onStarted={(session, _request, workerOf) => {
+            noteWorkerStarted(session, workerOf);
             setWorkerFor(undefined);
             started.wait(session);
             toasts.show({ tone: 'success', key: startedKey(session.shortId), message: startedText(session.name) });
@@ -2561,13 +2561,15 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
       )}
 
       {newSession && snapshot && (
-        <NewSessionDialog
+        <NewSessionRoleDialog
+          leads={rolePicks}
           snapshot={dialogSnapshot ?? snapshot}
           tab={tab}
           prefill={newSession.cwd === undefined ? undefined : { cwd: newSession.cwd }}
           noDirectory
           onClose={() => setNewSession(undefined)}
-          onStarted={(session) => {
+          onStarted={(session, _request, workerOf) => {
+            noteWorkerStarted(session, workerOf);
             setNewSession(undefined);
             started.wait(session);
             toasts.show({ tone: 'success', key: startedKey(session.shortId), message: startedText(session.name) });

@@ -443,6 +443,32 @@ describe('LeadStore', () => {
       await settle();
     });
 
+    it('marks a session started as a lead once the listing has its short id, only within WORKER_WAIT_MS, and never a worker (W261)', async () => {
+      const store = new LeadStore({ readReport: noReport, now, readDerived: none });
+      expect(store.expectLead('0f0f0f0f')).toBe(true);
+      expect(store.expectLead('nope')).toBe(false);
+      expect(store.expectLead(A)).toBe(false);
+      // Not listed yet, so nothing is marked.
+      expect(byId(store.decorate(snapshotOf(session(A)))).get(A)?.lead).toBeUndefined();
+      // Listed: a mark of its own, so a trusted lead, as Make lead gives.
+      expect(byId(store.decorate(snapshotOf(session(A), session(B, { shortId: '0f0f0f0f' })))).get(B)?.lead).toEqual({ workers: [], marked: true, trusted: true });
+      expect(store.trustedLead(B)).toBe(B);
+      // Once only: a later job with the same short id isn't marked.
+      expect(byId(store.decorate(snapshotOf(session(C, { shortId: '0f0f0f0f' })))).get(C)?.lead).toBeUndefined();
+      // Too late.
+      store.expectLead('1e1e1e1e');
+      clock += WORKER_WAIT_MS;
+      expect(byId(store.decorate(snapshotOf(session(C, { shortId: '1e1e1e1e' })))).get(C)?.lead).toBeUndefined();
+      // A worker already (a started worker's link) stays one.
+      store.mark(A, true);
+      store.expectWorker('2d2d2d2d', A);
+      store.expectLead('2d2d2d2d');
+      const s = byId(store.decorate(snapshotOf(session(A), session(C, { shortId: '2d2d2d2d' }))));
+      expect(s.get(C)?.workerOf).toEqual({ lead: A, how: 'started' });
+      expect(s.get(C)?.lead).toBeUndefined();
+      await settle();
+    });
+
     it('doesn’t link a started session that is a lead, or its own lead', async () => {
       const store = new LeadStore({ readReport: noReport, now, readDerived: none });
       store.mark(C, true);
