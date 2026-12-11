@@ -141,6 +141,27 @@ describe('soleSuccessorOf', () => {
     expect(store.record({ from: A, to: C, how: 'continue' })).toBe(true);
     expect(store.soleSuccessorOf(A, { inferred: false })).toBeUndefined();
   });
+  it('with `running`, follows no `continue` out of a session that still runs, and still follows a `clear` (W259)', () => {
+    const store = new LineageStore({ now: NOW });
+    const running = () => true;
+    expect(store.record({ from: A, to: B, how: 'continue' })).toBe(true);
+    expect(store.record({ from: C, to: D, how: 'clear' })).toBe(true);
+    expect(store.successorOf(A)).toBe(B);
+    expect(store.successorOf(A, { running })).toBeUndefined();
+    expect(store.successorOf(A, { running: () => false })).toBe(B);
+    expect(store.soleSuccessorOf(A, { inferred: false })).toBe(B);
+    expect(store.soleSuccessorOf(A, { inferred: false, running })).toBeUndefined();
+    expect(store.successorOf(C, { running })).toBe(D);
+    expect(store.soleSuccessorOf(C, { inferred: false, running })).toBe(D);
+    // A `continue` beside a `clear`: ambiguous, and running drops successors, never swaps one in
+    // (W259's security review): the `clear` that was ambiguous doesn't become the answer.
+    expect(store.record({ from: C, to: A, how: 'continue' })).toBe(true);
+    expect(store.soleSuccessorOf(C, { inferred: false })).toBeUndefined();
+    expect(store.soleSuccessorOf(C, { inferred: false, running })).toBeUndefined();
+    // The nearest line is the newer `continue`: while C runs it's dropped, not swapped for the older `clear`.
+    expect(store.successorOf(C)).toBe(A);
+    expect(store.successorOf(C, { running })).toBeUndefined();
+  });
 });
 
 describe('observe: a live /clear', () => {

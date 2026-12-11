@@ -26,6 +26,11 @@
 //   - Every id is read as the newest session in its chain: lineage's `clear` and `continue` (W167), and
 //     a `derived-from` entry's `via: "clear"`. So a lead that runs /clear, or hands off to a session
 //     that continues it, keeps its workers under its newest session; a worker that does, stays one.
+//   - Except a `continue` out of a session the last listing shows running (W259): one that handed off
+//     with Start new session… and keeps running is a separate session from the one that continued it,
+//     so it can report to it, and keeps its own mark and workers. Once it ends (no live process), the
+//     chain joins again and they move to the newer session. A `clear` always follows: it is the same job
+//     or process under a new session id. Liveness is the listing's `alive`, read in decorate().
 //   - One level: a lead isn't a worker, and a worker isn't a lead. A worker has one lead.
 //   - Your links, newest first, then the launches. A link is taken unless its worker has a lead
 //     already, its worker is a lead, or its lead is a worker. A launch only when its lead is a lead.
@@ -212,7 +217,7 @@ export interface LeadStoreOptions {
   home?: string;
   now?: () => Date;
   /** Lineage (W167), for each session's successor; the report target follows only a sole one. */
-  lineage?: Pick<LineageStore, 'linksOf' | 'soleSuccessorOf' | 'subscribe'>;
+  lineage?: Pick<LineageStore, 'successorOf' | 'soleSuccessorOf' | 'subscribe'>;
   /**
    * Reads a session's `derived-from` entry. Default: its transcript's first 64 KiB, found by its id
    * under Claude Code's projects folder (src/index/lineageSources.ts). For tests.
@@ -255,6 +260,9 @@ export class LeadStore {
   #trusted: { version: number; tree: LeadTree } | undefined;
   readonly #reports: LeadReports;
   #offLineage: (() => void) | undefined;
+  /** The sessions the last listing showed with a live process (W259): a `continue` out of one isn't followed. */
+  #running: ReadonlySet<string> = new Set();
+  readonly #isRunning = (id: string): boolean => this.#running.has(id);
 
   constructor(options: LeadStoreOptions = {}) {
     this.#home = options.home === undefined ? undefined : path.resolve(options.home);
@@ -281,7 +289,7 @@ export class LeadStore {
   /** The tree now. */
   tree(): LeadTree {
     if (this.#tree === undefined || this.#tree.version !== this.#version) {
-      const successorOf = (id: string) => this.#lineage?.linksOf(id).to;
+      const successorOf = (id: string) => this.#lineage?.successorOf(id, { running: this.#isRunning });
       this.#tree = {
         version: this.#version,
         tree: treeOf({ marks: [...this.#marks.values()], links: [...this.#links.values()], derived: { launchedBy: this.#launchedBy, clearedFrom: this.#clearedFrom }, successorOf }),
@@ -297,7 +305,7 @@ export class LeadStore {
    */
   trustedTree(): LeadTree {
     if (this.#trusted === undefined || this.#trusted.version !== this.#version) {
-      const successorOf = (id: string) => this.#lineage?.soleSuccessorOf(id, OBSERVED);
+      const successorOf = (id: string) => this.#lineage?.soleSuccessorOf(id, { ...OBSERVED, running: this.#isRunning });
       this.#trusted = {
         version: this.#version,
         tree: treeOf({ marks: [...this.#marks.values()], links: [...this.#links.values()], derived: { launchedBy: this.#launchedBy, clearedFrom: new Map() }, successorOf }),
@@ -403,13 +411,13 @@ export class LeadStore {
 
   /** `id` read as the newest in its chain along lineage only, by the lines pitwall saw happen: the trusted tree's reading. */
   #trustedNewest(id: string): string {
-    return newestOf(id, (each) => this.#lineage?.soleSuccessorOf(each, OBSERVED), new Map());
+    return newestOf(id, (each) => this.#lineage?.soleSuccessorOf(each, { ...OBSERVED, running: this.#isRunning }), new Map());
   }
 
   #newest(id: string): string {
     const clearedTo = new Map<string, string>();
     for (const [to, from] of this.#clearedFrom) if (!clearedTo.has(from)) clearedTo.set(from, to);
-    return newestOf(id, (each) => this.#lineage?.linksOf(each).to, clearedTo);
+    return newestOf(id, (each) => this.#lineage?.successorOf(each, { running: this.#isRunning }), clearedTo);
   }
 
   /** `changes`, made at `at`, held and written. */
@@ -433,6 +441,7 @@ export class LeadStore {
   decorate(snapshot: IndexSnapshot): IndexSnapshot {
     const listed = new Map<string, SessionSummary>();
     for (const group of snapshot.groups) for (const session of group.sessions) listed.set(session.sessionId, session);
+    this.#noteRunning(listed);
     this.#takeStarted(listed);
     this.#readNew(listed);
     const tree = this.tree();
@@ -466,6 +475,19 @@ export class LeadStore {
       return { ...group, sessions };
     });
     return changed ? { ...snapshot, groups } : snapshot;
+  }
+
+  /**
+   * The sessions this listing shows with a live process, for W259's rule (the top of this file). A change
+   * moves the trees on, before this decoration reads them; listeners aren't told, since the snapshot that
+   * changed it is the one being decorated.
+   */
+  #noteRunning(listed: ReadonlyMap<string, SessionSummary>): void {
+    const running = new Set<string>();
+    for (const session of listed.values()) if (session.alive) running.add(session.sessionId);
+    if (running.size === this.#running.size && [...running].every((id) => this.#running.has(id))) return;
+    this.#running = running;
+    this.#version += 1;
   }
 
   /** Links the started workers the listing now has. */
