@@ -290,6 +290,9 @@ export async function createXterm(container: HTMLElement, options: XtermOptions 
     fit: () => fit.fit(),
     focus: () => terminal.focus(),
     hasSelection: () => terminal.hasSelection(),
+    onTitleChange: (listener) => {
+      terminal.onTitleChange(listener);
+    },
     dispose: () => {
       disposed = true;
       steady.dispose();

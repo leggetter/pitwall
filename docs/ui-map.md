@@ -59,7 +59,7 @@ Three columns from 1,200 px wide:
 | **Recap strip** | The session's recap: the summary, then Goal, Done, Working on, Plan, For you and Next. | `RecapStrip` |
 | **Session tabs** | Conversation, Terminal, Sub-agents and Pull requests. | `.session-tabs` |
 | **Conversation tab** | The transcript, paged from the end. | `ConversationPanel` (`Conversation.tsx`) |
-| **Terminal tab** | The attached terminal. | `SessionTerminal` (`Terminal.tsx`) |
+| **Terminal tab** | The attached terminal, and the agent view alert (W258, `.attach-agent-view`) while Claude Code's agent view shows in it. | `SessionTerminal` (`Terminal.tsx`) |
 | **Sub-agents tab** | The session's sub-agents. | `SubagentsPanel` |
 | **Pull requests tab** | The session's pull requests. | `SessionPrsPanel` |
 | **View foot** | The message box for a live session, or Resume for an ended one. | `.session-view-foot`, `EndedFooter` |

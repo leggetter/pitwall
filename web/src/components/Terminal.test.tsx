@@ -19,7 +19,7 @@ import { descriptionOf } from '../test/tooltips.js';
 import { BACKGROUND_TAB_KEY } from '../backgroundTab.js';
 import { TOKEN_STORAGE_KEY } from '../token.js';
 import { AppShell } from './AppShell.js';
-import { DETACH_WINDOW_MS, LINE_EDIT_KEYS, NEW_LINE, pasteGoesToTerminal, type TerminalHandle } from './Terminal.js';
+import { AGENT_VIEW_TEXT, DETACH_WINDOW_MS, isAgentViewTitle, LINE_EDIT_KEYS, NEW_LINE, pasteGoesToTerminal, type TerminalHandle } from './Terminal.js';
 
 // Made-up sessions only. xterm.js is replaced by FakeTerminal, through the
 // module the view loads it from, and ResizeObserver by one the tests trigger.
@@ -89,6 +89,14 @@ class FakeTerminal implements TerminalHandle {
   }
   type(data: string) {
     for (const listener of this.listeners) listener(data);
+  }
+  private titleListeners: ((title: string) => void)[] = [];
+  onTitleChange(listener: (title: string) => void) {
+    this.titleListeners.push(listener);
+  }
+  /** A title the program set, as xterm.js reports an OSC 0 or 2 in the output (W258). */
+  setTitle(title: string) {
+    for (const listener of this.titleListeners) listener(title);
   }
 }
 
@@ -1184,6 +1192,98 @@ describe('SessionView: the terminal reconnects by itself, and the keys that deta
     fireEvent.keyDown(terminal.screen, { key: 'a' });
     await settle();
     expect(fake.sockets).toHaveLength(1);
+  });
+});
+
+describe("SessionView: Claude Code's agent view gets no keys from the Terminal tab (W258)", () => {
+  async function attached() {
+    const { fake } = renderAppShell();
+    const view = await openView('demo-worker');
+    const { socket, terminal } = await attach(view, fake);
+    await ready(socket);
+    act(() => socket.receive({ type: 'attached' }));
+    return { fake, view, socket, terminal };
+  }
+  const inputs = (socket: FakeSocket) => sent(socket).filter((message) => message.type === 'input').map((message) => message.data);
+  const VIEW_TITLE = '3 awaiting input · claude agents';
+  const ENTER = { key: 'Enter', code: 'Enter', keyCode: 13 };
+
+  it("isAgentViewTitle: the agent view's titles, not a session's", () => {
+    expect(isAgentViewTitle('claude agents')).toBe(true);
+    expect(isAgentViewTitle(VIEW_TITLE)).toBe(true);
+    expect(isAgentViewTitle('43 awaiting input · claude agents ')).toBe(true);
+    expect(isAgentViewTitle('')).toBe(false);
+    expect(isAgentViewTitle('Fix the claude agents list')).toBe(false);
+    expect(isAgentViewTitle('claude agents list')).toBe(false);
+    expect(isAgentViewTitle('1 working · claude agents')).toBe(true);
+    expect(isAgentViewTitle('Fix · claude agents')).toBe(false);
+    expect(isAgentViewTitle('my claude agents')).toBe(false);
+  });
+
+  it('while it shows: no key or paste reaches it, space, Enter, Ctrl+X, ← and letters included; before and after, they reach the session', async () => {
+    const { view, socket, terminal } = await attached();
+    terminal.type('a');
+    act(() => terminal.setTitle('claude agents'));
+    act(() => terminal.setTitle(VIEW_TITLE));
+    expect(notice(view)?.textContent).toContain(AGENT_VIEW_TEXT);
+    expect(within(notice(view)!).getByRole('button', { name: 'Back to this session' })).toBeTruthy();
+    expect(statusBadge(view).textContent).toBe('Attached');
+    fireEvent.keyDown(terminal.screen, ENTER);
+    fireEvent.keyDown(terminal.screen, { key: 'x', ctrlKey: true });
+    fireEvent.keyDown(terminal.screen, { key: 'Enter', shiftKey: true });
+    for (const data of [' ', '\u001b[D', '\u001b[C', 'hello']) terminal.type(data);
+    terminal.paste('pasted');
+    expect(inputs(socket)).toEqual(['a']);
+    // Back on a session's screen, which sets another title: keys reach it again.
+    act(() => terminal.setTitle(''));
+    expect(notice(view)).toBeNull();
+    terminal.type('b');
+    expect(inputs(socket)).toEqual(['a', 'b']);
+    expect(socket.closedByClient).toBe(false);
+  });
+
+  it('Esc while it shows attaches to this session again and reaches nothing; otherwise Esc goes on to xterm.js', async () => {
+    const { fake, view, socket, terminal } = await attached();
+    fireEvent.keyDown(terminal.screen, { key: 'Escape', code: 'Escape' });
+    expect(terminal.keys).toEqual(['Escape']);
+    expect(fake.sockets).toHaveLength(1);
+    act(() => terminal.setTitle(VIEW_TITLE));
+    terminal.keys.length = 0;
+    fireEvent.keyDown(terminal.screen, { key: 'Escape', code: 'Escape' });
+    expect(terminal.keys).toEqual([]);
+    await waitFor(() => expect(fake.sockets).toHaveLength(2));
+    expect(socket.closedByClient).toBe(true);
+    expect(inputs(socket)).toEqual([]);
+    const again = terminals.at(-1)!;
+    expect(again).not.toBe(terminal);
+    await ready(fake.last);
+    act(() => fake.last.receive({ type: 'attached' }));
+    expect(notice(view)).toBeNull();
+    again.type('a');
+    expect(inputs(fake.last)).toEqual(['a']);
+  });
+
+  it('Back to this session attaches again; a reconnect, or the attach ending, ends it too', async () => {
+    const { fake, view, terminal } = await attached();
+    act(() => terminal.setTitle(VIEW_TITLE));
+    fireEvent.click(within(notice(view)!).getByRole('button', { name: 'Back to this session' }));
+    await waitFor(() => expect(fake.sockets).toHaveLength(2));
+    await ready(fake.last);
+    act(() => fake.last.receive({ type: 'attached' }));
+    const second = terminals.at(-1)!;
+    act(() => second.setTitle(VIEW_TITLE));
+    expect(notice(view)?.textContent).toContain(AGENT_VIEW_TEXT);
+    // A dropped connection reconnects to the session itself, not the view.
+    const dropped = fake.last;
+    act(() => dropped.serverClose(1006));
+    await waitFor(() => expect(fake.sockets).toHaveLength(3), { timeout: 3000 });
+    await ready(fake.last);
+    act(() => fake.last.receive({ type: 'attached' }));
+    expect(notice(view)).toBeNull();
+    act(() => second.setTitle(VIEW_TITLE));
+    act(() => fake.last.receive({ type: 'exit', code: 0 }));
+    expect(statusBadge(view).textContent).toBe('Detached');
+    expect(view.textContent).not.toContain(AGENT_VIEW_TEXT);
   });
 });
 

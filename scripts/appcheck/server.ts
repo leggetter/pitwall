@@ -315,6 +315,8 @@ export interface FakeServer {
   clearRecords(): void;
   /** Closes every attach socket with 1001, as pitwall does when it restarts (W206). */
   dropAttaches(): void;
+  /** Writes made-up output to every open attach, as `claude attach` would draw it (W258). */
+  writeAttaches(output: string): void;
   /** Sends the snapshot to every authenticated index socket, as the index does after a poll that changed it. */
   broadcast(): void;
   /** Sends the PR list to every authenticated index socket, as the PR poller does after a change (W95). */
@@ -1367,6 +1369,9 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     },
     dropAttaches() {
       for (const ws of attachSockets) ws.close(1001);
+    },
+    writeAttaches(output) {
+      for (const ws of attachSockets) ws.send(Buffer.from(output, 'utf8'), { binary: true });
     },
     clearRecords() {
       records = emptyRecords();
