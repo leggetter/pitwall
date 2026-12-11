@@ -259,6 +259,8 @@ export function clearWaitReason(session: Pick<SessionSummary, 'state' | 'status'
       return undefined;
     case 'tasks':
       if (tasks === undefined) return session.state === 'blocked' ? 'The job is waiting for you, but it still runs a task.' : 'The job still runs a task, such as a Monitor.';
+      // Listed working though state.json says the turn ended with only Monitors: the listing is the reason (W262 review).
+      if (tasks.turnEnded === true && session.state === 'working' && tasks.kinds?.every((kind) => kind === 'monitor') === true) return 'Claude Code still lists the job as working, so pitwall waits for it to settle.';
       return tasks.turnEnded === true ? `The job’s turn has ended, but it ${jobTasksText(tasks)}.` : `The job ${jobTasksText(tasks)}.`;
     case 'working':
       return 'The job is working on a turn.';

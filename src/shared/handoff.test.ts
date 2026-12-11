@@ -26,6 +26,9 @@ describe('clearVerdict', () => {
       expect(clearVerdict(check({ state: 'blocked', status: 'waiting', inFlight: 'monitors', replyWait: 'reply' }))).toBe('dialog');
       expect(clearVerdict(check({ state: 'blocked', status: 'busy', waitingFor: 'permission prompt', inFlight: 'monitors', replyWait: 'reply' }))).toBe('dialog');
       expect(clearVerdict(check({ state: 'failed', status: 'busy', inFlight: 'monitors' }))).toBe('not-idle');
+      // A listing that still says done while state.json says a dialog is up: the dialog wins (W262 review).
+      expect(clearVerdict(check({ state: 'done', status: 'busy', inFlight: 'monitors', replyWait: 'dialog' }))).toBe('dialog');
+      expect(clearVerdict(check({ state: 'done', status: 'idle', inFlight: 'monitors', waitingFor: 'permission prompt' }))).toBe('dialog');
     });
 
     it('still treats busy as busy without Monitors alone: other tasks, nothing in flight, or an unreadable file', () => {

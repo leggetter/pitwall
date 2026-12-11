@@ -100,6 +100,9 @@ export function clearVerdict(check: ClearCheck): ClearVerdict {
   if (check.inFlight === 'monitor-turn') return 'working';
   // Listed working though state.json says the turn ended with only Monitors: the two disagree, so refuse, and say what runs.
   if (check.state === 'working') return check.inFlight === 'monitors' ? 'tasks' : 'working';
+  // Monitors' ended turn must not be a dialog the listing hasn't caught up with: pitwall's Enter would answer it
+  // (W262 review). state.json's own word wins here, before the done branch can say ok.
+  if (check.inFlight === 'monitors' && (check.replyWait === 'dialog' || check.waitingFor !== undefined)) return 'dialog';
   const settled = check.inFlight === 'none' || check.inFlight === 'monitors';
   const status = check.status === 'busy' && check.inFlight === 'monitors' ? 'idle' : check.status;
   if (check.state === 'done' && status === 'idle') return settled ? 'ok' : 'unconfirmed';

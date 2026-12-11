@@ -87,7 +87,9 @@ describe('parseJobClearState', () => {
   it('says monitors when only Monitors run, nothing is queued and the turn has ended (W262)', () => {
     const monitors = { tasks: 1, queued: 0, kinds: ['monitor'], drainableMonitors: 0 };
     expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: monitors }), SID)).toEqual({ replyWait: 'unknown', inFlight: 'monitors' });
-    expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: { tasks: 2, kinds: ['monitor'] } }), SID).inFlight).toBe('monitors');
+    expect(parseJobClearState(state({ state: 'done', tempo: 'idle', inFlight: { tasks: 2, kinds: ['monitor'], drainableMonitors: 0 } }), SID).inFlight).toBe('monitors');
+    // A dialog inside a turn is state working, tempo blocked (spike 025): a turn, never monitors (W262 review).
+    expect(parseJobClearState(state({ state: 'working', tempo: 'blocked', needs: 'approve Bash', inFlight: monitors }), SID)).toEqual({ replyWait: 'dialog', inFlight: 'monitor-turn' });
     // Blocked on its reply with a Monitor running: the reply wait holds, and the tasks say monitors.
     expect(parseJobClearState(state({ state: 'blocked', tempo: 'blocked', needsAsk: {}, inFlight: monitors }), SID)).toEqual({ replyWait: 'reply', inFlight: 'monitors' });
     // A Monitor's event has started a turn.
@@ -108,6 +110,10 @@ describe('parseJobClearState', () => {
     expect(at({ tasks: 1, kinds: 'monitor' })).toBe('some');
     expect(at({ tasks: 1, kinds: ['Monitor'] })).toBe('some');
     expect(at({ tasks: 1, kinds: ['monitor', null] })).toBe('some');
+    // Strict (W262 review): drainableMonitors must be there at 0, no unknown key, no more kinds than tasks.
+    expect(at({ tasks: 1, kinds: ['monitor'] })).toBe('some');
+    expect(at({ tasks: 1, kinds: ['monitor'], drainableMonitors: 0, pendingEvents: 3 })).toBe('some');
+    expect(at({ tasks: 1, kinds: ['monitor', 'monitor'], drainableMonitors: 0 })).toBe('some');
     expect(at({ tasks: 1e9, kinds: ['monitor'] })).toBe('some');
     expect(parseReplyWait(state({ state: 'blocked', tempo: 'blocked', needsAsk: {}, inFlight: { tasks: 1, kinds: ['monitor', 'local_agent'] } }), SID)).toBe('unknown');
     expect(parseReplyWait(state({ state: 'blocked', tempo: 'blocked', needsAsk: {}, inFlight: { tasks: 1, queued: 1, kinds: ['monitor'] } }), SID)).toBe('unknown');
