@@ -45,6 +45,12 @@
 // object (Claude Code's record of the question the turn ended with), and no `block` (an
 // AskUserQuestion dialog's questions). 'dialog' when `state` is "working" or there is a `block`;
 // anything else, or a file that can't be used, is 'unknown'. Only those field names and values are read.
+//
+// And, for the session row and the Session view (W238), worktree: a job that called `EnterWorktree`
+// keeps `worktreePath` beside the `cwd` it started in, and `/clear` keeps both, so every later context
+// of the job is pinned to that worktree. Both must be absolute paths with no control characters, at
+// most PATH_MAX long, and different once normalized; otherwise nothing is taken. Never checked against
+// the row's session id: the pin is the job's, across /clear, as `children` is.
 
 import { constants } from 'node:fs';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
@@ -104,12 +110,25 @@ export interface JobText {
   detail?: string;
 }
 
+/** Where a job that entered a worktree works now and where it started (W238): both absolute, never equal. */
+export interface JobWorktree {
+  /** `worktreePath`: the worktree `EnterWorktree` moved the job into, kept across /clear. */
+  path: string;
+  /** `cwd`: the folder the job started in. */
+  startedIn: string;
+}
+
+/** The longest path taken from a `state.json` (W238): macOS's PATH_MAX. */
+export const PATH_MAX = 1024;
+
 /** A job's `state.json`, parsed once (W245). */
 export interface JobState {
   /** `sessionId` and `resumeSessionId`, as parseJobSessionIds() takes them; undefined when `sessionId` isn't a UUID. */
   ids?: JobSessionIds;
   /** `intent` and `detail` (W241), when either is a non-empty string. */
   text?: JobText;
+  /** `worktreePath` and the `cwd` it started in (W238), when the job is in a worktree that isn't where it started. */
+  worktree?: JobWorktree;
   /** What the file says the job needs, for the session `sessionId`, as parseJobState() reads it. */
   needs(sessionId: string): JobNeeds;
   /** Whether the job waits on your reply or at a dialog, for the session `sessionId` (W254), as replyWaitOf() reads it. */
@@ -491,10 +510,12 @@ export function jobStateOf(text: string): JobState {
   }
   const ids = jobSessionIdsOf(parsed);
   const own = jobTextOf(parsed);
+  const worktree = jobWorktreeOf(parsed);
   let last: { sessionId: string; needs: JobNeeds } | undefined;
   return {
     ...(ids === undefined ? {} : { ids }),
     ...(own === undefined ? {} : { text: own }),
+    ...(worktree === undefined ? {} : { worktree }),
     needs(sessionId) {
       if (last?.sessionId !== sessionId) last = { sessionId, needs: jobNeedsOf(parsed, sessionId) };
       return last.needs;
@@ -523,6 +544,28 @@ export function jobTextOf(parsed: unknown): JobText | undefined {
   const detail = typeof parsed.detail === 'string' ? plainLine(parsed.detail, DETAIL_MAX) : '';
   if (intent === '' && detail === '') return undefined;
   return { ...(intent === '' ? {} : { intent }), ...(detail === '' ? {} : { detail }) };
+}
+
+/**
+ * A parsed file's `worktreePath` and `cwd` (W238), or undefined unless both are absolute paths with no
+ * control characters, at most PATH_MAX long, and differ once normalized. Pure; never throws.
+ */
+export function jobWorktreeOf(parsed: unknown): JobWorktree | undefined {
+  if (!isRecord(parsed)) return undefined;
+  const worktree = absolutePath(parsed.worktreePath);
+  const startedIn = absolutePath(parsed.cwd);
+  if (worktree === undefined || startedIn === undefined) return undefined;
+  if (path.resolve(worktree) === path.resolve(startedIn)) return undefined;
+  return { path: worktree, startedIn };
+}
+
+// Control characters, line and paragraph separators, zero-width and invisible characters, bidi marks and a BOM (W238 review): a path with any of them is left out, not cleaned.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
+
+function absolutePath(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > PATH_MAX) return undefined;
+  if (!path.isAbsolute(value) || CONTROL.test(value)) return undefined;
+  return value;
 }
 
 /** parseJobState() on a parsed file. */

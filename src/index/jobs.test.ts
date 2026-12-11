@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/p
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, DETAIL_MAX, INTENT_MAX, JOB_FILE_MAX_BYTES, jobStateOf, jobTextOf, JOB_KINDS_MAX, latestSessionIdOf, NEEDS_MAX, needsText, onlyPrOf, parseJobClearState, parseJobSessionIds, parseJobState, parseJobTasks, parseReplyWait, parseSavedPermission, prsOf, readJobSessionIds, readReplyWait, readSavedPermission } from './jobs.js';
+import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, DETAIL_MAX, INTENT_MAX, JOB_FILE_MAX_BYTES, jobStateOf, jobTextOf, jobWorktreeOf, PATH_MAX, JOB_KINDS_MAX, latestSessionIdOf, NEEDS_MAX, needsText, onlyPrOf, parseJobClearState, parseJobSessionIds, parseJobState, parseJobTasks, parseReplyWait, parseSavedPermission, prsOf, readJobSessionIds, readReplyWait, readSavedPermission } from './jobs.js';
 
 // Synthetic job folders, shaped like Claude Code 2.1.311's `~/.claude/jobs/<shortId>/state.json`
 // (spike 007, finding 1). Made up: never a real job's file.
@@ -14,6 +14,38 @@ const SHORT = 'a6f62031';
 function state(fields: Record<string, unknown> = {}): string {
   return JSON.stringify({ sessionId: SID, state: 'blocked', tempo: 'blocked', detail: 'a made-up detail', ...fields });
 }
+
+// W238: a job that called EnterWorktree keeps `worktreePath` beside the `cwd` it started in (Claude Code
+// 2.1.339). Made-up paths.
+describe('the worktree a job is pinned to', () => {
+  const START = '/Users/example/work';
+  const TREE = '/Users/example/work/docs/.claude/worktrees/docs-fix';
+  it('takes both when they differ, whatever session the file is for', () => {
+    expect(jobStateOf(state({ cwd: START, worktreePath: TREE })).worktree).toEqual({ path: TREE, startedIn: START });
+    expect(jobStateOf(JSON.stringify({ sessionId: 'not-a-uuid', cwd: START, worktreePath: TREE })).worktree).toEqual({ path: TREE, startedIn: START });
+  });
+  it('takes nothing when one is missing, or they are the same folder', () => {
+    expect(jobStateOf(state({ cwd: START })).worktree).toBeUndefined();
+    expect(jobStateOf(state({ worktreePath: TREE })).worktree).toBeUndefined();
+    expect(jobStateOf(state()).worktree).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: `${START}/` })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: `${START}/docs/..` })).toBeUndefined();
+  });
+  it('takes nothing from a malformed file or field: not a string, relative, a control or bidi character, too long', () => {
+    expect(jobStateOf('{').worktree).toBeUndefined();
+    expect(jobWorktreeOf(null)).toBeUndefined();
+    expect(jobWorktreeOf([START, TREE])).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: 42 })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: ['x'], worktreePath: TREE })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: '' })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: 'docs/.claude/worktrees/x' })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: '~/work', worktreePath: TREE })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: `${TREE}\n` })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: `${TREE}\u202e` })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: `/${'a'.repeat(PATH_MAX)}` })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: `/${'a'.repeat(PATH_MAX - 1)}` })).toEqual({ path: `/${'a'.repeat(PATH_MAX - 1)}`, startedIn: START });
+  });
+});
 
 // W254, spike 025: the shapes Claude Code 2.1.345 wrote for a turn that ended asking a question, a
 // permission prompt and an AskUserQuestion dialog. Made up values; only the fields replyWait() reads.
