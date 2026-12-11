@@ -17,7 +17,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import { API_SERVER, CODE, DEMO_APP, DEMO_APP_WEB, handoffProposal, NAMES, SPIN_OFF, SPIN_OFF_PROMPT } from '../fixtures.js';
+import { API_SERVER, BLOG, CODE, DEMO_APP, DEMO_APP_WEB, handoffProposal, NAMES, SPIN_OFF, SPIN_OFF_PROMPT } from '../fixtures.js';
 import type { Case, Part } from '../runner.js';
 import { FAIL_UPLOAD, SLOW_UPLOAD, STALLED_UPLOAD, UNAVAILABLE_UPLOAD } from '../server.js';
 import { chooseDirectory, chooseOption, DIALOG, dialogBox, dialogButton, dialogName, focused, headerButton, openDialog, openFromRow, shortPath, toasts, viewName } from './_dom.js';
@@ -618,6 +618,24 @@ const part: Part = {
       await page.waitFor('the dialog to close', `!${DIALOG}`);
       t.expectEqual(server.records.spawns, [{ cwd: DEMO_APP_WEB, name: 'pitwall-test-spin-off', ...BUILD, promptLength: SPIN_OFF_PROMPT.length }], 'Start session started it, as filled in');
       await page.waitFor('the card to go', `!${card}`);
+    });
+
+    await t.step("from one root's tab, a proposal for a folder under the other root opens New session there, and starts there (W256)", async () => {
+      const card = `document.querySelector('.session-list li.spin-off-card')`;
+      const button = (label: string) => `[...(${card}?.querySelectorAll('.approval-actions button') ?? [])].find((b) => b.textContent.trim() === ${q(label)})`;
+      await t.fresh({ search: `?view=needs-you&root=${CODE}`, roots: 2 });
+      const id = server.world.byName(NAMES.conversation).sessionId;
+      server.world.spinOff(id, { kind: 'proposal', key: '1a2b3c4d5e6f7081', folder: BLOG, name: 'pitwall-test-spin-off', prompt: SPIN_OFF_PROMPT });
+      server.broadcast();
+      await page.waitFor('the card', `!!${card}`);
+      server.clearRecords();
+      await page.click('Start…', button('Start…'));
+      await page.waitFor('the dialog', `${dialogName} === 'New session'`);
+      t.expectEqual(await page.evaluate(`${DIRECTORY}.value`), shortPath(BLOG), "its folder chosen, under the other root");
+      await t.shot('spin-off-other-root');
+      await page.click('Start session', dialogButton('Start session'));
+      await page.waitFor('the dialog to close', `!${DIALOG}`);
+      t.expectEqual(server.records.spawns.map((spawn) => spawn.cwd), [BLOG], 'Start session started it in that folder');
     });
 
     await t.step("a proposal the server refuses says why on its card, and opens nothing (W163)", async () => {

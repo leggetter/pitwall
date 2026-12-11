@@ -649,7 +649,9 @@ export function SessionView({
   // Not the Terminal tab once the session isn't listed: it can't be attached (W230). A terminal that is attached stays, though,
   // until you leave it or the view follows a /clear: a follow that doesn't apply must not take away a working terminal and
   // its restart state (the review's M2).
-  const tab = chosen === 'terminal' && !listed && attachStatus?.kind !== 'attached' ? 'conversation' : (chosen ?? 'conversation');
+  // A terminal reconnecting after a dropped connection (W206) stays too: pitwall may be restarting, and the list comes back with it.
+  const keepsTerminal = attachStatus?.kind === 'attached' || attachStatus?.kind === 'reconnecting';
+  const tab = chosen === 'terminal' && !listed && !keepsTerminal ? 'conversation' : (chosen ?? 'conversation');
   const tabChanged = useRef(onTabChange);
   tabChanged.current = onTabChange;
   useEffect(() => {
