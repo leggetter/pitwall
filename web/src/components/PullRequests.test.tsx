@@ -621,7 +621,7 @@ describe('sessions and PRs', () => {
     // Its sessions: the one that owns it first, as its session, then the others strongly linked, then mentioned, each with why.
     const sections = [...view.querySelectorAll('.pr-view-section')].map((section) => [section.querySelector('h3')?.textContent, [...section.querySelectorAll('.pr-view-session')].map((li) => li.textContent)]);
     expect(sections.slice(1)).toEqual([
-      ['Sessions', [expect.stringMatching(new RegExp(`^alphaIdleActive .+Opened it · ${OWNS_IT}$`)), expect.stringMatching(/^deltaTurn ended(Active .+)?Given it in a prompt$/)]],
+      ['Sessions', [expect.stringMatching(new RegExp(`^alphaIdleActive .+Opened it · ${OWNS_IT}$`)), expect.stringMatching(/^deltaDone(Active .+)?Given it in a prompt$/)]],
       ['Mentioned in', [expect.stringMatching(/^gammaIdleActive .+Named it in a reply$/)]],
     ]);
 

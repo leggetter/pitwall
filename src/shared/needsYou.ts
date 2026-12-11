@@ -37,17 +37,27 @@ export function indexNeedsYou(session: SessionSummary): boolean {
 }
 
 /**
- * A background job that finished in Claude Code's state `done` (W252): its process is gone, but it was
- * neither stopped nor failed, so what its last turn left for you still holds, a reply that asked you
- * something or its recap's to-do for you, and it keeps those Needs you reasons. Its process can end by
- * itself (the lead job on 2026-12-09), and a job that ends asking you something in a way Claude Code
- * doesn't read as a question (a "Needs your decision" block) stays `done`. `claude stop` leaves a `done`
- * job at `done` (W252's check, Claude Code 2.1.345), so a job pitwall's Stop ended is listed as
- * `stopped` by the index instead (Indexer.noteStopped()); one stopped from a terminal can't be told
- * apart, and keeps its reasons until you flag it. Never stale or ended. Not a stopped or failed job.
+ * A background job that finished in Claude Code's state `done` (W252) within the last 7 days: its process
+ * is gone, but it was neither stopped nor failed, so what its last turn left for you still holds, a reply
+ * that asked you something or its recap's to-do for you, and it keeps those Needs you reasons. Its process
+ * can end by itself (the lead job on 2026-12-09), and a job that ends asking you something in a way Claude
+ * Code doesn't read as a question (a "Needs your decision" block) stays `done`. Only while its last
+ * activity is at most 7 days old (SessionSummary.finishedRecently, the cutoff a blocked job goes stale at,
+ * W252's review), so one rule says when an old job stops asking for you. `claude stop` leaves a `done` job
+ * at `done` (W252's check, Claude Code 2.1.345), so a job pitwall's Stop ended is listed as `stopped` by
+ * the index instead (Indexer.noteStopped()); one stopped from a terminal can't be told apart, and keeps
+ * its reasons until you snooze it or remove it, or the 7 days pass. Flag can't clear it: flagging needs
+ * a running process. Never stale or ended. Not a stopped or failed job.
  */
 export function keepsOwnNeeds(session: SessionSummary): boolean {
-  return session.finished && session.kind === 'background' && session.state === 'done' && !session.stale && session.ended !== true;
+  return (
+    session.finished &&
+    session.finishedRecently === true &&
+    session.kind === 'background' &&
+    session.state === 'done' &&
+    !session.stale &&
+    session.ended !== true
+  );
 }
 
 /**

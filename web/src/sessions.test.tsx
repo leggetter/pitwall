@@ -126,7 +126,7 @@ describe('listScope', () => {
 
   it('keeps a job that finished done in Needs you for its question (W252), but not a stopped one; no outline Asked you beside the badge', () => {
     const askedYou = { reason: 'question', excerpt: 'PR?' } as const;
-    const doneAsked = session({ name: 'done-asked', ...done, shortId: 'b7', askedYou, needsYou: { reason: 'asked' } });
+    const doneAsked = session({ name: 'done-asked', ...done, finishedRecently: true, shortId: 'b7', askedYou, needsYou: { reason: 'asked' } });
     const stoppedAsked = session({ name: 'stopped-asked', ...done, state: 'stopped', shortId: 'b6', askedYou, needsYou: { reason: 'asked' } });
     const more = group({ key: `${ROOT}/more`, label: 'more', sessions: [doneAsked, stoppedAsked] });
     const { current } = listScope([more], { kind: 'needs-you' });

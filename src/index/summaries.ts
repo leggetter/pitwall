@@ -21,6 +21,12 @@ export function isStale(row: AgentRow, lastActivityAt: string | undefined, nowMs
   return Number.isFinite(activity) && nowMs - activity > STALE_AFTER_MS;
 }
 
+/** Activity at `iso` is at most STALE_AFTER_MS old (W252's review); false when it can't be read. */
+function isRecent(iso: string, nowMs: number): boolean {
+  const activity = Date.parse(iso);
+  return Number.isFinite(activity) && nowMs - activity <= STALE_AFTER_MS;
+}
+
 /**
  * Whether a session has finished its turn by Claude Code's status alone: not
  * busy, not waiting on a prompt, not a background job that is working or
@@ -86,6 +92,8 @@ export function toSessionSummary(
     transcript: transcript.transcript,
   };
   if (extras.ended === true) summary.ended = true;
+  // The cutoff a blocked job goes stale at also ends a finished job's own Needs you reasons (W252's review).
+  if (summary.finished && isRecent(transcript.lastActivityAt ?? row.startedAt, nowMs)) summary.finishedRecently = true;
   if (extras.cwdMissing === true) summary.cwdMissing = true;
   if (row.shortId !== undefined) summary.shortId = row.shortId;
   if (row.pid !== undefined) summary.pid = row.pid;

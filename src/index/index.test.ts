@@ -1562,6 +1562,7 @@ describe('createIndexer with ended interactive sessions (W66)', () => {
       startedAt: new Date(NOW - 35 * 60_000).toISOString(),
       stale: false,
       finished: true,
+      finishedRecently: true,
       ended: true,
       askedYou: { reason: 'question', excerpt: 'Push it?' },
       lastActivityAt: new Date(NOW - 5 * 60_000).toISOString(),
@@ -2245,5 +2246,15 @@ describe('stoppedHere (W252)', () => {
     expect(stoppedHere(stops, resumed, id)).toBe(resumed);
     expect(stops.has(id)).toBe(false);
     expect(stoppedHere(stops, done, id).state).toBe('done');
+  });
+
+  it("drops the note once its transcript has activity after the stop, even with no process listed (W252's review)", () => {
+    const stops = new Map([[id, STOP_AT]]);
+    // Activity up to the stop keeps it stopped; activity after it, a turn since, drops the note.
+    expect(stoppedHere(stops, done, id, new Date(STOP_AT).toISOString()).state).toBe('stopped');
+    expect(stoppedHere(stops, done, id, 'not a time').state).toBe('stopped');
+    expect(stops.has(id)).toBe(true);
+    expect(stoppedHere(stops, done, id, new Date(STOP_AT + 1_000).toISOString())).toBe(done);
+    expect(stops.has(id)).toBe(false);
   });
 });

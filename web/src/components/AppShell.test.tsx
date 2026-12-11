@@ -887,7 +887,7 @@ describe('session rows', () => {
           sessions: [
             session({ name: 'a', status: 'busy' }),
             session({ name: 'b', status: 'idle' }),
-            session({ name: 'c', kind: 'background', shortId: 'c1', state: 'done', alive: false, status: undefined, finished: true }),
+            session({ name: 'c', kind: 'background', shortId: 'c1', state: 'done', alive: false, status: undefined, finished: true, finishedRecently: true }),
             session({ name: 'd', kind: 'background', shortId: 'd1', state: 'failed', alive: false, status: undefined, finished: true }),
             session({ name: 'e', kind: 'background', shortId: 'e1', state: 'stopped', alive: false, status: undefined, finished: true }),
             session({ name: 'f', alive: false, status: undefined }),
@@ -1212,7 +1212,7 @@ describe('finished sessions', () => {
         sessions: [
           session({ name: 'live-one', status: 'busy' }),
           session({ name: 'idle-done', kind: 'background', shortId: 'bg1', state: 'done', status: 'idle' }),
-          session({ name: 'done-one', ...finished, shortId: 'bg2', state: 'done', askedYou: { reason: 'question', excerpt: 'Open the PR?' } }),
+          session({ name: 'done-one', ...finished, finishedRecently: true, shortId: 'bg2', state: 'done', askedYou: { reason: 'question', excerpt: 'Open the PR?' } }),
           session({ name: 'failed-one', ...finished, shortId: 'bg3', state: 'failed' }),
         ],
       }),

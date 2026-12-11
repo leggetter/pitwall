@@ -314,10 +314,12 @@ describe('a done job waiting on someone else, CI or another session isn’t Done
     expect(statusBadge(done('someone else', { recap: summary({ waitingOn: 'someone else', stale: true }) })).label).toBe('Turn ended');
     expect(statusBadge(done('someone else', { recap: summary({ waitingOn: 'CI', source: 'claude-code' }) })).label).toBe('Turn ended');
     // Finished, its process gone: Turn ended too until a recap has read its last reply (W252), then Done.
-    const gone = { alive: false, pid: undefined, finished: true } as const;
+    const gone = { alive: false, pid: undefined, finished: true, finishedRecently: true } as const;
     expect(statusBadge(done(undefined, gone)).label).toBe('Turn ended');
     expect(statusBadge(done('someone else', { ...gone, recap: summary({ waitingOn: 'someone else', stale: true }) })).label).toBe('Turn ended');
     expect(statusBadge(done('nothing', gone)).label).toBe('Done');
+    // Over 7 days since its last activity: Done, as before W252 (its review).
+    expect(statusBadge(done(undefined, { ...gone, finishedRecently: undefined })).label).toBe('Done');
     // Waiting on you, with no reason from the index, isn't this: the index's 'recap' reason is.
     expect(statusBadge(done('you')).label).toBe('Done');
   });

@@ -141,9 +141,14 @@ export function ownsPr(session: Pick<SessionSummary, 'sessionId'>, work: Work): 
   return (work.owned.get(session.sessionId)?.length ?? 0) > 0;
 }
 
-/** Finished work: a finished session that owns no open PR. One that owns one is listed with the rest, showing it ended. */
+/**
+ * Finished work: a finished session that owns no open PR and doesn't need you. One that owns one is listed
+ * with the rest, showing it ended (W106); so is a job that finished `done` and is in Needs you for what it
+ * asked or its recap's to-do for you (W252's review, needsAttention()), so its row isn't under Finished and
+ * its group's label isn't muted (allDone()). Once you snooze it, it's finished work again.
+ */
 export function isDone(session: SessionSummary, work: Work): boolean {
-  return session.finished && !ownsPr(session, work);
+  return session.finished && !ownsPr(session, work) && !needsAttention(session);
 }
 
 /**

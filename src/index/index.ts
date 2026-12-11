@@ -533,7 +533,7 @@ async function poll(
         return { row: listedRow, transcript: await deps.transcripts.read(listedRow.sessionId, [listedRow.cwd, cwd]), state };
       })(),
     ]);
-    const row = stoppedHere(stops, foundRow, listedRow.sessionId);
+    const row = stoppedHere(stops, foundRow, listedRow.sessionId, transcript.lastActivityAt);
     const job = await readJob(deps, row, state);
     if (state?.text !== undefined) jobTexts.set(row.sessionId, state.text);
     const restartedAtMs = restarts.get(row.sessionId);
@@ -704,13 +704,21 @@ function addSubagentsRunning(kept: PlacedSession[], deps: IndexerDeps): void {
  * stop` leaves a `done` job at `done`, which keepsOwnNeeds() would read as a job that ended by itself, so
  * while its process stays gone it's `stopped`. A process started after the stop (a resume; the listing's
  * `startedAt` is its start) drops the note; one listed with an older start is the stopped one still exiting.
+ * So does transcript activity after the stop (`lastActivityAt`, W252's review): the job took a turn since,
+ * so the stop no longer says what it left for you.
  */
-export function stoppedHere(stops: Map<string, number>, row: AgentRow, listedId: string): AgentRow {
+export function stoppedHere(stops: Map<string, number>, row: AgentRow, listedId: string, lastActivityAt?: string): AgentRow {
   const id = stops.has(row.sessionId) ? row.sessionId : stops.has(listedId) ? listedId : undefined;
   if (id === undefined) return row;
+  const stoppedAt = stops.get(id) ?? 0;
+  const activity = lastActivityAt === undefined ? Number.NaN : Date.parse(lastActivityAt);
+  if (Number.isFinite(activity) && activity > stoppedAt) {
+    stops.delete(id);
+    return row;
+  }
   if (row.pid !== undefined) {
     const started = Date.parse(row.startedAt);
-    if (!Number.isFinite(started) || started > (stops.get(id) ?? 0)) stops.delete(id);
+    if (!Number.isFinite(started) || started > stoppedAt) stops.delete(id);
     return row;
   }
   return row.state === 'done' ? { ...row, state: 'stopped' } : row;

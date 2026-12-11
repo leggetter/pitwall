@@ -74,7 +74,7 @@ describe('a running job Claude Code calls done (W249)', () => {
 
 // W252: a job that finished `done` (its process gone, not stopped or failed) keeps its own Needs you reasons.
 describe('a job that finished in state done (W252)', () => {
-  const ended = (extra: Partial<SessionSummary> = {}) => job({ alive: false, pid: undefined, finished: true, ...extra });
+  const ended = (extra: Partial<SessionSummary> = {}) => job({ alive: false, pid: undefined, finished: true, finishedRecently: true, ...extra });
   const DONE = { status: 'done', label: 'Done', look: 'subtle-success' };
 
   it('keeps Needs you and Asked you when its last turn asked you something', () => {
@@ -110,6 +110,15 @@ describe('a job that finished in state done (W252)', () => {
       expect(isTurnEnded(asked), state).toBe(false);
       expect(statusBadge(asked).status, state).toBe(state);
     }
+  });
+
+  it("is plain Done, out of Needs you, once its last activity is over 7 days old (W252's review)", () => {
+    const old = (extra: Partial<SessionSummary> = {}) => ended({ finishedRecently: undefined, ...extra });
+    const asked = old({ askedYou: { reason: 'question', excerpt: 'Shall I go ahead?' }, needsYou: { reason: 'asked' } });
+    expect(indexNeedsYou(asked)).toBe(false);
+    expect(isTurnEnded(old())).toBe(false);
+    expect(statusBadge(old())).toEqual(DONE);
+    expect(statusBadge(old({ recap: recap({ stale: true }) }))).toEqual(DONE);
   });
 
   it('can be snoozed out of Needs you, keeping its badge outlined', () => {

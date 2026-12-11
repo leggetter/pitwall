@@ -181,6 +181,7 @@ describe('toSessionSummary', () => {
       startedAt: iso(NOW - DAY),
       stale: false,
       finished: true,
+      finishedRecently: true,
       ended: true,
       askedYou: asked,
       lastActivityAt: iso(NOW - DAY),
@@ -466,6 +467,18 @@ describe('toSessionSummary', () => {
       // Nothing asked: no reason, whatever the job's file or a restart said.
       const quietDone = toSessionSummary(background({ state: 'done', pid: undefined, status: undefined }), { ...quiet, turnEnded: true }, NOW, { job: needs('?'), restartedAtMs: NOW - 1000 });
       expect(quietDone).not.toHaveProperty('needsYou');
+    });
+
+    it("drops 'asked' on a job that finished done once its last activity is over 7 days old (W252's review)", () => {
+      const gone = background({ state: 'done', pid: undefined, status: undefined });
+      const recent = toSessionSummary(gone, { ...askedTurn, lastActivityAt: new Date(NOW - 7 * 86_400_000).toISOString() }, NOW);
+      expect(recent.finishedRecently).toBe(true);
+      expect(recent.needsYou).toEqual({ reason: 'asked' });
+      const old = toSessionSummary(gone, { ...askedTurn, lastActivityAt: new Date(NOW - 7 * 86_400_000 - 1).toISOString() }, NOW);
+      expect(old).not.toHaveProperty('finishedRecently');
+      expect(old).not.toHaveProperty('needsYou');
+      // Never on a session that hasn't finished.
+      expect(toSessionSummary(background({ state: 'done' }), askedTurn, NOW)).not.toHaveProperty('finishedRecently');
     });
   });
 });

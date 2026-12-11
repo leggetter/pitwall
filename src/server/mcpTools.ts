@@ -53,7 +53,7 @@
 import { ConversationCursorError, isWellFormedCursor } from '../index/conversation.js';
 import { cap, plainLine, tail } from '../index/text.js';
 import { stripInvisible } from '../shared/hiddenText.js';
-import { indexNeedsYou } from '../shared/needsYou.js';
+import { needsAttention } from '../shared/needsYou.js';
 import { isTurnEnded } from '../shared/sessionState.js';
 import type { PrSource } from '../prs/index.js';
 import type { RecapEngine } from '../recaps/engine.js';
@@ -379,8 +379,9 @@ export function createSupervisorTools(sources: SupervisorToolSources): McpTool[]
       const target = wantedPr === undefined ? undefined : prList.find((each) => each.repo.toLowerCase() === wantedPr!.repo && each.number === wantedPr!.number);
       const owner = target === undefined ? undefined : prOwner(target, all);
       const linkTo = (session: SessionSummary): PrLinkKind | undefined => (wantedPr === undefined ? undefined : prLinkTo(session, wantedPr, target));
-      // A job that finished `done` and still needs the user (W252) is listed by default, as the page's Needs you has it.
-      const done = (session: SessionSummary) => (session.finished || session.ended === true) && !indexNeedsYou(session);
+      // A job that finished `done` and still needs the user (W252) is listed by default, as the page's Needs you has
+      // it: not once snoozed (needsAttention(), W252's review), which puts it back with the finished work.
+      const done = (session: SessionSummary) => (session.finished || session.ended === true) && !needsAttention(session);
       // A PR, an id or a time asks after work that may be done, so finished sessions count unless said otherwise.
       const withFinished = args.finished ?? (wantedPr !== undefined || wantedId !== undefined || window !== undefined);
       const idHit = (session: SessionSummary) => wantedId === undefined || idMatches(session, wantedId);

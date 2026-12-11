@@ -232,15 +232,27 @@ describe('list_sessions', () => {
   });
 
   it('lists a job that finished done and still needs the user by default (W252), and says when no recap has read its last reply', async () => {
-    const made = tools({ sessions: [session('asked', { finished: true, alive: false, state: 'done', kind: 'background', needsYou: { reason: 'asked' } }), session('quiet', { finished: true, alive: false, state: 'done', kind: 'background' }), session('stopped', { finished: true, alive: false, state: 'stopped', kind: 'background', needsYou: { reason: 'asked' } })] });
+    const gone = { finished: true, finishedRecently: true, alive: false, state: 'done', kind: 'background' } as const;
+    const made = tools({
+      sessions: [
+        session('asked', { ...gone, needsYou: { reason: 'asked' } }),
+        session('quiet', gone),
+        session('stopped', { ...gone, state: 'stopped', needsYou: { reason: 'asked' } }),
+        // Snoozed, it's with the finished work again, as on the page (W252's review).
+        session('snoozed', { ...gone, needsYou: { reason: 'asked' }, snoozed: { until: '2099-01-01T00:00:00.000Z', at: '2026-12-01T00:00:00.000Z' } }),
+        // Over 7 days since its last activity: plain done, out of Needs you (W252's review).
+        session('old', { ...gone, finishedRecently: undefined, needsYou: { reason: 'asked' } }),
+      ],
+    });
     expect(((await call(made.list_sessions!)).json.sessions as { id: string }[]).map((each) => each.id)).toEqual(['asked']);
     const all = (await call(made.list_sessions!, { finished: true })).json.sessions as { id: string; state: string }[];
     expect(all.find((each) => each.id === 'quiet')?.state).toBe('turn ended, process exited');
     expect(all.find((each) => each.id === 'stopped')?.state).toBe('stopped');
+    expect(all.find((each) => each.id === 'old')?.state).toBe('done');
   });
 
   it('leaves finished and ended sessions out unless asked, and filters to those that need you', async () => {
-    const made = tools({ sessions: [session('done', { finished: true, state: 'done', kind: 'background' }), session('ended', { ended: true, finished: true, alive: false }), session('needs', { needsYou: { reason: 'prompt' }, status: 'waiting', waitingFor: 'permission prompt' }), session('idle')] });
+    const made = tools({ sessions: [session('done', { finished: true, finishedRecently: true, state: 'done', kind: 'background' }), session('ended', { ended: true, finished: true, alive: false }), session('needs', { needsYou: { reason: 'prompt' }, status: 'waiting', waitingFor: 'permission prompt' }), session('idle')] });
     expect(((await call(made.list_sessions!)).json.sessions as { id: string }[]).map((each) => each.id)).toEqual(['needs', 'idle']);
     const all = (await call(made.list_sessions!, { finished: true })).json.sessions as { id: string; state: string }[];
     expect(all.map((each) => [each.id, each.state])).toEqual([

@@ -358,6 +358,36 @@ describe('when a session is recapped', () => {
     expect(h.calls).toHaveLength(2);
   });
 
+  it("recaps a job that finished done within 7 days once, until it has new activity, and no older one (W252's review)", async () => {
+    const h = harness();
+    h.start();
+    const gone = { kind: 'background' as const, state: 'done' as const, finished: true, alive: false, pid: undefined };
+    const twoDays = new Date(h.clock.now - 2 * 24 * 60 * MINUTE).toISOString();
+    // Its transcript's last mark a turn that never ended: no process is left to end it.
+    const recent = h.add('recent', { ...gone, finishedRecently: true, lastActivityAt: twoDays }, { turnEnded: false });
+    const old = h.add('old', { ...gone, lastActivityAt: new Date(h.clock.now - 8 * 24 * 60 * MINUTE).toISOString() });
+    const stopped = h.add('stopped', { ...gone, state: 'stopped', finishedRecently: true, lastActivityAt: twoDays });
+    await h.poll([recent, old, stopped]);
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]!.input).toContain('Fix recent.');
+    // A failed call isn't tried again for the same activity, however long it waits.
+    await h.reply(h.calls[0], envelope('Sure! Here is your recap.'));
+    h.clock.now += 2 * RETRY_AFTER_FAILURE_MS;
+    await h.poll([recent, old, stopped]);
+    expect(h.calls).toHaveLength(1);
+    // New activity (a resume that ended again): one more, after the done job's wait.
+    const later = { ...recent, lastActivityAt: new Date(h.clock.now - RECAP_DONE_DEBOUNCE_MS).toISOString() };
+    h.pages.get('recent')!.push({ kind: 'assistant', text: 'Pushed. Merge it?', at: later.lastActivityAt });
+    await h.poll([later, old, stopped]);
+    expect(h.calls).toHaveLength(2);
+    await h.reply(h.calls[1], envelope(answer()));
+    expect(h.engine.recap(later)?.source).toBe('pitwall');
+    // Read: none again while nothing changes.
+    h.clock.now += RECAP_UPDATE_DEBOUNCE_MS;
+    await h.poll([later, old, stopped]);
+    expect(h.calls).toHaveLength(2);
+  });
+
   it("doesn't retry a finished session's failed recap until it has new activity (#130's review)", async () => {
     const h = harness();
     h.start();
@@ -1299,7 +1329,9 @@ describe('what the snapshot shows', () => {
       expect(mixed.h.engine.decorate(mixed.a)).not.toHaveProperty('needsYou');
       // Stopped, failed and stale sessions stay out whatever the to-dos say; a job that finished done keeps its to-do for you (W252).
       for (const state of ['stopped', 'failed'] as const) expect(h.engine.decorate({ ...a, alive: false, finished: true, state }), state).not.toHaveProperty('needsYou');
-      expect(other.h.engine.decorate({ ...other.a, alive: false, finished: true }).needsYou).toEqual({ reason: 'recap', text: 'Push the hand-off commit' });
+      expect(other.h.engine.decorate({ ...other.a, alive: false, finished: true, finishedRecently: true }).needsYou).toEqual({ reason: 'recap', text: 'Push the hand-off commit' });
+      // Not once its last activity is over 7 days old (W252's review).
+      expect(other.h.engine.decorate({ ...other.a, alive: false, finished: true })).not.toHaveProperty('needsYou');
       expect(h.engine.decorate({ ...a, stale: true })).not.toHaveProperty('needsYou');
     });
 
@@ -1403,8 +1435,10 @@ describe('what the snapshot shows', () => {
     expect(h.engine.decorate({ ...a, stale: true })).not.toHaveProperty('needsYou');
     for (const state of ['stopped', 'failed'] as const) expect(h.engine.decorate({ ...a, alive: false, finished: true, state }), state).not.toHaveProperty('needsYou');
     // A job that finished done keeps its recap's to-do for you (W252), but not from a stale recap.
-    expect(h.engine.decorate({ ...a, alive: false, finished: true }).needsYou).toMatchObject({ reason: 'recap' });
-    expect(h.engine.decorate({ ...a, alive: false, finished: true, lastActivityAt: newer })).not.toHaveProperty('needsYou');
+    expect(h.engine.decorate({ ...a, alive: false, finished: true, finishedRecently: true }).needsYou).toMatchObject({ reason: 'recap' });
+    expect(h.engine.decorate({ ...a, alive: false, finished: true, finishedRecently: true, lastActivityAt: newer })).not.toHaveProperty('needsYou');
+    // Nor once its last activity is over 7 days old (W252's review: finishedRecently unset).
+    expect(h.engine.decorate({ ...a, alive: false, finished: true })).not.toHaveProperty('needsYou');
     h.facts.set('a', { file: '/made-up/projects/a.jsonl', turnEnded: false });
     h.engine.observe(new Map(h.facts));
     expect(h.engine.decorate(a)).not.toHaveProperty('needsYou');
