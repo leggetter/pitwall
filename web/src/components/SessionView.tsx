@@ -121,6 +121,7 @@ import { MiddleEllipsis } from './MiddleEllipsis.js';
 import { MessageBox } from './MessageBox.js';
 import { SessionConfirm, useSessionActions } from './SessionActions.js';
 import { RecapStrip } from './RecapStrip.js';
+import { WORKTREE_PIN_HINT, worktreePinViewText } from '../worktreePin.js';
 import { asideText, finishedAskedHint, finishedRecapHint, SESSION_VIEW_ID, STALE_HINT, titleHint } from './SessionRow.js';
 import { ASK_SUPERVISOR } from '../supervisor.js';
 import { StarButton } from './StarButton.js';
@@ -999,6 +1000,8 @@ export function SessionView({
   const cwd = plainText(session.cwd);
   const command = attachCommand(session);
   const missingNote = cwdMissingNote(session, listed);
+  // W238: a job pinned to a worktree it entered, and where it started.
+  const pinnedNote = worktreePinViewText(session);
   const waiting = waitingNote(session, listed, background && !terminalOff);
   const canAct = background && listed;
   // End session (W90): a listed interactive session that hasn't ended.
@@ -1328,6 +1331,12 @@ export function SessionView({
             // Visible, not in a tooltip: why it's still listed, and what to do about it (W47). Read once, in place.
             <p className="session-view-cwd-note">
               <NoteText text={missingNote} />
+            </p>
+          )}
+          {pinnedNote !== undefined && (
+            // Visible, not in a tooltip, as the notes above are: every /clear of this job starts in that worktree (W238).
+            <p className="session-view-note session-view-pinned">
+              {pinnedNote} {WORKTREE_PIN_HINT}
             </p>
           )}
           {placement && placement.workedIn.length > 0 && (

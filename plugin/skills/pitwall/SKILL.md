@@ -20,6 +20,15 @@ When you split work, choose one, in this order:
 
 If you aren't sure between a sub-agent and a worker, ask whether the result must be in your own context to carry on: yes is a sub-agent, no is a worker.
 
+## Work across folders: don't enter a worktree (W238)
+
+If your work spans more than one folder or repo, don't call `EnterWorktree`. It moves this whole job into that worktree for good: every `/clear` afterwards starts there too, and Claude Code then limits your edits to that folder. Instead:
+
+- **An edit in another repo** goes to a worker started in that repo (a spin-off with `reports-back: yes` and that repo as `folder:`), or to a spin-off when you don't need its result.
+- **An edit in the repo this session runs in** goes to a sub-agent with worktree isolation (the Agent tool's `isolation: "worktree"`), which works in a worktree of its own and leaves this session where it is.
+
+Call `EnterWorktree` only in a session whose work is that one repo.
+
 ## How
 
 1. Say in a sentence or two what you're proposing and why it's a separate session.

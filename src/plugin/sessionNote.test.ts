@@ -231,9 +231,10 @@ describe('runHook', () => {
     expect(readServerFile(fileIn(pitwall))).toEqual({ v: 1, url: `http://127.0.0.1:${port}`, pid: process.pid });
   });
 
-  it('keeps the note to six short lines (two of them W197’s, on fresh sub-agents)', () => {
+  it('keeps the note to seven short lines (two of them W197’s, on fresh sub-agents, one W238’s, on worktrees)', () => {
     const note = noteFor('http://127.0.0.1:4518', SESSION);
-    expect(note.split('\n')).toHaveLength(6);
+    expect(note.split('\n')).toHaveLength(7);
+    expect(note).toMatch(/If your work spans folders or repos, don't call EnterWorktree: it pins this whole job to that worktree, across \/clear/);
     expect(note).toMatch(/fresh sub-agent/);
     expect(note).toMatch(/this conversation continues with fresh context/);
     expect(note.length).toBeLessThan(1000);

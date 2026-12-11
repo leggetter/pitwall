@@ -237,6 +237,14 @@ export interface NeedsYou {
   text?: string;
 }
 
+/** Where a background job pinned to a worktree works and where it started (W238). */
+export interface WorktreePin {
+  /** The worktree's absolute path. */
+  path: string;
+  /** The absolute path of the folder the job started in. */
+  startedIn: string;
+}
+
 export interface SessionSummary {
   /**
    * Full session UUID: the one pitwall keys the session by, its transcript, recap, lineage, URL and
@@ -277,6 +285,13 @@ export interface SessionSummary {
   cwd: string;
   /** True when the working directory no longer exists, for example after a worktree was removed. */
   cwdMissing?: boolean;
+  /**
+   * A background job that entered a worktree (W238), from its `state.json`, fail-soft: the worktree
+   * (`worktreePath`) and the folder it started in (`cwd`), both absolute and different. Claude Code
+   * keeps the job in that worktree across /clear and limits its writes to it. Absent otherwise. A
+   * running job is listed, and grouped, under the worktree; a stopped one under where it started.
+   */
+  worktreePin?: WorktreePin;
   pid?: number;
   /** True while the session's process is running (a pid is present). */
   alive: boolean;

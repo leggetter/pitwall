@@ -1468,6 +1468,15 @@ export class World {
     if (session) this.#sessions.set(sessionId, { ...session, cwd });
   }
 
+  /**
+   * Until the next reset, the job is pinned to a worktree it entered (W238): listed in that worktree,
+   * as a running job is, with `worktreePin` saying where it started, as its state.json would.
+   */
+  pinToWorktree(sessionId: string, worktree: string, startedIn: string): void {
+    const session = this.#sessions.get(sessionId);
+    if (session) this.#sessions.set(sessionId, { ...session, cwd: worktree, worktreePin: { path: worktree, startedIn } });
+  }
+
   /** Until the next reset, the session has this name, as after /rename (W253). */
   rename(sessionId: string, name: string): void {
     const session = this.#sessions.get(sessionId);
