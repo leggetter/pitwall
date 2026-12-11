@@ -790,6 +790,32 @@ describe('a background job that has handed back is recapped after 30 seconds (W2
     expect(h.calls).toHaveLength(2);
   });
 
+  it('counts a call that failed as its previous call, so a job whose recap keeps failing is called no more than once every 5 minutes', async () => {
+    const h = harness();
+    h.start();
+    let a = h.add('a', { state: 'done', lastActivityAt: new Date(h.clock.now - RECAP_DONE_DEBOUNCE_MS).toISOString() });
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    const started = h.clock.now;
+    // The call fails, with no recap before it.
+    await h.reply(h.calls[0], envelope('Sure! Here is your recap.'));
+    expect(h.engine.recap(a)).toBeUndefined();
+    // A minute later the job wakes and hands back again.
+    h.clock.now += MINUTE;
+    const turnEnd = new Date(h.clock.now).toISOString();
+    h.pages.get('a')!.push({ kind: 'assistant', text: 'The build passed.', at: turnEnd });
+    a = { ...a, lastActivityAt: turnEnd };
+    h.clock.now += RECAP_DONE_DEBOUNCE_MS;
+    await h.poll([a]);
+    h.clock.now = started + RECAP_DEBOUNCE_MS - SECOND;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(1);
+    // 5 minutes after the failed call started.
+    h.clock.now += SECOND;
+    await h.poll([a]);
+    expect(h.calls).toHaveLength(2);
+  });
+
   it('makes none for a job that starts working again before the 30 seconds are up, and one 30 seconds after it hands back', async () => {
     const h = harness();
     h.start();

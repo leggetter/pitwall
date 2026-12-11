@@ -12,7 +12,8 @@
 //                   an update (W132), or RECAP_DONE_DEBOUNCE_MS (30 seconds) for either when it's a
 //                   background job that has handed back, its state `done` (or `working` with its turn
 //                   marked ended) with its process alive (jobDone(), W162, W225, W257), once its previous
-//                   call is RECAP_DEBOUNCE_MS old, so at most one every 5 minutes (waitAfterTurn()). pitwall's own sessions
+//                   call (started, succeeded or not, or a refresh) is RECAP_DEBOUNCE_MS old, so at most one
+//                   every 5 minutes (waitAfterTurn()). pitwall's own sessions
 //                   (the relay, recap calls) are never listed, and sub-agents aren't sessions in the snapshot
 //   for its PR      a listed session that has finished or ended, isn't stale, has a readable
 //                   transcript and owns an open PR that needs you (prOwner(), prNeedsAttention(), as
@@ -403,6 +404,14 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
   /** Sessions whose latest call failed: for what activity, and when. */
   const failures = new Map<string, { throughMs: number; atMs: number }>();
   /**
+   * When each listed session's latest recap call started, automatic or a refresh, whether it went on to
+   * succeed or fail (W257's review): waitAfterTurn() throttles a done job on it as well as on its
+   * recap's `at`, which only a success sets. In memory, like `failures`: after a restart a job's recap
+   * may be called once sooner than 5 minutes after a call that failed before it, which a restart's
+   * rarity makes cheap, and keeping it on disk would add a write per call for that one case.
+   */
+  const callStarts = new Map<string, number>();
+  /**
    * W243: for a session whose recap waits on someone else or CI, its PRs as the latest call saw them,
    * or as they were when pitwall first saw it waiting (a recap kept from an earlier run), with
    * prsStateKey(). A change from these makes it due an update with no new turns. In memory only: a
@@ -585,13 +594,18 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
    * nothing: 30 seconds, first recap or update (W257), and its row's "Turn ended" (W249) gives way to
    * what the recap says. Only once its previous call is RECAP_DEBOUNCE_MS old, though, else the 5
    * minutes: so it's due 30 seconds after the turn ends or 5 minutes after the previous call, whichever
-   * is later, and never later than 5 minutes after the turn ends, as before. A job that keeps waking
+   * is later, and never later than 5 minutes after the turn ends, as before. The previous call is the
+   * later of the recap's `at` and when this run last started a call for it (callStarts), so a call
+   * that failed counts too, with or without a recap before it (W257's review). A job that keeps waking
    * itself (a background task's result, a monitor's event) and handing back is recapped at most once
-   * every 5 minutes, as one that woke every 6 minutes already was.
+   * every 5 minutes, as one that woke every 6 minutes already was, whether its calls succeed or not.
    */
   function waitAfterTurn(session: SessionSummary, previous: SessionRecap | undefined, nowMs: number): number {
     if (jobDone(session)) {
-      return previous === undefined || nowMs - parseMs(previous.at) >= debounceMs ? doneDebounceMs : debounceMs;
+      const recapAt = previous === undefined ? Number.NaN : parseMs(previous.at);
+      const started = callStarts.get(session.sessionId);
+      const lastCall = Math.max(Number.isNaN(recapAt) ? -Infinity : recapAt, started ?? -Infinity);
+      return nowMs - lastCall >= debounceMs ? doneDebounceMs : debounceMs;
     }
     return previous === undefined ? debounceMs : updateDebounceMs;
   }
@@ -620,6 +634,7 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     for (const group of snapshot.groups) for (const session of group.sessions) listed.add(session.sessionId);
     // Only listed sessions' failures are kept: one that comes back later starts again.
     for (const id of failures.keys()) if (!listed.has(id)) failures.delete(id);
+    for (const id of callStarts.keys()) if (!listed.has(id)) callStarts.delete(id);
     for (const id of prsSeen.keys()) if (!listed.has(id)) prsSeen.delete(id);
     // A recap is forgotten, in memory and on disk, once its session was listed this run and has left.
     // A kept one whose session isn't listed yet waits: another pitwall on this home may list it, under
@@ -814,6 +829,7 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
     sync();
     if (spent()) return;
     calls++;
+    callStarts.set(job.sessionId, now());
     changes++;
     save();
     const outcome = await runRecapCall({
