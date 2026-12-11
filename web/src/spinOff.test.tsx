@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SessionSummary, SpinOff } from '../../src/shared/protocol.js';
 import type { StorageSource } from './groupState.js';
 import type { ApiClient } from './api.js';
-import { canClearAndContinue, folderDiffers, openSpinOffs, readDismissed, sessionCanContinue, useDismissedSpinOffs, SPIN_OFFS_CAP, SPIN_OFFS_KEY, spinOffCount, spinOffId } from './spinOff.js';
+import { canClearAndContinue, clearWaitReason, folderDiffers, jobTasksText, openSpinOffs, readDismissed, sessionCanContinue, useDismissedSpinOffs, SPIN_OFFS_CAP, SPIN_OFFS_KEY, spinOffCount, spinOffId } from './spinOff.js';
 import { NO_WORK } from './work.js';
 import { group, minutesAgo, session } from './test/fixtures.js';
 
@@ -130,19 +130,54 @@ describe('sessionCanContinue', () => {
   });
 });
 
-// W254: a blocked job's card offers Clear and continue only when the snapshot says it waits on its reply.
+// W254, W232: the card offers Clear and continue on a running job's own hand-off; clearWaitReason() says when it's off.
 describe('canClearAndContinue', () => {
   const ID = '44444444-4444-4444-8444-444444444444';
   const proposal: SpinOff = { kind: 'proposal', key: 'k', folder: '/tmp', prompt: `Continues session ${ID}.\nCarry on.` };
   const session = (overrides: Partial<SessionSummary> = {}): SessionSummary =>
     ({ sessionId: ID, kind: 'background', shortId: 'ab1', alive: true, stale: false, state: 'done', status: 'idle', ...overrides }) as SessionSummary;
-  it('offers it for an idle job and for a job blocked on its reply', () => {
+  it('offers it on a running job, whatever it is doing now, and not on anything else', () => {
     expect(canClearAndContinue(session(), proposal)).toBe(true);
-    expect(canClearAndContinue(session({ state: 'blocked', status: 'idle', waitsOnReply: true }), proposal)).toBe(true);
+    expect(canClearAndContinue(session({ state: 'working', status: 'busy' }), proposal)).toBe(true);
+    expect(canClearAndContinue(session({ alive: false }), proposal)).toBe(false);
+    expect(canClearAndContinue(session({ kind: 'interactive' }), proposal)).toBe(false);
+    expect(canClearAndContinue(session(), { ...proposal, prompt: 'Continues session 55555555-5555-4555-8555-555555555555.\nCarry on.' })).toBe(false);
   });
-  it('does not offer it for a blocked job the snapshot does not say waits on its reply', () => {
-    expect(canClearAndContinue(session({ state: 'blocked', status: 'idle' }), proposal)).toBe(false);
-    expect(canClearAndContinue(session({ state: 'blocked', status: 'waiting', waitingFor: 'permission prompt' }), proposal)).toBe(false);
+});
+
+describe('clearWaitReason', () => {
+  const idle: Partial<SessionSummary> = { state: 'done', status: 'idle' };
+  it('says nothing for an idle job and for a job blocked on its reply', () => {
+    expect(clearWaitReason(idle)).toBeUndefined();
+    expect(clearWaitReason({ state: 'blocked', status: 'idle', waitsOnReply: true })).toBeUndefined();
+  });
+  it('says the turn ended and what still runs, the case W232 came from', () => {
+    const tasks = { running: 2, kinds: ['monitor', 'artifact_watch'], turnEnded: true as const };
+    expect(clearWaitReason({ state: 'working', status: 'busy', jobTasks: tasks })).toBe('Turn ended; still running: 1 monitor, 1 artifact watch.');
+    // A job blocked on its reply with a Monitor running is still refused (spike 025's census).
+    expect(clearWaitReason({ state: 'blocked', status: 'busy', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } })).toBe('Turn ended; still running: 1 monitor.');
+    expect(clearWaitReason({ ...idle, jobTasks: { running: 1, kinds: ['monitor'] } })).toBe('The job still runs 1 monitor.');
+  });
+  it('says why for a job that is working, at a dialog, or unconfirmed', () => {
+    expect(clearWaitReason({ state: 'working', status: 'busy' })).toBe('The job is working.');
+    expect(clearWaitReason({ state: 'working', status: 'busy', jobTasks: { running: 1, kinds: ['monitor'] } })).toBe('The job is working; it also runs 1 monitor.');
+    expect(clearWaitReason({ state: 'blocked', status: 'waiting', waitingFor: 'permission prompt' })).toMatch(/prompt or dialog/);
+    expect(clearWaitReason({ state: 'blocked', status: 'idle' })).toMatch(/can’t confirm/);
+    expect(clearWaitReason({ state: 'failed', status: 'idle' })).toBe('The job isn’t idle (failed).');
+    expect(clearWaitReason({})).toMatch(/can’t tell/);
+  });
+});
+
+describe('jobTasksText', () => {
+  it('counts each kind when there is one kind per task', () => {
+    expect(jobTasksText({ running: 3, kinds: ['monitor', 'monitor', 'background_shell'] })).toBe('2 monitors, 1 background shell');
+    expect(jobTasksText({ running: 2, kinds: ['artifact_watch', 'artifact_watch'] })).toBe('2 artifact watches');
+  });
+  it('gives the count and the kinds when they differ, and queued tasks', () => {
+    expect(jobTasksText({ running: 3, kinds: ['monitor'] })).toBe('3 tasks (monitor)');
+    expect(jobTasksText({ running: 1, kinds: [] })).toBe('1 task');
+    expect(jobTasksText({ running: 1, queued: 2, kinds: ['monitor'] })).toBe('1 monitor, 2 queued');
+    expect(jobTasksText({ running: 0, queued: 1, kinds: [] })).toBe('1 queued task');
   });
 });
 

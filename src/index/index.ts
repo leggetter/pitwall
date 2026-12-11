@@ -544,6 +544,9 @@ async function poll(
     });
     // W254: a blocked job waits on its reply, not a dialog, when the listing and its state.json both say so.
     if (summary.alive && listingWaitsOnReply(row) && state?.replyWait?.(row.sessionId) === 'reply') summary.waitsOnReply = true;
+    // W232: the tasks a running job still runs, so the hand-off's card can say why Clear and continue waits.
+    const tasks = summary.alive && row.kind === 'background' ? state?.tasks?.(row.sessionId) : undefined;
+    if (tasks !== undefined) summary.jobTasks = tasks;
     if (row.sessionId !== listedRow.sessionId) summary.listedSessionId = listedRow.sessionId;
     // A prompt since the restart ends its wait for good, even if the transcript can't be read later.
     if (restartedAtMs !== undefined && !restartHolds(restartedAtMs, transcript)) restarts.delete(row.sessionId);

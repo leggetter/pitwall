@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { endsWithBackslash, isOwnHandoff } from '../../src/shared/handoff.js';
-import { clearAndContinuePath, continuedPath, conversationSpinOffPath, SPIN_OFF_MIGRATE_MAX, SPIN_OFF_MIGRATE_PATH, spinOffPath, spinOffSettlePath, type ClearAndContinueResult, type SessionGroup, type SessionSummary, type SpinOff, type SpinOffCheck } from '../../src/shared/protocol.js';
+import { clearAndContinuePath, continuedPath, conversationSpinOffPath, SPIN_OFF_MIGRATE_MAX, SPIN_OFF_MIGRATE_PATH, spinOffPath, spinOffSettlePath, type ClearAndContinueResult, type JobTasks, type SessionGroup, type SessionSummary, type SpinOff, type SpinOffCheck } from '../../src/shared/protocol.js';
 import type { ApiClient } from './api.js';
 import { browserStorage, type StorageSource } from './groupState.js';
 import { activityMs } from './sessions.js';
@@ -237,20 +237,59 @@ export const leadStateOf = (session: Pick<SessionSummary, 'lead' | 'workerOf'> |
 // --- Clear and continue (W168) -----------------------------------------------------------------------
 
 /**
- * Whether the card for `session`'s proposal can offer Clear and continue: it's that session's own
- * hand-off (its prompt starts with "Continues session <its id>."), the session is a running
- * background job, and, when it's blocked, it waits on its reply, not at a permission prompt or another
- * dialog (W254: the snapshot's waitsOnReply). The server checks all of it again, from its own snapshot,
- * a fresh listing and the job's state.json.
+ * Whether the card for `session`'s proposal offers Clear and continue: it's that session's own hand-off (its
+ * prompt starts with "Continues session <its id>."), and the session is a running background job. Whether
+ * the button is on now is clearWaitReason()'s: a job that is working, runs a task or sits at a dialog shows
+ * it off, with the reason (W232). The server checks all of it again, from its own snapshot, a fresh listing
+ * and the job's state.json.
  */
 export function canClearAndContinue(session: SessionSummary, spinOff: SpinOff): boolean {
-  return (
-    spinOff.kind === 'proposal' &&
-    isOwnHandoff(session.sessionId, spinOff) &&
-    !endsWithBackslash(spinOff.prompt) &&
-    sessionCanContinue(session) &&
-    (session.state !== 'blocked' || session.waitsOnReply === true)
-  );
+  return spinOff.kind === 'proposal' && isOwnHandoff(session.sessionId, spinOff) && !endsWithBackslash(spinOff.prompt) && sessionCanContinue(session);
+}
+
+/**
+ * Why Clear and continue can't type into `session` now, or undefined when it can (W232): the server's rule,
+ * from the snapshot. It types only into a job that is done and idle, or blocked on its reply, not at a dialog
+ * (W254, the snapshot's waitsOnReply), and with no task running or queued (a Monitor, a background shell, an
+ * artifact watch), which could start a turn while pitwall types.
+ */
+export function clearWaitReason(session: Pick<SessionSummary, 'state' | 'status' | 'waitingFor' | 'waitsOnReply' | 'jobTasks'>): string | undefined {
+  const tasks = session.jobTasks;
+  if (tasks !== undefined && tasks.turnEnded === true) return `Turn ended; still running: ${jobTasksText(tasks)}.`;
+  if (session.state === 'working') return tasks === undefined ? 'The job is working.' : `The job is working; it also runs ${jobTasksText(tasks)}.`;
+  if (tasks !== undefined) return `The job still runs ${jobTasksText(tasks)}.`;
+  if (session.state === 'done' && session.status === 'idle') return undefined;
+  if (session.state === 'blocked') {
+    if (session.waitsOnReply === true) return undefined;
+    if (session.status === 'waiting' || session.waitingFor !== undefined) return 'The job is at a prompt or dialog: answer it in the job first.';
+    if (session.status === 'busy') return 'The job is waiting for you but still runs a task.';
+    return 'pitwall can’t confirm the job is at its input box, not a dialog.';
+  }
+  return session.state === undefined ? 'pitwall can’t tell whether the job is idle.' : `The job isn’t idle (${session.state}).`;
+}
+
+/** Under a disabled Clear and continue (W232): the reason, then what to do. */
+export const clearWaitNote = (reason: string): string => `${reason} Clear and continue works once the job is idle; Start new session… starts a separate session now.`;
+
+/**
+ * A job's tasks in words (W232): "1 monitor, 1 artifact watch" when there is one kind per task, else the count
+ * and the kinds, "3 tasks (monitor, background shell)", and any queued ones.
+ */
+export function jobTasksText(tasks: JobTasks): string {
+  const words = (kind: string) => kind.replace(/_/g, ' ');
+  const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : /(s|sh|ch|x)$/.test(noun) ? 'es' : 's'}`;
+  let text: string;
+  if (tasks.running > 0 && tasks.kinds.length === tasks.running) {
+    const counts = new Map<string, number>();
+    for (const kind of tasks.kinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    text = [...counts].map(([kind, n]) => plural(n, words(kind))).join(', ');
+  } else {
+    const kinds = [...new Set(tasks.kinds)].map(words);
+    text = tasks.running > 0 ? `${plural(tasks.running, 'task')}${kinds.length > 0 ? ` (${kinds.join(', ')})` : ''}` : '';
+  }
+  const queued = tasks.queued ?? 0;
+  if (queued > 0) text = text === '' ? `${plural(queued, 'queued task')}` : `${text}, ${queued} queued`;
+  return text;
 }
 
 /** Whether `session` is a running background job, the one kind Clear and continue can type into (W168). */

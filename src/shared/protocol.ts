@@ -11,6 +11,22 @@ export type SessionKind = 'interactive' | 'background';
 /** Whether the session's process is working. Present only while the process is alive. */
 export type ProcessStatus = 'busy' | 'waiting' | 'idle';
 
+/**
+ * The tasks a job still runs (W232), from its `state.json`'s `inFlight` and `tempo`: a Monitor, a background
+ * shell or an artifact watch can start a turn while pitwall types, so Clear and continue waits for them. Only
+ * counts and kind names, never a task's text. The shape is internal to Claude Code, so it is read fail-soft.
+ */
+export interface JobTasks {
+  /** `inFlight.tasks`: how many run now. */
+  running: number;
+  /** `inFlight.queued`, when it's more than 0. */
+  queued?: number;
+  /** `inFlight.kinds`, as given, such as "monitor" or "artifact_watch"; only well-formed names, at most JOB_KINDS_MAX. */
+  kinds: string[];
+  /** `tempo` is "idle" or "blocked": the job's turn has ended, and only its tasks keep it busy. */
+  turnEnded?: true;
+}
+
 /** A background session's lifecycle state. Interactive sessions don't have one. */
 export type BackgroundState = 'working' | 'blocked' | 'done' | 'failed' | 'stopped';
 
@@ -250,6 +266,11 @@ export interface SessionSummary {
    * job only then; the server reads both again before each keystroke.
    */
   waitsOnReply?: true;
+  /**
+   * The tasks a running background job still runs or has queued (W232), from its `state.json`, fail-soft:
+   * absent when none do or the file can't say. The hand-off's card says why Clear and continue waits with it.
+   */
+  jobTasks?: JobTasks;
   /** ISO 8601. */
   startedAt: string;
   /**

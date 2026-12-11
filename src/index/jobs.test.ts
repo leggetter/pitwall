@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/p
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, DETAIL_MAX, INTENT_MAX, JOB_FILE_MAX_BYTES, jobStateOf, jobTextOf, latestSessionIdOf, NEEDS_MAX, needsText, onlyPrOf, parseJobSessionIds, parseJobState, parseReplyWait, parseSavedPermission, prsOf, readJobSessionIds, readReplyWait, readSavedPermission } from './jobs.js';
+import { CACHE_SETTLE_MS, CHILDREN_MAX, createJobReader, DETAIL_MAX, INTENT_MAX, JOB_FILE_MAX_BYTES, jobStateOf, jobTextOf, JOB_KINDS_MAX, latestSessionIdOf, NEEDS_MAX, needsText, onlyPrOf, parseJobSessionIds, parseJobState, parseJobTasks, parseReplyWait, parseSavedPermission, prsOf, readJobSessionIds, readReplyWait, readSavedPermission } from './jobs.js';
 
 // Synthetic job folders, shaped like Claude Code 2.1.311's `~/.claude/jobs/<shortId>/state.json`
 // (spike 007, finding 1). Made up: never a real job's file.
@@ -71,6 +71,45 @@ describe('parseReplyWait', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// W232: the tasks a job still runs, from inFlight and tempo, read fail-soft. Made-up values.
+describe('parseJobTasks', () => {
+  it('reads the count, the kinds and whether the turn ended, as W232 saw it', () => {
+    expect(parseJobTasks(state({ state: 'working', tempo: 'idle', inFlight: { tasks: 2, kinds: ['monitor', 'artifact_watch'] } }), SID)).toEqual({ running: 2, kinds: ['monitor', 'artifact_watch'], turnEnded: true });
+    expect(parseJobTasks(state({ tempo: 'blocked', inFlight: { tasks: 1, kinds: ['monitor'] } }), SID)).toEqual({ running: 1, kinds: ['monitor'], turnEnded: true });
+    expect(parseJobTasks(state({ state: 'working', tempo: 'active', inFlight: { tasks: 1, queued: 2, kinds: ['monitor'] } }), SID)).toEqual({ running: 1, queued: 2, kinds: ['monitor'] });
+    expect(parseJobTasks(state({ inFlight: { tasks: 0, queued: 1 } }), SID)).toEqual({ running: 0, queued: 1, kinds: [], turnEnded: true });
+  });
+  it('is undefined when nothing runs, inFlight is missing or odd, or the file is another session’s or not JSON', () => {
+    expect(parseJobTasks(state({ inFlight: { tasks: 0 } }), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: { tasks: 0, queued: 0 } }), SID)).toBeUndefined();
+    expect(parseJobTasks(state(), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: null }), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: 'busy' }), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: [1] }), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: { tasks: '2' } }), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: { tasks: -1 } }), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: { tasks: 1.5 } }), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: { tasks: 1e9 } }), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: { tasks: 1, queued: 'x' } }), SID)).toBeUndefined();
+    expect(parseJobTasks(state({ inFlight: { tasks: 1 } }), '88888888-8888-4888-8888-888888888888')).toBeUndefined();
+    expect(parseJobTasks('{', SID)).toBeUndefined();
+    expect(parseJobTasks('[]', SID)).toBeUndefined();
+  });
+  it('keeps the count but only well-formed kind names, at most JOB_KINDS_MAX, never other text', () => {
+    const kinds = ['monitor', 'Monitor', 'artifact watch', 7, null, 'x'.repeat(40), '<b>', ...Array.from({ length: 20 }, () => 'background_shell')];
+    const read = parseJobTasks(state({ inFlight: { tasks: 3, kinds } }), SID);
+    expect(read?.running).toBe(3);
+    expect(read?.kinds[0]).toBe('monitor');
+    expect(read?.kinds.length).toBe(JOB_KINDS_MAX);
+    expect(read?.kinds.every((kind) => kind === 'monitor' || kind === 'background_shell')).toBe(true);
+    expect(parseJobTasks(state({ inFlight: { tasks: 1, kinds: 'monitor' } }), SID)).toEqual({ running: 1, kinds: [], turnEnded: true });
+  });
+  it('is on the parsed state, for the latest session', () => {
+    expect(jobStateOf(state({ inFlight: { tasks: 1, kinds: ['monitor'] } })).tasks?.(SID)).toEqual({ running: 1, kinds: ['monitor'], turnEnded: true });
+    expect(jobStateOf('not json').tasks?.(SID)).toBeUndefined();
   });
 });
 

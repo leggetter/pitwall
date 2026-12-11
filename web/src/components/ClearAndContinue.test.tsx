@@ -184,6 +184,36 @@ describe('a hand-off’s card', () => {
   });
 });
 
+// W232: a job whose turn ended but still runs a Monitor and an artifact watch was refused only after the click.
+describe('a hand-off’s card while the job is busy (W232)', () => {
+  const busySnap = (overrides: Partial<SessionSummary>): IndexSnapshot =>
+    snapshot([group({ key: DEMO, label: 'demo-app', root: ROOT, sessions: [{ ...asker('background', proposal(HANDOFF)), ...overrides }] })], { roots: [ROOT] });
+  const clearButton = () => within(card()).getByRole('button', { name: 'Clear and continue' });
+
+  it('shows Clear and continue off, says the turn ended and what still runs, and sends nothing on a click', () => {
+    const server = fakeServer();
+    renderAppShell(server, busySnap({ state: 'working', status: 'busy', jobTasks: { running: 2, kinds: ['monitor', 'artifact_watch'], turnEnded: true } }));
+    const note = card().querySelector('[data-clear-wait]');
+    expect(note?.textContent).toMatch(/^Turn ended; still running: 1 monitor, 1 artifact watch\. Clear and continue works once the job is idle; Start new session… starts a separate session now\.$/);
+    expect(clearButton().getAttribute('aria-disabled')).toBe('true');
+    expect(clearButton().getAttribute('aria-describedby')).toBe(note?.id);
+    fireEvent.click(clearButton());
+    expect(server.posts()).toEqual([]);
+    // Start new session… stays on.
+    expect(within(card()).getByRole('button', { name: 'Start new session…' }).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('says why for a job at a dialog, and turns it on once the job is idle', () => {
+    renderAppShell(fakeServer(), busySnap({ state: 'blocked', status: 'waiting', waitingFor: 'permission prompt' }));
+    expect(card().querySelector('[data-clear-wait]')?.textContent).toMatch(/prompt or dialog/);
+    expect(clearButton().getAttribute('aria-disabled')).toBe('true');
+    cleanup();
+    renderAppShell(fakeServer(), busySnap({ state: 'blocked', status: 'idle', waitsOnReply: true }));
+    expect(card().querySelector('[data-clear-wait]')).toBeNull();
+    expect(clearButton().getAttribute('aria-disabled')).toBeNull();
+  });
+});
+
 describe('a hand-off written by hand, from the recap (W210)', () => {
   const RECAP_PROMPT = 'Read /Users/example/code/demo-app/NOW.md';
   const fromRecap = (): SpinOff => ({ kind: 'proposal', key: KEY, folder: DEMO, prompt: RECAP_PROMPT, source: 'recap' });

@@ -1232,7 +1232,8 @@ describe('Conversation: spin-off blocks', () => {
   // W217: a continuation is the session's own hand-off, and its card offers Clear and continue first.
   describe('a continuation (W217)', () => {
     const prompt = `Continues session ${SID}.\n\nRead NOW.md`;
-    const job: Partial<SessionSummary> = { kind: 'background', shortId: 'c7c7c7c7', alive: true, cwd: '/home/dev/oss/demo-app' };
+    // Done and idle, so Clear and continue is on (W232).
+    const job: Partial<SessionSummary> = { kind: 'background', shortId: 'c7c7c7c7', alive: true, state: 'done', status: 'idle', cwd: '/home/dev/oss/demo-app' };
     const handoffBlock = (key = KEY) => withBlocks(2, [fenced('x')], [proposal(key, prompt, {}, 'x')]);
     const current = (key = KEY): Partial<SessionSummary> => ({ ...job, spinOff: { kind: 'proposal', key, folder: '/home/dev/oss/demo-app', prompt } });
     const buttons = (view: { body: HTMLElement }) => [...view.body.querySelectorAll('.spin-off-block .approval-actions button')].map((b) => b.textContent?.trim());
@@ -1252,6 +1253,20 @@ describe('Conversation: spin-off blocks', () => {
       expect(view.posts).toEqual([{ url: `/api/sessions/${SID}/clear-and-continue`, body: { key: KEY } }]);
       expect(view.cleared).toEqual([{ id: SID, key: KEY, from: 'demo-conversation' }]);
       expect(view.body.querySelector('.spin-off-block .approval-actions')?.textContent).toBe(clearedText('demo-conversation'));
+    });
+
+    it('while the job is busy, Clear and continue is off with why, Start new session… stays on, and a click sends nothing (W232)', async () => {
+      const view = await viewWith([handoffBlock()], { ...current(), state: 'working', status: 'busy', jobTasks: { running: 1, kinds: ['monitor'], turnEnded: true } });
+      expect(buttons(view)).toEqual(['Clear and continue', 'Start new session…']);
+      const note = view.body.querySelector('.spin-off-block [data-clear-wait]');
+      expect(note?.textContent).toMatch(/^Turn ended; still running: 1 monitor\. /);
+      const clear = within(view.body).getByRole('button', { name: /Clear and continue/ });
+      expect(clear.getAttribute('aria-disabled')).toBe('true');
+      expect(clear.getAttribute('aria-describedby')).toBe(note?.id);
+      expect(within(view.body).getByRole('button', { name: /Start new session/ }).getAttribute('aria-disabled')).toBeNull();
+      fireEvent.click(clear);
+      await settle();
+      expect(view.posts).toEqual([]);
     });
 
     it('an older block in the history, with another key from the current proposal, has Start only', async () => {
