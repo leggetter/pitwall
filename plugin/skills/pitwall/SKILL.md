@@ -84,3 +84,5 @@ pitwall then shows the card with **Clear and continue**, for a background job: o
 - After the first line, say what to read and what to do next; the same rules as any prompt above apply.
 - The prompt can't start with `/` or `!`, and can't have invisible characters: pitwall won't type it. Starting with `Continues session` is fine.
 - If you don't know your own id, write an ordinary proposal without that line: it gets Start only.
+- Write the link line as `Continue it in pitwall: <pitwall URL>/?session=<your session id>&spinoff=latest`, not `Start it in pitwall:`. The card's main button carries on in this job; "start it" sends the user to Start new session…, a second session on the same work.
+- No other proposal in the turn that hands off, and no step asking the user to start one. The link opens your newest block, so once the hand-off is written, a link to an earlier proposal opens the hand-off's card instead (W217, 2026-12-09). Write the other proposal into `NOW.md` for the next context to propose.

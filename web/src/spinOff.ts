@@ -271,8 +271,18 @@ export function clearWaitReason(session: Pick<SessionSummary, 'state' | 'status'
   }
 }
 
+/**
+ * What Start new session… does on a continuation's card, said where Clear and continue is off or failed (W217,
+ * 2026-12-09): a second session on the same work, with this job left running, not a way round the wait. On
+ * 2026-12-09 Start new session… on a hand-off's card left Phil with two sessions on one piece of work.
+ */
+export const SECOND_SESSION_NOTE = 'Start new session… would start a second session on this same work while this job keeps running.';
+
 /** Under a disabled Clear and continue (W232): the reason, then what to do. */
-export const clearWaitNote = (reason: string): string => `${reason} Clear and continue works once the job is idle or waiting on your reply; Start new session… starts a separate session now.`;
+export const clearWaitNote = (reason: string): string => `${reason} Clear and continue works once the job is idle or waiting on your reply. ${SECOND_SESSION_NOTE}`;
+
+/** After Clear and continue failed: the server's reason, then what Start new session… would do instead. */
+export const clearFailedNote = (error: string): string => `${error} ${SECOND_SESSION_NOTE}`;
 
 /**
  * What a job's tasks keep it doing, as the rest of a sentence that starts "The job" (W232): "still runs 1 monitor

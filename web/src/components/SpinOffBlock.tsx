@@ -20,7 +20,7 @@ import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import { SPIN_OFF_BLOCK_CLASS } from '../spinOffBlock.js';
 import { endsWithBackslash } from '../../../src/shared/handoff.js';
-import { checkSpinOff, clearAndContinue, clearedText, clearWaitNote, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
+import { checkSpinOff, clearAndContinue, clearedText, clearFailedNote, clearWaitNote, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
 import { typedPromptNotes } from '../supervisor.js';
 import type { SessionSummary } from '../../../src/shared/protocol.js';
 import { Alert } from './Alert.js';
@@ -90,7 +90,7 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
     const outcome = await clearAndContinue(api, session.sessionId, spinOff.key);
     setClearing(false);
     if (outcome.kind === 'failed') {
-      setError(`${outcome.error} Start new session… starts a separate session instead.`);
+      setError(clearFailedNote(outcome.error));
       return;
     }
     setCleared(true);

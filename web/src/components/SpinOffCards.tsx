@@ -18,6 +18,7 @@ import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import {
   canClearAndContinue,
+  clearFailedNote,
   clearWaitNote,
   clearWaitReason,
   checkSpinOff,
@@ -157,7 +158,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
     setClearing(false);
     if (outcome.kind === 'failed') {
       // Start stays on the card: it starts a new session in the folder instead.
-      setError(`${outcome.error} Start new session… starts a separate session instead.`);
+      setError(clearFailedNote(outcome.error));
       return;
     }
     onCleared?.(session.sessionId, spinOff.key, from);
