@@ -52,3 +52,12 @@ export function typedPromptProblem(prompt: string): string | undefined {
   if (endsWithBackslash(prompt)) return 'The prompt ends with \\, which Claude Code reads with Enter as a new line, so it would sit unsent in the input box. Start a new session instead.';
   return undefined;
 }
+
+/**
+ * Whether `claude agents --json` lists a job as waiting on your reply, not at a dialog (W254, spike 025):
+ * state blocked with status idle and no `waitingFor`. A permission prompt or an AskUserQuestion dialog is
+ * listed blocked with status waiting and a `waitingFor`; busy means a task, such as a Monitor, is still
+ * running and could start a turn. Half the rule: the job's `state.json` must say so too (readReplyWait()).
+ */
+export const listingWaitsOnReply = (row: { state?: string; status?: string; waitingFor?: string }): boolean =>
+  row.state === 'blocked' && row.status === 'idle' && row.waitingFor === undefined;

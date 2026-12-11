@@ -3,6 +3,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { AgentRow, AgentsResult } from '../index/agents.js';
+import type { ReplyWait } from '../index/jobs.js';
 import { clearAndContinuePath, continuedPath, type ClearAndContinueResult, type ContinuedResult, type IndexSnapshot, type SessionSummary, type SpinOff } from '../shared/protocol.js';
 import { continuesLine } from '../shared/handoff.js';
 import { CLEAR_TIMINGS, createClearAndContinue, registerClearAndContinue, typedPromptProblem, type ClearAndContinue } from './clearAndContinue.js';
@@ -44,7 +45,7 @@ interface Setup {
   listing: { value: () => AgentsResult };
 }
 
-function setup(options: { listing?: () => AgentsResult; bracketed?: boolean; script?: (pty: FakePty) => void; throwOnSpawn?: boolean } = {}): Setup {
+function setup(options: { listing?: () => AgentsResult; bracketed?: boolean; script?: (pty: FakePty) => void; throwOnSpawn?: boolean; replyWait?: { value: () => ReplyWait } } = {}): Setup {
   const ptys: FakePty[] = [];
   const spawned: Array<{ file: string; args: string[] }> = [];
   const listing = { value: options.listing ?? (() => ({ ok: true, rows: [row()] }) as AgentsResult) };
@@ -58,7 +59,9 @@ function setup(options: { listing?: () => AgentsResult; bracketed?: boolean; scr
     return pty;
   };
   const lineage = new LineageStore();
-  const runner = createClearAndContinue({ spawnPty, token: 't', env: {}, agents: { list: async () => listing.value() }, lineage, timings: FAST });
+  // W254: never the real jobs folder; 'unknown' unless a test says what the job's state.json says.
+  const replyWait = options.replyWait ?? { value: (): ReplyWait => 'unknown' };
+  const runner = createClearAndContinue({ spawnPty, token: 't', env: {}, agents: { list: async () => listing.value() }, lineage, replyWait: async () => replyWait.value(), timings: FAST });
   return { runner, ptys, spawned, lineage, listing };
 }
 
@@ -167,7 +170,9 @@ describe('the typing sequence', () => {
     for (const [overrides, pattern] of [
       [{ pid: undefined }, /restart/],
       [{ state: 'working' }, /still working/],
-      [{ state: 'blocked' }, /waiting for you/],
+      [{ state: 'blocked' }, /couldn’t confirm/],
+      [{ state: 'blocked', status: 'waiting', waitingFor: 'permission prompt' }, /prompt or dialog/],
+      [{ state: 'blocked', status: 'busy' }, /still running a task/],
       [{ sessionId: NEW }, /moved on/],
       [{ state: undefined }, /no state/],
       [{ state: 'failed' }, /not idle/],
@@ -180,6 +185,84 @@ describe('the typing sequence', () => {
       expect((result as { error: string }).error).toMatch(pattern);
       expect(s.ptys).toEqual([]);
     }
+  });
+
+  describe('a job blocked on its reply (W254)', () => {
+    const blockedOnReply = (overrides: Partial<AgentRow> = {}) => row({ state: 'blocked', status: 'idle', ...overrides });
+
+    it('types /clear and the prompt when the listing and state.json both say it waits on its reply', async () => {
+      const s = setup({ listing: () => ({ ok: true, rows: [blockedOnReply()] }), replyWait: { value: () => 'reply' } });
+      const run = s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+      const arm = setInterval(() => {
+        const pty = s.ptys[0];
+        if (pty === undefined) return;
+        // After /clear the job's new session ends no turn yet, so it's listed done and idle.
+        pty.onWrite = (d) => {
+          if (d === '\r' && pty.writes.length === 2) s.listing.value = () => ({ ok: true, rows: [row({ sessionId: NEW })] });
+        };
+        clearInterval(arm);
+      }, 0);
+      const result = await run;
+      expect(result).toEqual({ ok: true, sessionId: NEW });
+      expect(s.ptys[0]!.writes).toEqual(['/clear', '\r', `\u001b[200~${PROMPT}\u001b[201~`, '\r']);
+    });
+
+    it('also takes a new session that is itself blocked on its reply', async () => {
+      const s = setup({ listing: () => ({ ok: true, rows: [blockedOnReply()] }), replyWait: { value: () => 'reply' } });
+      const run = s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+      const arm = setInterval(() => {
+        const pty = s.ptys[0];
+        if (pty === undefined) return;
+        pty.onWrite = (d) => {
+          if (d === '\r' && pty.writes.length === 2) s.listing.value = () => ({ ok: true, rows: [blockedOnReply({ sessionId: NEW })] });
+        };
+        clearInterval(arm);
+      }, 0);
+      expect(await run).toEqual({ ok: true, sessionId: NEW });
+    });
+
+    it('refuses before any key when state.json says it is at a permission prompt', async () => {
+      const s = setup({ listing: () => ({ ok: true, rows: [blockedOnReply()] }), replyWait: { value: () => 'dialog' } });
+      const result = await s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect((result as { error: string }).error).toMatch(/prompt or dialog.*Nothing was typed/);
+      expect(s.ptys).toEqual([]);
+    });
+
+    it('refuses before any key when the listing says it waits on a permission prompt, whatever state.json says', async () => {
+      const s = setup({ listing: () => ({ ok: true, rows: [blockedOnReply({ status: 'waiting', waitingFor: 'permission prompt' })] }), replyWait: { value: () => 'reply' } });
+      const result = await s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect(s.ptys).toEqual([]);
+    });
+
+    it('refuses before any key when state.json is unreadable, or its read fails', async () => {
+      for (const value of [(): ReplyWait => 'unknown', (): ReplyWait => { throw new Error('EACCES'); }]) {
+        const s = setup({ listing: () => ({ ok: true, rows: [blockedOnReply()] }), replyWait: { value } });
+        const result = await s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+        expect(result).toMatchObject({ ok: false, status: 409 });
+        expect((result as { error: string }).error).toMatch(/couldn’t confirm.*Nothing was typed/);
+        expect(s.ptys).toEqual([]);
+      }
+    });
+
+    it('types no Enter when it turns into a dialog between /clear and its Enter', async () => {
+      const wait = { value: (): ReplyWait => 'reply' };
+      const s = setup({ listing: () => ({ ok: true, rows: [blockedOnReply()] }), replyWait: wait });
+      const run = s.runner.run({ sessionId: OLD, shortId: JOB, cwd: '/tmp' }, PROMPT);
+      const arm = setInterval(() => {
+        const pty = s.ptys[0];
+        if (pty === undefined) return;
+        pty.onWrite = (d) => {
+          if (d === '/clear') wait.value = () => 'dialog';
+        };
+        clearInterval(arm);
+      }, 0);
+      const result = await run;
+      expect(result).toMatchObject({ ok: false, status: 409, typed: true });
+      expect((result as { error: string }).error).toMatch(/prompt or dialog/);
+      expect(s.ptys[0]!.writes).toEqual(['/clear']);
+    });
   });
 
   it('types no Enter when the job turns blocked after /clear is typed and before its Enter', async () => {
