@@ -62,7 +62,7 @@ Still to do:
 | W252 (a background job that ends by itself keeps its own Needs you reasons) | Planned (2026-12-10); `PLAN.md`. From session c56b72c6's investigation |
 | W253 (Report to… says the link is saved, and names the character a lead's name can't have) | Planned (Phil, 2026-12-10, through session d938bec1); `PLAN.md`. Emoji join the allow-list, so a security review at xhigh |
 | W241 (the supervisor finds the session behind a piece of work) | Planned (Phil, 2026-12-09, prioritized); `PLAN.md`. Replaces #390, which named private details; W194, also in #390, was done by W245 |
-| W254 (Clear and continue works when the job waits for your reply) | Planned (Phil, 2026-12-11); `PLAN.md`. A check on `pitwall-test-*` jobs first, then a security review at xhigh |
+| W254 (Clear and continue works when the job waits for your reply) | Built on `w254-clear-blocked`, a draft PR into `main`; spike 025 (a blocked job's reply or dialog) chose the listing plus `state.json`; the live check passed. Next: a security review at xhigh |
 | W255 (a wait on a PR's author ends when they push or reply) | Planned (Phil, 2026-12-11); `PLAN.md`. W243's gap: someone else's PR outside the three searches, and new commits not in the key |
 | W240 (publish pitwall to npm, so `npx @leggetter/pitwall` runs it) | Planned (Phil, 2026-12-08); the lead took it over from session b17dc138 (Phil, 2026-12-09); `PLAN.md` |
 | W227 (the hand-off nudge says continue with fresh context, not start a new session) | Merged into `main` in [#380](https://github.com/leggetter/pitwall/pull/380) (2026-12-01); live on 4518 |
@@ -81,7 +81,7 @@ Still to do:
 
 Start items 1 to 3 together, one builder each in its own worktree: they touch different code (the lead). W254 goes first because every hand-off that ends with a question is refused (Phil, 2026-12-11); W241 next, which Phil prioritized on 2026-12-09; W206 (the terminal) beside them. W252 and W253 start when a slot frees (the lead, 2026-12-11).
 
-1. **W254 (Clear and continue works when the job waits for your reply),** from `main` (`PLAN.md`, W254): `src/server/clearAndContinue.ts` and `web/src/spinOff.ts`, which W241 and W206 don't touch; the check on `pitwall-test-*` jobs first, then the build and a security review at xhigh.
+1. **W254 (Clear and continue works when the job waits for your reply),** built on `w254-clear-blocked`, a draft PR into `main` (`PLAN.md`, W254; spike 025, a blocked job's reply or dialog): next, a security review at xhigh, since it widens when pitwall types into a session, then the lead merges it.
 2. **W241 (the supervisor finds the session behind a piece of work),** from `main` (`PLAN.md`, W241): `src/server/mcpTools.ts` and `src/supervisor/prompt.ts`, which W252 and W206 don't touch; a security review at high; the live check on 4518 after the merge.
 3. **W206 (the Terminal tab reconnects by itself, and the keys that detach it are swallowed),** from `main` (`PLAN.md`, W206; spike 024, why the Terminal tab detaches and what attaching costs), after W252: every 4518 restart detaches the open terminals, so it's felt daily, and it changes `web/src/attach.ts`, `Terminal.tsx` and `src/server/attach.ts`, which nothing queued ahead of it touches. The lead (83f49844) builds it.
 4. **W252 (a background job that ends by itself keeps its own Needs you reasons),** from `main` (`PLAN.md`, W252; `claude stop`'s state checked first), after W249, since both change `src/shared/sessionState.ts`.

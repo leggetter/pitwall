@@ -25,16 +25,23 @@
 // zero-width, bidi or other invisible character (hiddenCharacter(), W163's rule, so the paste's own end
 // marker, which starts with ESC, can't be in it), or is blank or over SPAWN_PROMPT_MAX. The PTY is this
 // server's own, for the job clicked, one at a time, and killed afterwards on every path. It's never
-// opened for a job that has no worker (attaching would restart it) or is working or blocked (the input
-// would go to a turn or a dialog, not the prompt), and the typing stops, without the prompt, at the
-// first thing that isn't as expected.
+// opened for a job that has no worker (attaching would restart it) or is working or at a dialog (the
+// input would go to a turn or the dialog, not the prompt), and the typing stops, without the prompt, at
+// the first thing that isn't as expected.
+//
+// A blocked job is typed into only when it waits on your reply (W254, spike 025): a turn that ended by
+// asking you something, as most hand-offs do. Both must say so, read again before every keystroke group:
+// the listing (blocked, idle, no waitingFor: listingWaitsOnReply()) and the job's state.json, through the
+// jobs adapter (readReplyWait(): 'reply'). A permission prompt or another dialog, a running task, or a
+// file that can't be read refuses. Bracketed paste is no help here: spike 025 saw it on at a dialog too.
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { AgentRow, AgentsSource } from '../index/agents.js';
 import { isRecord } from '../index/guards.js';
-import { isOwnHandoff, typedPromptProblem } from '../shared/handoff.js';
+import { readReplyWait, type ReplyWait } from '../index/jobs.js';
+import { isOwnHandoff, listingWaitsOnReply, typedPromptProblem } from '../shared/handoff.js';
 import {
   clearAndContinuePath,
   continuedPath,
@@ -112,6 +119,8 @@ export interface ClearAndContinueOptions {
   agents: Pick<AgentsSource, 'list'>;
   /** Where the clear is recorded (W167): the same store the listing's diff writes. */
   lineage?: Pick<LineageStore, 'record'>;
+  /** What a blocked job waits on (W254), from its state.json. Default readReplyWait() on Claude Code's jobs folder. */
+  replyWait?: (shortId: string, sessionId: string) => Promise<ReplyWait>;
   timings?: Partial<ClearTimings>;
   /** Tests pass a fake clock and sleep. Defaults: Date.now and setTimeout. */
   now?: () => number;
@@ -129,6 +138,7 @@ export { typedPromptProblem };
 export function createClearAndContinue(options: ClearAndContinueOptions): ClearAndContinue {
   const timings: ClearTimings = { ...CLEAR_TIMINGS, ...options.timings };
   const claudeBin = options.claudeBin ?? 'claude';
+  const replyWait = options.replyWait ?? ((shortId: string, sessionId: string) => readReplyWait(shortId, sessionId));
   const now = options.now ?? Date.now;
   const baseSleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   /** A sleep that ends early on close() and then stops the run. */
@@ -158,10 +168,25 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
   };
 
   /**
+   * Why pitwall won't type into `row` now, or undefined when it may: an allowlist of state done with
+   * status idle, or blocked waiting on its reply (W254), which the job's state.json must confirm. A
+   * missing or unknown state, a turn, a dialog, a running task and a failed job all refuse.
+   */
+  const notTypeable = async (row: AgentRow, shortId: string, sessionId: string): Promise<string | undefined> => {
+    if (row.state === 'done' && row.status === 'idle') return undefined;
+    if (listingWaitsOnReply(row)) {
+      const wait = await replyWait(shortId, sessionId).catch((): ReplyWait => 'unknown');
+      if (wait === 'reply') return undefined;
+      return wait === 'dialog' ? 'The job is waiting for you at a prompt or dialog, not its input box,' : 'The job is waiting for you, but pitwall couldn’t confirm it’s at its input box and not a dialog,';
+    }
+    if (row.state === 'blocked') return row.status === 'busy' ? 'The job is waiting for you but still running a task that could start a turn,' : row.status === 'waiting' ? 'The job is waiting for you at a prompt or dialog, not its input box,' : `The job is waiting for you (${row.status ?? 'no status'}),`;
+    return row.state === 'working' ? 'The job is still working,' : `The job is not idle (${row.state ?? 'no state'}, ${row.status ?? 'no status'}),`;
+  };
+
+  /**
    * The job's row if it is still the idle job pitwall means to type into: the single background row
-   * with this short id, the expected session id, a worker, and exactly state done with status idle
-   * (an allowlist: a missing or unknown state, a turn, a dialog and a failed job all refuse). `typed`
-   * says in the error what has gone in so far.
+   * with this short id, the expected session id, a worker, and notTypeable() says nothing against it.
+   * `typed` says in the error what has gone in so far.
    */
   const idleRow = async (job: ClearJob, sessionId: string, typed: string, before: boolean): Promise<{ row: AgentRow } | { outcome: ClearOutcome }> => {
     const read = await readRow(job);
@@ -172,10 +197,8 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
     const row = read.row;
     if (row.sessionId !== sessionId) return refuse(before ? 'That job has moved on to another session since the card was drawn. Read its new state first.' : 'The job’s session id isn’t the one pitwall expected.');
     if (row.pid === undefined) return refuse('The job has no running process, and attaching to it would restart it.');
-    if (row.state !== 'done' || row.status !== 'idle') {
-      const what = row.state === 'working' ? 'still working' : row.state === 'blocked' ? 'waiting for you' : `not idle (${row.state ?? 'no state'}, ${row.status ?? 'no status'})`;
-      return refuse(`The job is ${what}, so pitwall stopped before the next keystroke.`);
-    }
+    const why = await notTypeable(row, job.shortId, sessionId);
+    if (why !== undefined) return refuse(`${why} so pitwall stopped before the next keystroke.`);
     return { row };
   };
 
@@ -269,8 +292,8 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
           continue;
         }
         misses = 0;
-        // Taken only when idle too: a new id on a job that is working or waiting is read again, not typed into.
-        if (next.row.sessionId !== job.sessionId && next.row.pid !== undefined && next.row.state === 'done' && next.row.status === 'idle') after = next.row;
+        // Taken only when typeable too: a new id on a job that is working or at a dialog is read again, not typed into.
+        if (next.row.sessionId !== job.sessionId && next.row.pid !== undefined && (await notTypeable(next.row, job.shortId, next.row.sessionId)) === undefined) after = next.row;
       }
 
       // 6. The prompt, bracketed, then Enter.

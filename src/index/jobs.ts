@@ -32,6 +32,14 @@
 // live on Claude Code 2.1.316): `--permission-mode <mode>` or `--permission-mode=<mode>` is taken
 // when it's one of Claude Code's mode names, `--dangerously-skip-permissions` reads as
 // bypassPermissions, and anything else is 'unknown', never shown.
+//
+// And, for Clear and continue on a blocked job (W254, spike 025), replyWait(): whether the job's turn
+// ended asking you something, so its input box is what a keystroke reaches, or it is at a dialog.
+// 'reply' only when the file is the session's and says all of: `state` "blocked" (a permission prompt
+// or an AskUserQuestion dialog leaves it "working", inside the turn), `tempo` "blocked", a `needsAsk`
+// object (Claude Code's record of the question the turn ended with), and no `block` (an
+// AskUserQuestion dialog's questions). 'dialog' when `state` is "working" or there is a `block`;
+// anything else, or a file that can't be used, is 'unknown'. Only those field names and values are read.
 
 import { constants } from 'node:fs';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
@@ -88,7 +96,16 @@ export interface JobState {
   ids?: JobSessionIds;
   /** What the file says the job needs, for the session `sessionId`, as parseJobState() reads it. */
   needs(sessionId: string): JobNeeds;
+  /** Whether the job waits on your reply or at a dialog, for the session `sessionId` (W254), as replyWaitOf() reads it. */
+  replyWait?(sessionId: string): ReplyWait;
 }
+
+/**
+ * What a blocked job waits on (W254, spike 025): 'reply' when its turn ended asking you something, so a
+ * keystroke reaches its input box; 'dialog' when it's at a permission prompt or another dialog, where a
+ * keystroke could answer it; 'unknown' when the file can't say. Only 'reply' lets pitwall type.
+ */
+export type ReplyWait = 'reply' | 'dialog' | 'unknown';
 
 /** The longest `needs` line kept, as NeedsYou.text says. */
 export const NEEDS_MAX = 200;
@@ -290,13 +307,40 @@ export function createJobReader(options: JobReaderOptions = {}): JobReader {
   };
 }
 
+/** What a `state.json`'s text says a blocked job waits on, for the session `sessionId` (W254). Pure; never throws. */
+export function parseReplyWait(text: string, sessionId: string): ReplyWait {
+  try {
+    return replyWaitOf(JSON.parse(text), sessionId);
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * What the background job `shortId` waits on, from its `state.json`, read as read() reads, without a
+ * cache, so each keystroke's check sees the file as it is then. Never rejects: unusable is 'unknown'.
+ */
+export async function readReplyWait(shortId: string, sessionId: string, options: Pick<JobReaderOptions, 'jobsDir'> = {}): Promise<ReplyWait> {
+  const text = await readJobFile(options.jobsDir ?? path.join(defaultConfigDir(), 'jobs'), shortId);
+  return text === undefined ? 'unknown' : parseReplyWait(text, sessionId);
+}
+
+/** parseReplyWait() on a parsed file. */
+function replyWaitOf(parsed: unknown, sessionId: string): ReplyWait {
+  if (!isRecord(parsed) || latestSessionIdOf(parsed) !== sessionId) return 'unknown';
+  const hasBlock = parsed.block !== undefined && parsed.block !== null;
+  if (parsed.state === 'working' || hasBlock) return 'dialog';
+  if (parsed.state === 'blocked' && parsed.tempo === 'blocked' && isRecord(parsed.needsAsk)) return 'reply';
+  return 'unknown';
+}
+
 /** A `state.json`'s text, parsed once: its ids, and its needs for one session at a time, kept for the next read. Never throws. */
 export function jobStateOf(text: string): JobState {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { needs: () => UNKNOWN };
+    return { needs: () => UNKNOWN, replyWait: () => 'unknown' };
   }
   const ids = jobSessionIdsOf(parsed);
   let last: { sessionId: string; needs: JobNeeds } | undefined;
@@ -306,6 +350,7 @@ export function jobStateOf(text: string): JobState {
       if (last?.sessionId !== sessionId) last = { sessionId, needs: jobNeedsOf(parsed, sessionId) };
       return last.needs;
     },
+    replyWait: (sessionId) => replyWaitOf(parsed, sessionId),
   };
 }
 
