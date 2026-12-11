@@ -248,6 +248,20 @@ const part: Part = {
       t.expect(await page.evaluate(`document.activeElement?.getAttribute('role') === 'tab'`), 'focus stays on the Terminal tab', await page.evaluate(focused));
     });
 
+    await t.step("with focus in the screen, a drop sends it to the Terminal tab, and keys wait for a click after the reconnect (W206's review, M1)", async () => {
+      await page.click('the screen', SCREEN);
+      await page.settle(100);
+      t.expectEqual(await page.evaluate(shownHint), 'leave', 'the screen has the keyboard');
+      server.clearRecords();
+      server.dropAttaches();
+      await page.waitFor('Reconnecting…', `${attachStatus} === 'reconnecting'`, 2000);
+      t.expect(await page.evaluate(`document.activeElement?.getAttribute('role') === 'tab'`), 'focus went to the Terminal tab', await page.evaluate(focused));
+      await page.waitFor('the reconnect', `${attachStatus} === 'attached'`, 5000);
+      t.expect(await page.evaluate(`document.activeElement?.getAttribute('role') === 'tab'`), 'focus is still on the Terminal tab', await page.evaluate(focused));
+      t.expectEqual(await page.evaluate(shownHint), 'type', 'the type hint says to click or Tab');
+      t.expectEqual(keys(), [], 'nothing typed');
+    });
+
     await t.step('Ctrl+Z and a second Ctrl+C never reach the session; the first Ctrl+C does (W206)', async () => {
       await page.click('the screen', SCREEN);
       await page.settle(100);

@@ -78,6 +78,11 @@ class FakeTerminal implements TerminalHandle {
     this.focused += 1;
     this.screen.focus();
   }
+  /** Whether text is selected, which a test sets. */
+  selection = false;
+  hasSelection() {
+    return this.selection;
+  }
   dispose() {
     this.disposed = true;
     this.container.querySelector('.fake-terminal')?.remove();
@@ -1042,6 +1047,78 @@ describe('SessionView: the terminal reconnects by itself, and the keys that deta
     expect(inputs(second)).toEqual([]);
   });
 
+  /** Drops the attach and lets it reconnect: the new socket, attached. */
+  async function reconnect(fake: ReturnType<typeof fakeSockets>, socket: FakeSocket) {
+    act(() => socket.serverClose(1006));
+    await waitFor(() => expect(fake.sockets.length).toBeGreaterThan(fake.sockets.indexOf(socket) + 1), { timeout: 3000 });
+    const second = fake.last;
+    await ready(second);
+    act(() => second.receive({ type: 'attached' }));
+    return second;
+  }
+  const ENTER = { key: 'Enter', code: 'Enter', keyCode: 13 };
+
+  it('the review (M1): focus in the screen goes to the Terminal tab when it drops, and keys are held after the reconnect until a click', async () => {
+    const { fake, view, socket, terminal } = await attached();
+    act(() => terminal.screen.focus());
+    act(() => socket.serverClose(1006));
+    // Off the screen, to the Terminal tab, as F6 sends it.
+    expect(document.activeElement).toBe(tab(view, 'Terminal'));
+    await waitFor(() => expect(fake.sockets).toHaveLength(2), { timeout: 3000 });
+    const second = fake.last;
+    await ready(second);
+    act(() => second.receive({ type: 'attached' }));
+    // Typed just after the repaint, or an Enter before you've read it: held, never sent.
+    fireEvent.keyDown(terminal.screen, ENTER);
+    fireEvent.keyDown(terminal.screen, { key: 'Enter', shiftKey: true });
+    expect(inputs(second)).toEqual([]);
+    expect(view.querySelector('.attach-type-hint')?.getAttribute('data-shown')).toBe('true');
+    // A press in the screen is the gesture: keys reach the session again.
+    fireEvent.pointerDown(view.querySelector('.attach-terminal')!);
+    fireEvent.keyDown(terminal.screen, ENTER);
+    expect(inputs(second)).toEqual(['\r']);
+  });
+
+  it('the review (M1): focus that came back while it reconnected holds keys too; Tab to the screen after the attach ends the hold', async () => {
+    const { fake, view, socket, terminal } = await attached();
+    act(() => socket.serverClose(1006));
+    // Clicked into the screen before the repaint: not yet a gesture for the new screen.
+    act(() => terminal.screen.focus());
+    await waitFor(() => expect(fake.sockets).toHaveLength(2), { timeout: 3000 });
+    const second = fake.last;
+    await ready(second);
+    act(() => second.receive({ type: 'attached' }));
+    fireEvent.keyDown(terminal.screen, ENTER);
+    expect(inputs(second)).toEqual([]);
+    expect(view.querySelector('.attach-type-hint')?.getAttribute('data-shown')).toBe('true');
+    // Tab away and back, as a keyboard user would.
+    act(() => tab(view, 'Terminal').focus());
+    act(() => terminal.screen.focus());
+    fireEvent.keyDown(terminal.screen, ENTER);
+    expect(inputs(second)).toEqual(['\r']);
+    expect(view.querySelector('.attach-type-hint')?.getAttribute('data-shown')).toBe('false');
+  });
+
+  it('the review (L2): a Ctrl+C to the last attach never swallows the first one after a reconnect', async () => {
+    const { fake, view, socket, terminal } = await attached();
+    fireEvent.keyDown(terminal.screen, { key: 'c', ctrlKey: true });
+    expect(inputs(socket)).toEqual(['\u0003']);
+    const second = await reconnect(fake, socket);
+    fireEvent.pointerDown(view.querySelector('.attach-terminal')!);
+    expect(fireEvent.keyDown(terminal.screen, { key: 'c', ctrlKey: true })).toBe(true);
+    expect(inputs(second)).toEqual(['\u0003']);
+  });
+
+  it('the review (L3): a layout whose letters aren\'t Latin is matched by the physical key; a Latin one by its letter', async () => {
+    const { terminal } = await attached();
+    expect(fireEvent.keyDown(terminal.screen, { key: 'я', code: 'KeyZ', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(terminal.screen, { key: 'с', code: 'KeyC', ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(terminal.screen, { key: 'с', code: 'KeyC', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(terminal.screen, { key: 'в', code: 'KeyD', ctrlKey: true })).toBe(false);
+    // Dvorak's J is where QWERTY's C is: it's Ctrl+J, a new line, never swallowed.
+    expect(fireEvent.keyDown(terminal.screen, { key: 'j', code: 'KeyC', ctrlKey: true })).toBe(true);
+  });
+
   it('Ctrl+Z never reaches the session; the first Ctrl+C or Ctrl+D does, and another within the window is swallowed', async () => {
     const { socket, terminal } = await attached();
     expect(fireEvent.keyDown(terminal.screen, { key: 'z', ctrlKey: true })).toBe(false);
@@ -1079,6 +1156,25 @@ describe('SessionView: the terminal reconnects by itself, and the keys that deta
     expect(fireEvent.keyDown(again.screen, { key: 'a' })).toBe(false);
     expect(again.keys).toEqual([]);
     await waitFor(() => expect(fake.sockets).toHaveLength(3));
+  });
+
+  it('the review (L1): a click that ends a drag-select, or leaves text selected, attaches nothing; a plain click does', async () => {
+    const { fake } = renderAppShell();
+    const view = await openView('demo-worker');
+    const { socket, terminal } = await attach(view, fake);
+    act(() => socket.serverClose(1006));
+    const screenBox = view.querySelector('.attach-terminal')!;
+    fireEvent.pointerDown(screenBox, { clientX: 10, clientY: 10 });
+    fireEvent.click(screenBox, { clientX: 60, clientY: 30 });
+    terminal.selection = true;
+    fireEvent.pointerDown(screenBox, { clientX: 10, clientY: 10 });
+    fireEvent.click(screenBox, { clientX: 10, clientY: 10 });
+    await settle();
+    expect(fake.sockets).toHaveLength(1);
+    terminal.selection = false;
+    fireEvent.pointerDown(screenBox, { clientX: 10, clientY: 10 });
+    fireEvent.click(screenBox, { clientX: 12, clientY: 11 });
+    await waitFor(() => expect(fake.sockets).toHaveLength(2));
   });
 
   it('after a failed exit, a click or a key in the screen attaches nothing', async () => {
