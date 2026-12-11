@@ -72,6 +72,10 @@
 //     POST /api/context-limits          (W246), pitwall's, the config file's and the app's for this run;
 //                                      POST replaces the app's, JSON (else 415), at most 1 KiB (else 413),
 //                                      each value checked, else 400 and nothing changes
+//   GET /api/handoff-mode,              then handoffMode.ts: the hand-off mode (W217), pitwall's, the config
+//     POST /api/handoff-mode,           file's and the app's for this run; POST /api/handoff-mode/thread sets a
+//     POST /api/handoff-mode/thread     listed session's thread's, kept by its first session id. JSON (else 415),
+//                                      at most 1 KiB (else 413), checked, else 400 and nothing changes
 //   /mcp                                outside /api/*, so neither the token nor the apiKey is taken
 //                                      there: Host only, then mcp.ts: no Origin, POST, the running
 //                                      supervisor's own bearer token, JSON, at most 64 KiB. 404 with
@@ -162,6 +166,7 @@ import { DEFAULT_AUTH_TIMEOUT_MS, handleClient, MAX_PAYLOAD_BYTES } from './webs
 import { registerUsage } from './usageRoutes.js';
 import { createWorkStore, registerWork } from './work.js';
 import { createContextLimitStore, registerContextLimits } from './contextLimits.js';
+import { createHandoffModeView, HandoffModeStore, registerHandoffMode } from './handoffMode.js';
 
 export const DEFAULT_PORT = 4517;
 
@@ -349,9 +354,12 @@ export async function startServerWithInternals(
   // Session lineage (W167): each session's `lineage`, the ids of the session it continues and the one that continues it.
   const lineage = options.lineage ?? new LineageStore(options.pitwallHome === undefined ? {} : { home: options.pitwallHome });
   const lineaged = createLineageView(snoozed, lineage);
+  // The hand-off mode (W217): the snapshot's, for all of pitwall, and each session's thread's, over lineage, so a /clear keeps its thread's choice.
+  const handoffModes = options.handoffMode ?? new HandoffModeStore(options.pitwallHome === undefined ? {} : { home: options.pitwallHome });
+  const handed = createHandoffModeView(lineaged, handoffModes, lineage);
   // Leads and workers (W218): each lead's `lead` and each worker's `workerOf`, ids only, over lineage, since a lead keeps its workers through its chain.
   const leads = new LeadStore({ lineage, ...(options.pitwallHome === undefined ? {} : { home: options.pitwallHome }), ...(internals.readDerived === undefined ? {} : { readDerived: internals.readDerived }), ...(internals.readReport === undefined ? {} : { readReport: internals.readReport }) });
-  const led = createLeadsView(lineaged, leads);
+  const led = createLeadsView(handed, leads);
   // Started and dismissed spin-off proposals (W212): each one's `settled`, from a click on any page or a session found with its name and folder.
   const spinOffs = options.spinOffs ?? new SpinOffStore({ ...(options.pitwallHome === undefined ? {} : { home: options.pitwallHome }), predecessorOf: (id) => lineage.linksOf(id).from });
   const spunOff = createSpinOffView(led, spinOffs);
@@ -498,6 +506,11 @@ export async function startServerWithInternals(
     registerMcp(app, mcp);
     registerUsage(app, options.usage);
     registerContextLimits(app, contextLimits);
+    registerHandoffMode(app, {
+      store: handoffModes,
+      lineage,
+      isListed: (id) => snapshots.latest()?.groups.some((group) => group.sessions.some((session) => session.sessionId === id)) ?? false,
+    });
     registerWork(app, work, async (dir) => {
       const checked = await checkDirectory(dir, indexer.latest()?.roots ?? []);
       return checked.ok ? checked.path : undefined;

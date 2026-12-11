@@ -12,7 +12,7 @@
 // A radio group (W42, View preferences) is a role="group" of role="menuitemradio" items, named by
 // its title, which shows above them. Each option has a label and may have one line saying what it
 // does, which describes it; the chosen one is aria-checked, with a check mark. Opening focuses the
-// chosen option, and choosing one closes the menu as any item does, then calls onChange when the
+// chosen option in a menu of choices only, else the first item (W217), and choosing one closes the menu as any item does, then calls onChange when the
 // choice changed. The arrows go through a group's options as through any items.
 //
 // The button's name is its tooltip. A disabled item says why in a tooltip, on hover and when the
@@ -175,8 +175,11 @@ export function MenuButton({ label, icon, entries, buttonRef, onOpenChange, size
       setLimit(onScreen && below < height && top < height ? Math.max(below - GAP - EDGE, MIN_LIMIT) : undefined);
     }
     // Without scrolling: the menu opens where its button already is, in view.
+    // A menu of choices only opens on the chosen one; one with actions too, such as the Session view's with
+    // Hand-off for this thread (W217), on its first item, as before it had a group.
     const list = items();
-    (list.find((item) => item.getAttribute('aria-checked') === 'true') ?? list[0])?.focus({ preventScroll: true });
+    const choicesOnly = entries.every((entry) => !isItem(entry));
+    ((choicesOnly ? list.find((item) => item.getAttribute('aria-checked') === 'true') : undefined) ?? list[0])?.focus({ preventScroll: true });
   }, [open, button]);
 
   // While open, a shortcut can close it (closeMenus).

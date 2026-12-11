@@ -1,0 +1,133 @@
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { IndexSnapshot, SessionSummary } from '../shared/protocol.js';
+import { HANDOFF_THREADS_FILE, HANDOFF_THREADS_MAX, HandoffModeStore, parseHandoffMode, readHandoffThreads } from './handoffMode.js';
+import { LineageStore } from './lineage.js';
+
+const id = (n: number) => `5e66fcb3-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+const A = id(1);
+const B = id(2);
+const C = id(3);
+const OTHER = id(4);
+
+const homes: string[] = [];
+function home(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pitwall-test-handoff-'));
+  homes.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of homes.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A clear from A to B, then from B to C: one thread, three session ids. */
+function clears(): LineageStore {
+  const lineage = new LineageStore();
+  lineage.record({ from: A, to: B, how: 'clear' });
+  lineage.record({ from: B, to: C, how: 'clear' });
+  return lineage;
+}
+
+describe('parseHandoffMode (W217)', () => {
+  it('takes ask, auto or off, and refuses anything else without quoting it', () => {
+    const fail = (key: string, message: string): never => {
+      throw new Error(`${key} ${message}`);
+    };
+    for (const mode of ['ask', 'auto', 'off'] as const) expect(parseHandoffMode(mode, 'handoffMode', fail)).toBe(mode);
+    for (const bad of ['Ask', 'on', '', 1, null, {}]) expect(() => parseHandoffMode(bad, 'handoffMode', fail)).toThrow('handoffMode must be one of "ask", "auto", "off"');
+  });
+});
+
+describe('HandoffModeStore (W217)', () => {
+  it("layers pitwall's default, the config file's and the override, and tells subscribers only on a change", () => {
+    const store = new HandoffModeStore({ config: 'off' });
+    let heard = 0;
+    store.subscribe(() => (heard += 1));
+    expect(store.mode()).toBe('off');
+    expect(new HandoffModeStore().mode()).toBe('ask');
+    expect(store.update({ override: 'auto' })).toMatchObject({ ok: true, settings: { builtIn: 'ask', config: 'off', override: 'auto', effective: 'auto' } });
+    expect(store.update({ override: 'auto' }).ok).toBe(true);
+    expect(heard).toBe(1);
+    expect(store.update({ override: 'sometimes' }).ok).toBe(false);
+    expect(store.update({ override: null })).toMatchObject({ ok: true, settings: { effective: 'off' } });
+    expect(heard).toBe(2);
+  });
+
+  it("keeps a thread's choice by its first session id and finds it from any session after a /clear", () => {
+    const lineage = clears();
+    const store = new HandoffModeStore({ config: 'ask' });
+    expect(store.threadOf(C, lineage)).toBe(A);
+    expect(store.setThread(C, 'auto', lineage)).toEqual({ thread: A, mode: 'auto', effective: 'auto' });
+    for (const session of [A, B, C]) expect(store.effective(session, lineage)).toBe('auto');
+    expect(store.effective(OTHER, lineage)).toBe('ask');
+    // A later clear carries it on.
+    lineage.record({ from: C, to: OTHER, how: 'clear' });
+    expect(store.effective(OTHER, lineage)).toBe('auto');
+    // Cleared from any session of the thread, it's gone for all.
+    expect(store.setThread(B, null, lineage)).toEqual({ thread: A, effective: 'ask' });
+    for (const session of [A, B, C, OTHER]) expect(store.threadMode(session, lineage)).toBeUndefined();
+  });
+
+  it('finds a choice kept by a session that now has a predecessor, and moves it to the root when set again', () => {
+    const dir = home();
+    const store = new HandoffModeStore({ home: dir });
+    store.setThread(B, 'off', undefined);
+    const lineage = clears();
+    expect(store.effective(C, lineage)).toBe('off');
+    store.setThread(C, 'auto', lineage);
+    const file = JSON.parse(readFileSync(join(dir, HANDOFF_THREADS_FILE), 'utf8')) as { threads: Record<string, unknown> };
+    expect(Object.keys(file.threads)).toEqual([A]);
+  });
+
+  it('writes its file 0600 with ids, modes and times only, and reads it back across a restart', () => {
+    const dir = home();
+    let now = 1_000;
+    const store = new HandoffModeStore({ home: dir, now: () => now++ });
+    store.setThread(A, 'auto', undefined);
+    const file = join(dir, HANDOFF_THREADS_FILE);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ v: 1, threads: { [A]: { mode: 'auto', at: 1_000 } } });
+    expect(new HandoffModeStore({ home: dir }).threadMode(A, undefined)).toBe('auto');
+  });
+
+  it(`keeps at most ${HANDOFF_THREADS_MAX} threads, the oldest choice going first`, () => {
+    const dir = home();
+    let now = 0;
+    const store = new HandoffModeStore({ home: dir, now: () => now++ });
+    for (let n = 1; n <= HANDOFF_THREADS_MAX + 2; n += 1) store.setThread(id(n), 'off', undefined);
+    const threads = readHandoffThreads(join(dir, HANDOFF_THREADS_FILE));
+    expect(threads.size).toBe(HANDOFF_THREADS_MAX);
+    expect(threads.has(id(1))).toBe(false);
+    expect(threads.has(id(2))).toBe(false);
+    expect(threads.has(id(HANDOFF_THREADS_MAX + 2))).toBe(true);
+  });
+
+  it("reads a file that's too large, group- or world-writable, or holds bad entries as untrusted", () => {
+    const dir = home();
+    const file = join(dir, HANDOFF_THREADS_FILE);
+    writeFileSync(file, JSON.stringify({ v: 1, threads: { [A]: { mode: 'auto', at: 1 }, 'not-an-id': { mode: 'off', at: 1 }, [B]: { mode: 'yes', at: 1 }, [C]: { mode: 'off' } } }), { mode: 0o600 });
+    expect([...readHandoffThreads(file).keys()]).toEqual([A]);
+    chmodSync(file, 0o622);
+    expect(readHandoffThreads(file).size).toBe(0);
+    writeFileSync(join(dir, 'big.json'), `{"v":1,"threads":{},"pad":"${'x'.repeat(200 * 1024)}"}`, { mode: 0o600 });
+    expect(readHandoffThreads(join(dir, 'big.json')).size).toBe(0);
+    expect(readHandoffThreads(join(dir, 'missing.json')).size).toBe(0);
+  });
+
+  it("decorates the snapshot with all of pitwall's mode, and a session only when it isn't ask with no choice of its own", () => {
+    const lineage = clears();
+    const store = new HandoffModeStore();
+    const session = (sessionId: string) => ({ sessionId }) as SessionSummary;
+    const snapshot = { groups: [{ sessions: [session(C), session(OTHER)] }] } as unknown as IndexSnapshot;
+    expect(store.decorate(snapshot, lineage)).toBe(snapshot);
+    store.setThread(C, 'auto', lineage);
+    let view = store.decorate(snapshot, lineage);
+    expect(view.handoffMode).toBe('ask');
+    expect(view.groups[0]!.sessions.map((s) => s.handoffMode)).toEqual([{ effective: 'auto', thread: 'auto' }, undefined]);
+    store.update({ override: 'off' });
+    view = store.decorate(snapshot, lineage);
+    expect(view.groups[0]!.sessions.map((s) => s.handoffMode)).toEqual([{ effective: 'auto', thread: 'auto' }, { effective: 'off' }]);
+  });
+});

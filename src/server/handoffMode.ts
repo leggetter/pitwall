@@ -1,0 +1,341 @@
+// The hand-off mode (W217): what pitwall does once a session has handed off. `ask` (option B, the
+// default) offers the Terminal tab's Clear context and resume; `auto` (option A) will run Clear and
+// continue with no click, and until it's built behaves as `ask`; `off` leaves the session's hand-off
+// card only. Phil, 2026-12-01: set for all of pitwall, and overridden per conversation thread.
+//
+//   "handoffMode": "ask"
+//
+// All of pitwall's: pitwall's own default, HANDOFF_MODE_DEFAULT; the config file's `handoffMode` (D24);
+// and the app's override from Preferences, which the server keeps for its run, as W246's context limits.
+//
+// One thread's: a choice kept by the thread's first session id, found by walking the session's lineage
+// back (W167), so a /clear, which gives the job a new session id, keeps it. Kept across restarts in
+//
+//   $PITWALL_HOME/handoff-modes.json, 0600: { "v": 1, "threads": { "<session id>": { "mode", "at" } } }
+//
+// Session ids, a mode and a time only. At most HANDOFF_THREADS_MAX threads, the oldest choice going
+// first; a file over HANDOFF_THREADS_MAX_BYTES, not ours, or not 0600-safe is read as empty, and each
+// entry is checked again when it's read. Written by a new file and a rename. Fails soft: a failed write
+// keeps the choice in memory for this run.
+//
+//   GET  HANDOFF_MODE_PATH     HandoffModeSettings
+//   POST HANDOFF_MODE_PATH     a HandoffModeUpdate; answers HandoffModeSettings, or 400 { error }
+//   POST HANDOFF_THREAD_PATH   a HandoffThreadUpdate for a listed session; answers HandoffThreadSettings, or 400 or 404 { error }
+//
+// All under /api/*, so the server's checks come first (server.ts): Host, then Origin, then the token or
+// the apiKey, and for POST, the apiKey and an Origin.
+//
+// Lineage lines pitwall inferred (backfill(), from a job's files) count in the walk. A
+// session that can write its job's state.json could so claim another thread's choice: harmless while
+// `auto` does nothing, and a question for option A's security review.
+import { randomBytes } from 'node:crypto';
+import { closeSync, constants, fstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { Context, Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { isRecord } from '../index/guards.js';
+import { isSessionUuid } from '../index/transcripts.js';
+import {
+  HANDOFF_MODE_DEFAULT,
+  HANDOFF_MODE_PATH,
+  HANDOFF_MODES,
+  HANDOFF_THREAD_PATH,
+  isHandoffMode,
+  type HandoffMode,
+  type HandoffModeSettings,
+  type HandoffThreadSettings,
+  type IndexSnapshot,
+} from '../shared/protocol.js';
+import { ensureLaunchDir } from './launch.js';
+import type { LineageStore } from './lineage.js';
+import { createDecoratedView } from './snapshotRecaps.js';
+import type { SnapshotView } from './snapshotLinks.js';
+
+export const HANDOFF_THREADS_FILE = 'handoff-modes.json';
+/** The most threads with a choice of their own; past it the oldest choice goes. */
+export const HANDOFF_THREADS_MAX = 500;
+/** A file larger than this isn't read: 500 entries take about 50 KiB. */
+export const HANDOFF_THREADS_MAX_BYTES = 128 * 1024;
+
+const MODE_PROBLEM = `must be one of ${HANDOFF_MODES.map((mode) => JSON.stringify(mode)).join(', ')}`;
+
+/** Checks `handoffMode` from the config file. `fail` throws, naming the key. Never quotes the value (D24). */
+export function parseHandoffMode(value: unknown, key: string, fail: (key: string, message: string) => never): HandoffMode {
+  return isHandoffMode(value) ? value : fail(key, MODE_PROBLEM);
+}
+
+interface ThreadChoice {
+  mode: HandoffMode;
+  at: number;
+}
+
+/** The choices in `file`, newest HANDOFF_THREADS_MAX, or none when it's missing, too large, not ours or not valid. */
+export function readHandoffThreads(file: string): Map<string, ThreadChoice> {
+  const threads = new Map<string, ThreadChoice>();
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    const uid = process.getuid?.();
+    if (!stat.isFile() || (uid !== undefined && stat.uid !== uid) || (stat.mode & 0o022) !== 0 || stat.size > HANDOFF_THREADS_MAX_BYTES) return threads;
+    const buffer = Buffer.alloc(stat.size);
+    let read = 0;
+    while (read < buffer.length) {
+      const count = readSync(fd, buffer, read, buffer.length - read, read);
+      if (count === 0) break;
+      read += count;
+    }
+    const body: unknown = JSON.parse(buffer.subarray(0, read).toString('utf8'));
+    if (!isRecord(body) || body.v !== 1 || !isRecord(body.threads)) return threads;
+    const entries: [string, ThreadChoice][] = [];
+    for (const [id, entry] of Object.entries(body.threads)) {
+      if (!isSessionUuid(id) || !isRecord(entry) || !isHandoffMode(entry.mode) || typeof entry.at !== 'number' || !Number.isFinite(entry.at)) continue;
+      entries.push([id, { mode: entry.mode, at: entry.at }]);
+    }
+    entries.sort((a, b) => a[1].at - b[1].at);
+    for (const [id, choice] of entries.slice(-HANDOFF_THREADS_MAX)) threads.set(id, choice);
+  } catch {
+    // Missing, unreadable or not JSON: no choices.
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  return threads;
+}
+
+export interface HandoffModeStoreOptions {
+  /** The config file's `handoffMode`, checked (LoadedConfig.handoffMode). */
+  config?: HandoffMode;
+  /** The config file's path, when one was read. */
+  configFile?: string;
+  /** pitwall's home. Without one, thread choices are held in memory only. */
+  home?: string;
+  now?: () => number;
+}
+
+export type HandoffUpdateResult<T> = { ok: true; settings: T } | { ok: false; error: string };
+
+export class HandoffModeStore {
+  readonly #config: HandoffMode | undefined;
+  readonly #configFile: string | undefined;
+  readonly #home: string | undefined;
+  readonly #file: string | undefined;
+  readonly #now: () => number;
+  #override: HandoffMode | undefined;
+  readonly #threads: Map<string, ThreadChoice>;
+  readonly #listeners = new Set<() => void>();
+  #version = 0;
+
+  constructor(options: HandoffModeStoreOptions = {}) {
+    this.#config = options.config;
+    this.#configFile = options.configFile;
+    this.#home = options.home === undefined ? undefined : path.resolve(options.home);
+    this.#file = this.#home === undefined ? undefined : path.join(this.#home, HANDOFF_THREADS_FILE);
+    this.#now = options.now ?? Date.now;
+    this.#threads = this.#file === undefined ? new Map() : readHandoffThreads(this.#file);
+  }
+
+  /** All of pitwall's: the override, else the config file's, else `ask`. */
+  mode(): HandoffMode {
+    return this.#override ?? this.#config ?? HANDOFF_MODE_DEFAULT;
+  }
+
+  settings(): HandoffModeSettings {
+    return {
+      builtIn: HANDOFF_MODE_DEFAULT,
+      ...(this.#config === undefined ? {} : { config: this.#config }),
+      ...(this.#override === undefined ? {} : { override: this.#override }),
+      effective: this.mode(),
+      ...(this.#configFile === undefined ? {} : { configFile: this.#configFile }),
+    };
+  }
+
+  /** Replaces the override with `body`'s, a HandoffModeUpdate, once it passes the check. */
+  update(body: unknown): HandoffUpdateResult<HandoffModeSettings> {
+    if (!isRecord(body) || !Object.hasOwn(body, 'override') || Object.keys(body).length !== 1) return { ok: false, error: 'The body must be { "override": "ask" | "auto" | "off" | null }.' };
+    const next = body.override;
+    if (next !== null && !isHandoffMode(next)) return { ok: false, error: `"override" ${MODE_PROBLEM}, or null.` };
+    const before = this.mode();
+    this.#override = next ?? undefined;
+    if (this.mode() !== before) this.#changed();
+    return { ok: true, settings: this.settings() };
+  }
+
+  /** The thread `sessionId` belongs to: its first session id, by `lineage`'s chain back. */
+  threadOf(sessionId: string, lineage: Pick<LineageStore, 'chain'> | undefined): string {
+    return this.#chainBack(sessionId, lineage).at(-1) ?? sessionId;
+  }
+
+  /** The choice of `sessionId`'s thread: the nearest one walking back, the session itself first. */
+  threadMode(sessionId: string, lineage: Pick<LineageStore, 'chain'> | undefined): HandoffMode | undefined {
+    if (this.#threads.size === 0) return undefined;
+    for (const id of this.#chainBack(sessionId, lineage)) {
+      const choice = this.#threads.get(id);
+      if (choice !== undefined) return choice.mode;
+    }
+    return undefined;
+  }
+
+  /** What applies to `sessionId`: its thread's choice, else all of pitwall's. */
+  effective(sessionId: string, lineage: Pick<LineageStore, 'chain'> | undefined): HandoffMode {
+    return this.threadMode(sessionId, lineage) ?? this.mode();
+  }
+
+  /**
+   * Sets `sessionId`'s thread's choice, kept by the thread's first session id, or clears it with `null`.
+   * Any choice kept by another session of the same chain goes, so a thread has one.
+   */
+  setThread(sessionId: string, mode: HandoffMode | null, lineage: Pick<LineageStore, 'chain'> | undefined): HandoffThreadSettings {
+    const chain = this.#chainBack(sessionId, lineage);
+    const thread = chain.at(-1) ?? sessionId;
+    let changed = false;
+    for (const id of chain) if (this.#threads.delete(id)) changed = true;
+    if (mode !== null) {
+      this.#threads.set(thread, { mode, at: this.#now() });
+      changed = true;
+      while (this.#threads.size > HANDOFF_THREADS_MAX) {
+        let oldest: string | undefined;
+        let at = Infinity;
+        for (const [id, choice] of this.#threads) if (choice.at < at) [oldest, at] = [id, choice.at];
+        if (oldest === undefined) break;
+        this.#threads.delete(oldest);
+      }
+    }
+    if (changed) {
+      this.#write();
+      this.#changed();
+    }
+    return { thread, ...(mode === null ? {} : { mode }), effective: mode ?? this.mode() };
+  }
+
+  /** `snapshot` with `handoffMode`, all of pitwall's, and each session's that isn't `ask` with no choice of its own; itself when all is `ask`. */
+  decorate(snapshot: IndexSnapshot, lineage: Pick<LineageStore, 'chain'> | undefined): IndexSnapshot {
+    const global = this.mode();
+    let any = false;
+    const groups = snapshot.groups.map((group) => {
+      let changed = false;
+      const sessions = group.sessions.map((session) => {
+        const thread = this.threadMode(session.sessionId, lineage);
+        const effective = thread ?? global;
+        if (thread === undefined && effective === HANDOFF_MODE_DEFAULT) return session;
+        changed = true;
+        return { ...session, handoffMode: { effective, ...(thread === undefined ? {} : { thread }) } };
+      });
+      if (!changed) return group;
+      any = true;
+      return { ...group, sessions };
+    });
+    // Left as it is when nothing applies but pitwall's own `ask`, as before W217.
+    if (!any && global === HANDOFF_MODE_DEFAULT) return snapshot;
+    return { ...snapshot, groups: any ? groups : snapshot.groups, handoffMode: global };
+  }
+
+  version(): number {
+    return this.#version;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /** The session itself, then each it continues, nearest first. */
+  #chainBack(sessionId: string, lineage: Pick<LineageStore, 'chain'> | undefined): string[] {
+    const ids = [sessionId];
+    if (lineage === undefined) return ids;
+    for (const link of lineage.chain(sessionId).back) ids.push(link.from);
+    return ids;
+  }
+
+  #changed(): void {
+    this.#version += 1;
+    for (const listener of [...this.#listeners]) {
+      try {
+        listener();
+      } catch {
+        // One listener's failure never stops another.
+      }
+    }
+  }
+
+  #write(): void {
+    if (this.#file === undefined || this.#home === undefined) return;
+    const threads: Record<string, ThreadChoice> = {};
+    for (const [id, choice] of this.#threads) threads[id] = choice;
+    const temporary = `${this.#file}.${randomBytes(6).toString('hex')}.tmp`;
+    try {
+      ensureLaunchDir(this.#home);
+      writeFileSync(temporary, `${JSON.stringify({ v: 1, threads })}\n`, { mode: 0o600, flag: 'wx' });
+      renameSync(temporary, this.#file);
+    } catch {
+      try {
+        unlinkSync(temporary);
+      } catch {
+        // Never written.
+      }
+    }
+  }
+}
+
+/** `source`'s snapshots with the hand-off mode, all of pitwall's and each session's. Over lineage, so a /clear finds its thread's choice. */
+export function createHandoffModeView(source: Pick<SnapshotView, 'latest' | 'subscribe'>, store: HandoffModeStore, lineage: LineageStore): SnapshotView {
+  return createDecoratedView(source, {
+    decorate: (snapshot) => store.decorate(snapshot, lineage),
+    // Both only go up, so their sum changes whenever either does.
+    version: () => store.version() + lineage.version(),
+    subscribe: (listener) => {
+      const offStore = store.subscribe(listener);
+      const offLineage = lineage.subscribe(listener);
+      return () => {
+        offStore();
+        offLineage();
+      };
+    },
+  });
+}
+
+/** The longest POST body: a mode and a session id fit well under 1 KiB. */
+const MAX_BODY_BYTES = 1024;
+
+export interface HandoffModeRouteOptions {
+  store: HandoffModeStore;
+  lineage: LineageStore | undefined;
+  /** True for a session pitwall lists now. */
+  isListed: (sessionId: string) => boolean;
+}
+
+/** GET and POST HANDOFF_MODE_PATH, and POST HANDOFF_THREAD_PATH. Call it after the /api/* checks. */
+export function registerHandoffMode(app: Hono, { store, lineage, isListed }: HandoffModeRouteOptions): void {
+  const limit = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: 'The request is too large.' }, 413) });
+  const readBody = async (c: Context): Promise<{ ok: true; body: unknown } | { ok: false; status: 400 | 415; error: string }> => {
+    if (!/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? '')) return { ok: false, status: 415, error: 'Send the request as application/json.' };
+    try {
+      return { ok: true, body: await c.req.json() };
+    } catch {
+      return { ok: false, status: 400, error: "The body isn't valid JSON." };
+    }
+  };
+  app.get(HANDOFF_MODE_PATH, (c) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json(store.settings());
+  });
+  app.post(HANDOFF_MODE_PATH, limit, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const result = store.update(read.body);
+    return result.ok ? c.json(result.settings) : c.json({ error: result.error }, 400);
+  });
+  app.post(HANDOFF_THREAD_PATH, limit, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const body = read.body;
+    if (!isRecord(body) || typeof body.sessionId !== 'string' || !Object.hasOwn(body, 'mode') || Object.keys(body).length !== 2) {
+      return c.json({ error: 'The body must be { "sessionId": "<id>", "mode": "ask" | "auto" | "off" | null }.' }, 400);
+    }
+    if (body.mode !== null && !isHandoffMode(body.mode)) return c.json({ error: `"mode" ${MODE_PROBLEM}, or null.` }, 400);
+    if (!isSessionUuid(body.sessionId)) return c.json({ error: "That isn't a session id." }, 400);
+    if (!isListed(body.sessionId)) return c.json({ error: "That session isn't in pitwall's list." }, 404);
+    return c.json(store.setThread(body.sessionId, body.mode, lineage));
+  });
+}

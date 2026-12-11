@@ -2,6 +2,7 @@
 // with a fake command runner, so no test ever runs `claude`. Made-up sessions
 // only.
 import { createContextLimitStore, type ContextLimitStore } from './contextLimits.js';
+import { HandoffModeStore } from './handoffMode.js';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
@@ -19,6 +20,8 @@ import {
   stopPath,
   WORK_PATH,
   CONTEXT_LIMITS_PATH,
+  HANDOFF_MODE_PATH,
+  HANDOFF_THREAD_PATH,
   WS_PATH,
   type IndexSnapshot,
   type ServerMessage,
@@ -1975,6 +1978,66 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
       expect((await get(port, CONTEXT_LIMITS_PATH, {})).status).toBe(401);
       expect((await get(port, CONTEXT_LIMITS_PATH, { authorization: `Bearer ${TOKEN}` })).status).toBe(200);
       expect((await get(port, CONTEXT_LIMITS_PATH, { authorization: `Bearer ${TOKEN}`, origin: 'http://evil.example' })).status).toBe(403);
+    });
+  });
+
+  describe('the hand-off mode (W217)', () => {
+    async function startModes(modes: HandoffModeStore) {
+      const server = await startServerWithInternals({ indexer: fakeIndexer(), token: TOKEN, webRoot, port: 0, work: configured(), handoffMode: modes }, { actions: { pluginDir: false, run: fakeRunner(backgrounded()), env: {}, agents: fakeAgents() } });
+      running.push(server);
+      return { server, apiKey: await apiKeyOf(server.port), run: fakeRunner(backgrounded()) };
+    }
+
+    it("GET answers each layer; POST sets or clears the override and refuses a bad one; a thread's is set only for a listed session", async () => {
+      const modes = new HandoffModeStore({ config: 'off', configFile: '/home/example/.pitwall/config.json' });
+      const started = await startModes(modes);
+      const port = started.server.port;
+      const read = await get(port, HANDOFF_MODE_PATH, { authorization: `Bearer ${started.apiKey}`, origin: origin(port) });
+      expect(read.status).toBe(200);
+      expect(read.headers['cache-control']).toBe('no-store');
+      expect(read.json).toEqual({ builtIn: 'ask', config: 'off', effective: 'off', configFile: '/home/example/.pitwall/config.json' });
+      const write = await postAsPage(started, HANDOFF_MODE_PATH, { override: 'auto' });
+      expect(write.status).toBe(200);
+      expect(write.json).toMatchObject({ override: 'auto', effective: 'auto' });
+      for (const body of [{ override: 'yes' }, { override: 1 }, { mode: 'ask' }, { override: 'ask', extra: 1 }, []]) {
+        expect((await postAsPage(started, HANDOFF_MODE_PATH, body)).status, JSON.stringify(body)).toBe(400);
+      }
+      expect(modes.mode()).toBe('auto');
+      expect((await postAsPage(started, HANDOFF_MODE_PATH, { override: null })).json).toMatchObject({ effective: 'off' });
+      expect(modes.settings().override).toBeUndefined();
+
+      const thread = await postAsPage(started, HANDOFF_THREAD_PATH, { sessionId: BG_ID, mode: 'auto' });
+      expect(thread.status).toBe(200);
+      expect(thread.json).toEqual({ thread: BG_ID, mode: 'auto', effective: 'auto' });
+      expect(modes.threadMode(BG_ID, undefined)).toBe('auto');
+      expect((await postAsPage(started, HANDOFF_THREAD_PATH, { sessionId: '5e66fcb3-0000-4000-8000-0000000009ff', mode: 'off' })).status).toBe(404);
+      for (const body of [{ sessionId: 'not-an-id', mode: 'off' }, { sessionId: BG_ID, mode: 'on' }, { sessionId: BG_ID }, { sessionId: BG_ID, mode: 'off', more: 1 }]) {
+        expect((await postAsPage(started, HANDOFF_THREAD_PATH, body)).status, JSON.stringify(body)).toBe(400);
+      }
+      expect((await postAsPage(started, HANDOFF_THREAD_PATH, { sessionId: BG_ID, mode: null })).json).toEqual({ thread: BG_ID, effective: 'off' });
+    });
+
+    it("POST needs the apiKey, this server's Origin and Host, and JSON; GET the token or the apiKey", async () => {
+      const started = await startModes(new HandoffModeStore());
+      const port = started.server.port;
+      const json = { 'content-type': 'application/json' };
+      for (const [path, payload] of [[HANDOFF_MODE_PATH, { override: 'off' }], [HANDOFF_THREAD_PATH, { sessionId: BG_ID, mode: 'off' }]] as const) {
+        const body = JSON.stringify(payload);
+        expect((await post(port, path, body, { ...json, authorization: `Bearer ${TOKEN}`, origin: origin(port) })).status).toBe(403);
+        for (const value of [undefined, 'http://evil.example', `http://localhost:${port}`]) {
+          const headers: Record<string, string> = { ...json, authorization: `Bearer ${started.apiKey}` };
+          if (value !== undefined) headers.origin = value;
+          expect((await post(port, path, body, headers)).status, String(value)).toBe(403);
+        }
+        expect((await post(port, path, body, { ...json, origin: origin(port) })).status).toBe(401);
+        expect((await post(port, path, body, { ...json, authorization: `Bearer ${started.apiKey}`, origin: origin(port), host: `localhost:${port}` })).status).toBe(403);
+        expect((await post(port, path, body, { authorization: `Bearer ${started.apiKey}`, origin: origin(port), 'content-type': 'text/plain' })).status).toBe(415);
+        expect((await post(port, path, JSON.stringify({ override: 'x'.repeat(2048) }), { ...json, authorization: `Bearer ${started.apiKey}`, origin: origin(port) })).status).toBe(413);
+      }
+      expect((await get(port, HANDOFF_MODE_PATH, {})).status).toBe(401);
+      expect((await get(port, HANDOFF_MODE_PATH, { authorization: `Bearer ${TOKEN}` })).status).toBe(200);
+      expect((await get(port, HANDOFF_MODE_PATH, { authorization: `Bearer ${TOKEN}`, origin: 'http://evil.example' })).status).toBe(403);
+      expect((await get(port, HANDOFF_MODE_PATH, { authorization: `Bearer ${TOKEN}`, host: `localhost:${port}` })).status).toBe(403);
     });
   });
 });

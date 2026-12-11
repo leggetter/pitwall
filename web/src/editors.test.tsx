@@ -202,7 +202,8 @@ async function openView(name: string): Promise<HTMLElement> {
 function openMenu(view: HTMLElement): string[] {
   if (!within(view).queryByRole('menu')) fireEvent.click(within(view).getByRole('button', { name: 'Session actions' }));
   const menu = within(view).getByRole('menu', { name: 'Session actions' });
-  return [...menu.children].map((child) => (child.getAttribute('role') === 'separator' ? '—' : (child.textContent ?? '')));
+  // A radio group, such as Hand-off for this thread (W217), by its name.
+  return [...menu.children].map((child) => (child.getAttribute('role') === 'separator' ? '—' : child.getAttribute('role') === 'group' ? `[${child.getAttribute('aria-label') ?? ''}]` : (child.textContent ?? '')));
 }
 
 function choose(view: HTMLElement, label: string) {
@@ -219,19 +220,19 @@ describe('the actions menu', () => {
   it('has Open in VS Code and Open in Cursor after the copies, with two editors found', async () => {
     renderAppShell([VSCODE, CURSOR]);
     const view = await openView('pitwall-test-bg');
-    expect(openMenu(view)).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', 'Open in VS Code', 'Open in Cursor', '—', 'Stop session', 'Remove session']);
+    expect(openMenu(view)).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', '[Hand-off for this thread]', '—', 'Open in VS Code', 'Open in Cursor', '—', 'Stop session', 'Remove session']);
   });
 
   it('has the one found, with one', async () => {
     renderAppShell([CURSOR]);
     const view = await openView('pitwall-test-bg');
-    expect(openMenu(view)).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', 'Open in Cursor', '—', 'Stop session', 'Remove session']);
+    expect(openMenu(view)).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', '[Hand-off for this thread]', '—', 'Open in Cursor', '—', 'Stop session', 'Remove session']);
   });
 
   it('has neither, and no separator for them, with none found', async () => {
     renderAppShell([]);
     const view = await openView('pitwall-test-bg');
-    expect(openMenu(view)).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', 'Stop session', 'Remove session']);
+    expect(openMenu(view)).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', '[Hand-off for this thread]', '—', 'Stop session', 'Remove session']);
   });
 
   it('has them for an interactive session', async () => {
@@ -248,7 +249,7 @@ describe('the actions menu', () => {
   it("doesn't have them when the session's directory has gone", async () => {
     renderAppShell([VSCODE, CURSOR]);
     const menu = openMenu(await openView('pitwall-test-gone'));
-    expect(menu).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', 'Stop session', 'Remove session']);
+    expect(menu).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', '[Hand-off for this thread]', '—', 'Stop session', 'Remove session']);
   });
 
   it("doesn't have them once it's no longer listed", async () => {

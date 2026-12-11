@@ -64,6 +64,7 @@ type Static = typeof import('../../src/server/static.js');
 type Protocol = typeof import('../../src/shared/protocol.js');
 type Work = typeof import('../../src/server/work.js');
 type ContextLimitsModule = typeof import('../../src/server/contextLimits.js');
+type HandoffModeModule = typeof import('../../src/server/handoffMode.js');
 type ClaudeDefaultsModule = typeof import('../../src/server/claudeDefaults.js');
 type LinkCodesModule = typeof import('../../src/server/linkCodes.js');
 type TrustModule = typeof import('../../src/server/trust.js');
@@ -78,6 +79,8 @@ export interface Built {
   work: Work;
   /** The context limits' store and checks (W246), so the fake server answers CONTEXT_LIMITS_PATH as the real one. */
   contextLimits: ContextLimitsModule;
+  /** The hand-off mode's store and checks (W217), so the fake server answers HANDOFF_MODE_PATH and HANDOFF_THREAD_PATH as the real one. */
+  handoffMode: HandoffModeModule;
   /** Claude Code's defaults (W122), worked out from made-up settings files, never this machine's. */
   claudeDefaults: ClaudeDefaultsModule;
   /** The one-time codes for a pitwall link opened in a new tab (W175), so the fake issues and redeems them as the real server does. */
@@ -91,7 +94,7 @@ export interface Built {
 /** Imports the modules the fake server uses from a server build, such as dist. */
 export async function importBuilt(dist: string): Promise<Built> {
   const load = (path: string) => import(pathToFileURL(join(dist, path)).href);
-  const [security, staticFiles, protocol, work, claudeDefaults, linkCodes, trust, contextLimits, leadBrief] = await Promise.all([
+  const [security, staticFiles, protocol, work, claudeDefaults, linkCodes, trust, contextLimits, leadBrief, handoffMode] = await Promise.all([
     load('server/security.js'),
     load('server/static.js'),
     load('shared/protocol.js'),
@@ -101,8 +104,9 @@ export async function importBuilt(dist: string): Promise<Built> {
     load('server/trust.js'),
     load('server/contextLimits.js'),
     load('server/leadBrief.js'),
+    load('server/handoffMode.js'),
   ]);
-  return { security: security as Security, static: staticFiles as Static, protocol: protocol as Protocol, work: work as Work, contextLimits: contextLimits as ContextLimitsModule, claudeDefaults: claudeDefaults as ClaudeDefaultsModule, linkCodes: linkCodes as LinkCodesModule, trust: trust as TrustModule, leadBrief: leadBrief as LeadBriefModule };
+  return { security: security as Security, static: staticFiles as Static, protocol: protocol as Protocol, work: work as Work, contextLimits: contextLimits as ContextLimitsModule, handoffMode: handoffMode as HandoffModeModule, claudeDefaults: claudeDefaults as ClaudeDefaultsModule, linkCodes: linkCodes as LinkCodesModule, trust: trust as TrustModule, leadBrief: leadBrief as LeadBriefModule };
 }
 
 export interface Records {
@@ -131,6 +135,8 @@ export interface Records {
   workPosts: Array<{ overrides: unknown; status: number }>;
   /** Each POST of CONTEXT_LIMITS_PATH (W246): the overrides sent, and the status they got. */
   contextLimitPosts: Array<{ overrides: unknown; status: number }>;
+  /** Each POST of HANDOFF_MODE_PATH or HANDOFF_THREAD_PATH (W217): the path, the body sent, and the status it got. */
+  handoffModePosts: Array<{ path: string; body: unknown; status: number }>;
   /**
    * Each upload to ATTACHMENTS_PATH (W82), in the order they were answered: its name, type and size,
    * the status it got, and its id when kept. `aborted` is one the page gave up on before its answer.
@@ -197,6 +203,7 @@ const emptyRecords = (): Records => ({
   spawns: [],
   workPosts: [],
   contextLimitPosts: [],
+  handoffModePosts: [],
   relays: [],
   flags: [],
   prDismissals: [],
@@ -377,8 +384,10 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
   // The context limits (W246): a made-up config file's sub-agent limit, 300K; the hand-off limit pitwall's own.
   const madeUpLimits = () => built.contextLimits.createContextLimitStore({ config: { subagents: 300_000 }, configFile: '/Users/example/.pitwall/config.json' });
   let limits = madeUpLimits();
-  /** The world's snapshot with the limits that apply, as the real server's decorated view gives it. */
-  const snapshotNow = (): IndexSnapshot => ({ ...world.snapshot(), contextLimits: limits.limits() });
+  // The hand-off mode (W217): pitwall's own, `ask`, with no config file's and no lineage: each session is its own thread.
+  let handoffModes = new built.handoffMode.HandoffModeStore();
+  /** The world's snapshot with the limits and hand-off mode that apply, as the real server's decorated views give it. */
+  const snapshotNow = (): IndexSnapshot => handoffModes.decorate({ ...world.snapshot(), contextLimits: limits.limits() }, undefined);
   // The uploads kept (W82), by id, and the names that have had their one failure.
   const uploaded = new Map<string, { used: boolean }>();
   const failedOnce = new Set<string>();
@@ -490,6 +499,23 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     // The header's run rate (W159): the made-up state the world is set to.
     if (method === 'GET' && url.pathname === protocol.RUN_RATE_PATH) return json(res, 200, world.runRate());
     if (method === 'GET' && url.pathname === protocol.CONTEXT_LIMITS_PATH) return json(res, 200, limits.settings());
+    if (method === 'GET' && url.pathname === protocol.HANDOFF_MODE_PATH) return json(res, 200, handoffModes.settings());
+    if (method === 'POST' && url.pathname === protocol.HANDOFF_MODE_PATH) {
+      const body = await readJson(req);
+      const result = handoffModes.update(body);
+      records.handoffModePosts.push({ path: url.pathname, body, status: result.ok ? 200 : 400 });
+      if (result.ok) broadcast();
+      return result.ok ? json(res, 200, result.settings) : json(res, 400, { error: result.error });
+    }
+    if (method === 'POST' && url.pathname === protocol.HANDOFF_THREAD_PATH) {
+      const body = await readJson(req);
+      const ok = isRecord(body) && typeof body.sessionId === 'string' && (body.mode === null || protocol.isHandoffMode(body.mode)) && world.snapshot().groups.some((g) => g.sessions.some((s) => s.sessionId === body.sessionId));
+      records.handoffModePosts.push({ path: url.pathname, body, status: ok ? 200 : 400 });
+      if (!ok) return json(res, 400, { error: 'Not a listed session and a mode.' });
+      const settings = handoffModes.setThread(body.sessionId as string, body.mode as 'ask' | 'auto' | 'off' | null, undefined);
+      broadcast();
+      return json(res, 200, settings);
+    }
     if (method === 'POST' && url.pathname === protocol.CONTEXT_LIMITS_PATH) {
       const body = await readJson(req);
       const result = limits.update(body);
@@ -1361,6 +1387,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       records = emptyRecords();
       work = madeUpWork();
       limits = madeUpLimits();
+      handoffModes = new built.handoffMode.HandoffModeStore();
       uploaded.clear();
       failedOnce.clear();
       resumeOrder.listedFirst = false;

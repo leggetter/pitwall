@@ -78,7 +78,8 @@ beforeEach(() => {
 function openMenu(view: HTMLElement): string[] {
   fireEvent.click(within(view).getByRole('button', { name: 'Session actions' }));
   const menu = within(view).getByRole('menu', { name: 'Session actions' });
-  return [...menu.children].map((child) => (child.getAttribute('role') === 'separator' ? '—' : (child.textContent ?? '')));
+  // A radio group, such as Hand-off for this thread (W217), by its name.
+  return [...menu.children].map((child) => (child.getAttribute('role') === 'separator' ? '—' : child.getAttribute('role') === 'group' ? `[${child.getAttribute('aria-label') ?? ''}]` : (child.textContent ?? '')));
 }
 
 /** Chooses an item from the actions menu, as a click would. */
@@ -93,7 +94,7 @@ describe('the actions menu', () => {
   it('has Copy session ID, Copy attach command, a separator, then Stop and Remove, for a background session', async () => {
     renderAppShell(fakeServer({ status: 200, body: { ok: true } }));
     const bg = await openView('pitwall-test-bg');
-    expect(openMenu(bg)).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', 'Stop session', 'Remove session']);
+    expect(openMenu(bg)).toEqual(['Copy session ID', 'Copy attach command', '—', 'Make lead', '—', '[Hand-off for this thread]', '—', 'Stop session', 'Remove session']);
     expect(item(bg, 'Remove session').className).toContain('danger');
     expect(item(bg, 'Stop session').className).not.toContain('danger');
   });
@@ -109,7 +110,7 @@ describe('the actions menu', () => {
   it('leaves out Copy attach command when the short id fails the shell-safety check', async () => {
     renderAppShell(fakeServer({ status: 200, body: { ok: true } }), snap(background({ shortId: '$(touch pitwall-test)' })));
     const bg = await openView('pitwall-test-bg');
-    expect(openMenu(bg)).toEqual(['Copy session ID', '—', 'Make lead', '—', 'Stop session', 'Remove session']);
+    expect(openMenu(bg)).toEqual(['Copy session ID', '—', 'Make lead', '—', '[Hand-off for this thread]', '—', 'Stop session', 'Remove session']);
   });
 
   describe('copying', () => {
@@ -229,7 +230,8 @@ describe('Stop and Remove', () => {
     expect(descriptionOf(stop)).toMatch(/isn't running/);
     // Activating it does nothing, and the menu stays open.
     fireEvent.click(stop);
-    expect(within(view).queryByRole('group')).toBeNull();
+    // No confirmation: the only group is the menu's Hand-off for this thread (W217).
+    expect(within(view).queryAllByRole('group').filter((group) => !group.classList.contains('menu-group'))).toEqual([]);
     expect(within(view).getByRole('menu')).toBeTruthy();
     expect(item(view, 'Remove session').hasAttribute('aria-disabled')).toBe(false);
     expect(postedUrls(server)).toEqual([]);

@@ -393,6 +393,41 @@ const part: Part = {
       server.world.spinOff(job.sessionId, undefined);
       server.broadcast();
     });
+
+    await t.step("the Session view's actions menu sets this thread's hand-off mode: Off takes the bar's button away, pitwall's setting brings it back (W217)", async () => {
+      const job = server.world.byName(NAMES.running);
+      const BUTTON = `${VIEW}?.querySelector('.attach-bar [data-clear-resume]')`;
+      const MENU_BUTTON = `${VIEW}?.querySelector('button[aria-label="Session actions"]')`;
+      const radio = (label: string) => `[...(${VIEW}?.querySelectorAll('[role="menuitemradio"]') ?? [])].find((item) => item.textContent.trim().startsWith(${q(label)}))`;
+      await t.fresh({ search: '?view=all' });
+      server.world.need(job.sessionId, { state: 'done', status: 'idle' });
+      server.world.spinOff(job.sessionId, handoffProposal(job.sessionId));
+      server.broadcast();
+      await openFromRow(t, NAMES.running);
+      await attached(NAMES.running);
+      await page.waitFor('the button', `!!${BUTTON}`);
+      await page.click('Session actions', MENU_BUTTON);
+      await page.waitFor('the hand-off group', `!!${radio('Off')}`);
+      t.expectEqual(
+        await page.evaluate(`[...${VIEW}.querySelectorAll('[role="menuitemradio"]')].map((item) => item.getAttribute('aria-checked'))`),
+        ['true', 'false', 'false', 'false'],
+        "pitwall's setting is the thread's to start with",
+      );
+      await t.shot('handoff-menu');
+      server.clearRecords();
+      await page.click('Off', radio('Off'));
+      await page.waitFor("the bar's button to go", `!${BUTTON}`);
+      t.expectEqual(server.records.handoffModePosts, [{ path: '/api/handoff-mode/thread', body: { sessionId: job.sessionId, mode: 'off' }, status: 200 }], 'sent once, by the session id');
+      t.expectEqual(await page.evaluate(`${VIEW}?.querySelector('.attach-handoff') === null`), true, 'no Handed off on the bar');
+      await expectFits(t, NAMES.running, 'with the hand-off mode off');
+      await t.shot('handoff-off');
+      await page.click('Session actions', MENU_BUTTON);
+      await page.waitFor('the hand-off group', `!!${radio("pitwall's setting")}`);
+      await page.click("pitwall's setting", radio("pitwall's setting"));
+      await page.waitFor("the bar's button to come back", `!!${BUTTON}`);
+      server.world.spinOff(job.sessionId, undefined);
+      server.broadcast();
+    });
   },
 };
 
