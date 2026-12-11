@@ -164,7 +164,7 @@ import { pendingLink, prPrefill, withPendingLinks, type PendingLinks } from '../
 import { PaneFillContext, usePaneFill } from '../paneFill.js';
 import { createSessionPaneWidthStore } from '../sessionPaneWidth.js';
 import { relayAlertText } from '../relay.js';
-import { setServerClearing } from '../useClearAndContinue.js';
+import { serverClearingIds, setServerClearing } from '../useClearAndContinue.js';
 import { tabAttention, tabGroups, writeStoredTab } from '../rootTabs.js';
 import { AUTO_CONTINUED_TOAST_MS, autoContinuedText, autoFailedText, clearedText, leadStateOf, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs, WORKER_NOT_STARTED, workerStartKind, type WorkerCardNote } from '../spinOff.js';
 import {
@@ -477,7 +477,8 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   const autoToasted = useRef(new Set<string>());
   useEffect(() => {
     // The Terminal tab holds its keys while the server types into a job (the review's L1).
-    setServerClearing(supervisorSessions.filter((session) => session.autoContinue?.kind === 'running').map((session) => session.sessionId));
+    // Both the job's session and the one it's moving from, so a Terminal tab still on the old session is held too (the re-review).
+    setServerClearing(serverClearingIds(supervisorSessions));
     for (const session of supervisorSessions) {
       const note = session.autoContinue;
       if (note?.kind === 'failed') {

@@ -88,7 +88,22 @@ export interface AskedYou {
  * text; its `folder` is the session's own and it is that session's hand-off (isOwnHandoff()).
  */
 export type SpinOff =
-  | { kind: 'proposal'; key: string; folder: string; name?: string; prompt: string; source?: 'recap'; reportsBack?: true; settled?: SpinOffSettled }
+  | {
+      kind: 'proposal';
+      key: string;
+      folder: string;
+      name?: string;
+      prompt: string;
+      source?: 'recap';
+      reportsBack?: true;
+      settled?: SpinOffSettled;
+      /**
+       * When the assistant entry holding the block was written (an ISO time), for a block from the session's
+       * own transcript: the automatic continue compares it with when `auto` applied (W217 option A's re-review).
+       * Not on a recap-quoted one.
+       */
+      at?: string;
+    }
   | { kind: 'unreadable'; key: string; problem: string; settled?: SpinOffSettled };
 
 /**
@@ -3369,6 +3384,11 @@ export interface HandoffModeSettings {
   effective: HandoffMode;
   /** The config file's path, when one was read. */
   configFile?: string;
+  /**
+   * The automatic continue is off on this pitwall because its lock, $PITWALL_HOME/auto-continue.lock, names
+   * this running process, which hasn't touched it for 5 minutes, so may not be a pitwall (W217 option A's re-review).
+   */
+  autoLockHeldBy?: number;
 }
 
 /** POST HANDOFF_MODE_PATH's body: the override, or null for none. */

@@ -49,6 +49,9 @@ export const HANDOFF_MODE_TEXT = {
   threadDefault: (mode: HandoffMode) => `pitwall's setting (${HANDOFF_MODE_LABELS[mode]})`,
   threadDefaultDescription: 'Preferences, Context limits',
   threadSaveFailed: "pitwall couldn't save this thread's hand-off mode. Try again.",
+  /** The automatic continue is off: its lock names a running process that may not be a pitwall (W217 option A's re-review). */
+  lockHeld: (pid: number) =>
+    `Automatic is off on this pitwall: its lock, auto-continue.lock in pitwall's home, names process ${pid}, which runs but hasn't renewed it for 5 minutes, so it may not be a pitwall. If no other pitwall runs on this home, delete that file.`,
 } as const;
 
 /** The settings in a server's answer, or undefined when it isn't one. */
@@ -61,6 +64,7 @@ export function readHandoffModeSettings(body: unknown): HandoffModeSettings | un
     ...(isHandoffMode(body.override) ? { override: body.override } : {}),
     effective: body.effective,
     ...(typeof body.configFile === 'string' ? { configFile: body.configFile } : {}),
+    ...(typeof body.autoLockHeldBy === 'number' && Number.isSafeInteger(body.autoLockHeldBy) && body.autoLockHeldBy > 0 ? { autoLockHeldBy: body.autoLockHeldBy } : {}),
   };
 }
 
@@ -208,6 +212,11 @@ export function HandoffModePreferences({ initial }: { initial?: HandoffModeSetti
           </div>
         </div>
       </div>
+      {settings.autoLockHeldBy !== undefined && (
+        <p className="field-hint" data-auto-lock>
+          {HANDOFF_MODE_TEXT.lockHeld(settings.autoLockHeldBy)}
+        </p>
+      )}
       {error !== undefined && (
         <Alert tone="danger" role="alert" onDismiss={() => setError(undefined)}>
           {error}

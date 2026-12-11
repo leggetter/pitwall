@@ -732,7 +732,8 @@ export function SessionView({
           onCleared: (id, key, from) => spinOffsRef.current?.onCleared?.(id, key, from),
           // An `auto` thread's wait: its countdown and the switch to Ask, on the bar too (the xhigh review's L1).
           auto:
-            api !== undefined && session.autoContinue?.kind === 'waiting' && session.autoContinue.key === proposed.key
+            // Never for a recap-quoted hand-off, which only a click continues (the re-review).
+            api !== undefined && proposed.source !== 'recap' && session.autoContinue?.kind === 'waiting' && session.autoContinue.key === proposed.key
               ? {
                   at: session.autoContinue.at,
                   onAsk: () =>

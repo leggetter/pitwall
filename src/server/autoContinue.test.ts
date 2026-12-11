@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { continuesLine } from '../shared/handoff.js';
 import type { HandoffMode, IndexSnapshot, SessionSummary, SpinOff } from '../shared/protocol.js';
-import { AUTO_CONTINUE_GRACE_MS, AUTO_CONTINUE_LOCK_FILE, AUTO_CONTINUES_FILE, AutoContinue, readAutoContinues } from './autoContinue.js';
+import { AUTO_CONTINUE_GRACE_MS, AUTO_CONTINUE_LOCK_FILE, AUTO_CONTINUE_LOCK_STALE_MS, AUTO_CONTINUE_LOCK_TOUCH_MS, AUTO_CONTINUES_FILE, AutoContinue, readAutoContinues } from './autoContinue.js';
 import type { ClearAndContinue, ClearOutcome } from './clearAndContinue.js';
 import type { AutoLine } from './diagnostics.js';
 import { HandoffModeStore } from './handoffMode.js';
@@ -18,7 +18,9 @@ const KEY = '0123456789abcdef';
 const KEY2 = 'fedcba9876543210';
 const DELAY = 30_000;
 
-const own = (sessionId: string, key = KEY): Extract<SpinOff, { kind: 'proposal' }> => ({ kind: 'proposal', key, folder: '/tmp', prompt: `${continuesLine(sessionId)}\nCarry on.` });
+const own = (sessionId: string, key = KEY, at = '2026-12-11T00:00:00.000Z'): Extract<SpinOff, { kind: 'proposal' }> => ({ kind: 'proposal', key, folder: '/tmp', prompt: `${continuesLine(sessionId)}\nCarry on.`, at });
+/** A session whose own hand-off block was written at `ms`. */
+const handedAt = (sessionId: string, ms: number) => ({ spinOff: own(sessionId, KEY, new Date(ms).toISOString()) });
 
 const session = (sessionId: string, overrides: Partial<SessionSummary> = {}, spinOff: SpinOff | null = own(sessionId)): SessionSummary => ({
   sessionId,
@@ -214,20 +216,20 @@ describe('the automatic Clear and continue (W217 option A)', () => {
 
   it("acts only on a hand-off newer than the moment auto applied (M1)", async () => {
     // pitwall starts with auto in the config: a hand-off from before the start is left alone.
-    const old = { lastActivityAt: new Date(500_000).toISOString() };
+    const old = handedAt(A, 500_000);
     const t = setup({ mode: 'auto', startedAt: 900_000 });
     await t.show(session(A, old));
     await t.wait(DELAY * 2);
     expect(t.runs).toHaveLength(0);
     expect(t.log).toEqual([{ sessionId: A, key: KEY, outcome: 'skipped', reason: 'old' }]);
     // A newer one goes.
-    await t.show(session(A, old), session(B, { shortId: 'bbbb2222', lastActivityAt: new Date(t.now()).toISOString() }));
+    await t.show(session(A, old), session(B, { shortId: 'bbbb2222', ...handedAt(B, t.now()) }));
     await t.wait(DELAY);
     expect(t.runs.map((run) => run.sessionId)).toEqual([B]);
 
     // The pitwall-wide override switched to auto: the hand-offs already there stay untouched.
     const u = setup({ mode: 'ask' });
-    const before = { lastActivityAt: new Date(u.now() - 1000).toISOString() };
+    const before = handedAt(A, u.now() - 1000);
     u.modes.update({ override: 'auto' });
     await u.show(session(A, before));
     await u.wait(DELAY * 2);
@@ -239,6 +241,28 @@ describe('the automatic Clear and continue (W217 option A)', () => {
     expect(u.runs).toHaveLength(0);
     await u.wait(DELAY);
     expect(u.runs.map((run) => run.sessionId)).toEqual([A]);
+  });
+
+  it("goes by the hand-off block's own time: a later /model or task notification doesn't make an old one count (the re-review)", async () => {
+    const t = setup({ mode: 'auto', startedAt: 900_000 });
+    // The block was written before auto applied; the session's newest entry, a local command, is after it.
+    await t.show(session(A, { ...handedAt(A, 500_000), lastActivityAt: new Date(t.now()).toISOString() }));
+    await t.wait(DELAY * 2);
+    expect(t.runs).toHaveLength(0);
+    expect(t.log).toEqual([{ sessionId: A, key: KEY, outcome: 'skipped', reason: 'old' }]);
+    // A proposal with no time of its own isn't counted as new either.
+    const { at: _at, ...untimed } = own(B);
+    await t.show(session(B, { shortId: 'bbbb2222', lastActivityAt: new Date(t.now()).toISOString() }, untimed));
+    await t.wait(DELAY * 2);
+    expect(t.runs).toHaveLength(0);
+  });
+
+  it("never waits on or types a recap-quoted hand-off, even one whose quote starts with the session's own line (the re-review)", async () => {
+    const t = setup({ mode: 'auto' });
+    await t.show(session(A, {}, { ...own(A), source: 'recap' }));
+    expect(t.trigger.decorate(t.snapshot()).groups[0]!.sessions[0]!.autoContinue).toBeUndefined();
+    await t.wait(DELAY * 2);
+    expect(t.runs).toHaveLength(0);
   });
 
   it('acts on the newest snapshot: never a proposal clicked, or gone, while another ran (M2)', async () => {
@@ -272,6 +296,56 @@ describe('the automatic Clear and continue (W217 option A)', () => {
     release();
     await first;
     expect(runs).toEqual([A]);
+  });
+
+  it("touches the lock it holds, and reports once a running holder that hasn't touched it in 5 minutes, which may not be a pitwall (the re-review)", () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'pitwall-auto-'));
+    homes.push(home);
+    const lock = path.join(home, AUTO_CONTINUE_LOCK_FILE);
+    const make = (pid: number, stuck: Array<number | undefined>, locks: number[]) =>
+      new AutoContinue({
+        snapshots: { latest: () => undefined },
+        modes: new HandoffModeStore(),
+        lineage: undefined,
+        runner: { run: async () => ({ ok: false, status: 409, error: '' }) },
+        log: { auto: () => {}, autoLock: ({ holder }) => locks.push(holder) },
+        onLockStuck: (holder) => stuck.push(holder),
+        home,
+        pid,
+      });
+    // A live process that isn't a pitwall (this test's parent) holds it, untouched for longer than the limit.
+    writeFileSync(lock, `${process.ppid}\n`, { mode: 0o600 });
+    const old = (Date.now() - AUTO_CONTINUE_LOCK_STALE_MS - 60_000) / 1000;
+    utimesSync(lock, old, old);
+    const stuck: Array<number | undefined> = [];
+    const locks: number[] = [];
+    const mine = make(process.pid, stuck, locks);
+    expect(mine.holdsLock()).toBe(false);
+    expect(mine.holdsLock()).toBe(false);
+    expect(locks).toEqual([process.ppid]);
+    expect(stuck).toEqual([process.ppid]);
+    // A fresh lock, as a running pitwall keeps it: not reported, and the report is over.
+    utimesSync(lock, new Date(), new Date());
+    expect(mine.holdsLock()).toBe(false);
+    expect(stuck).toEqual([process.ppid, undefined]);
+    mine.close();
+
+    // The holder touches its lock every AUTO_CONTINUE_LOCK_TOUCH_MS.
+    rmSync(lock);
+    const holder = make(process.pid, [], []);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      expect(holder.holdsLock()).toBe(true);
+      utimesSync(lock, old, old);
+      expect(holder.holdsLock()).toBe(true);
+      expect(statSync(lock).mtimeMs).toBeLessThan(Date.now() - AUTO_CONTINUE_LOCK_STALE_MS);
+      vi.setSystemTime(Date.now() + AUTO_CONTINUE_LOCK_TOUCH_MS);
+      expect(holder.holdsLock()).toBe(true);
+      expect(statSync(lock).mtimeMs).toBeGreaterThan(Date.now() - AUTO_CONTINUE_LOCK_TOUCH_MS);
+    } finally {
+      vi.useRealTimers();
+      holder.close();
+    }
   });
 
   it('runs in one pitwall per home: a lock with its pid, taken over once that pid is gone (M3)', async () => {

@@ -77,8 +77,11 @@ describe('HandoffModeStore (W217)', () => {
     const lineage = clears();
     expect(store.effective(C, lineage)).toBe('off');
     store.setThread(C, 'auto', lineage);
-    const file = JSON.parse(readFileSync(join(dir, HANDOFF_THREADS_FILE), 'utf8')) as { threads: Record<string, unknown> };
-    expect(Object.keys(file.threads)).toEqual([A]);
+    const file = JSON.parse(readFileSync(join(dir, HANDOFF_THREADS_FILE), 'utf8')) as { threads: Record<string, { mode?: string; cleared?: true }> };
+    // B's choice goes, leaving a cleared marker so another pitwall's older copy can't bring it back (the re-review).
+    expect(Object.entries(file.threads).filter(([, entry]) => entry.mode !== undefined).map(([thread]) => thread)).toEqual([A]);
+    expect(file.threads[B]).toMatchObject({ cleared: true });
+    expect([...readHandoffThreads(join(dir, HANDOFF_THREADS_FILE)).keys()]).toEqual([A]);
   });
 
   it('writes its file 0600 with ids, modes and times only, and reads it back across a restart', () => {
@@ -188,5 +191,66 @@ describe('what the automatic continue reads (W217 option A, the xhigh review)', 
     writeFileSync(join(dir, HANDOFF_THREADS_FILE), 'not json', { mode: 0o600 });
     mine.reload();
     expect(mine.threadMode(A, undefined)).toBe('ask');
+  });
+});
+
+describe('two pitwalls on one home (W217 option A, the xhigh re-review)', () => {
+  const fileOf = (dir: string) => JSON.parse(readFileSync(join(dir, HANDOFF_THREADS_FILE), 'utf8')) as { threads: Record<string, { mode?: string; cleared?: true; at: number }> };
+
+  it("never loses a thread's Ask: a stale pitwall's write merges the file per thread, the newer choice winning", () => {
+    const dir = home();
+    new HandoffModeStore({ home: dir }).setThread(A, 'auto', undefined);
+    const stale = new HandoffModeStore({ home: dir });
+    const other = new HandoffModeStore({ home: dir });
+    other.setThread(A, 'ask', undefined);
+    stale.setThread(B, 'off', undefined);
+    expect(fileOf(dir).threads[A]).toMatchObject({ mode: 'ask' });
+    expect(fileOf(dir).threads[B]).toMatchObject({ mode: 'off' });
+    // The write itself took the other's Ask into memory, and a reload keeps it.
+    expect(stale.threadMode(A, undefined)).toBe('ask');
+    stale.reload();
+    expect(stale.threadMode(A, undefined)).toBe('ask');
+  });
+
+  it("keeps a choice whose write failed: reload() doesn't drop it for the file's older one", () => {
+    const dir = home();
+    new HandoffModeStore({ home: dir }).setThread(A, 'auto', undefined);
+    const mine = new HandoffModeStore({ home: dir });
+    chmodSync(dir, 0o500);
+    try {
+      mine.setThread(A, 'ask', undefined);
+      mine.reload();
+      expect(mine.threadMode(A, undefined)).toBe('ask');
+      expect(fileOf(dir).threads[A]).toMatchObject({ mode: 'auto' });
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    // Once writes work again, the next write carries it to the file.
+    mine.setThread(B, 'off', undefined);
+    expect(fileOf(dir).threads[A]).toMatchObject({ mode: 'ask' });
+  });
+
+  it("doesn't bring back a cleared choice from another pitwall's older copy", () => {
+    const dir = home();
+    const stale = new HandoffModeStore({ home: dir });
+    stale.setThread(A, 'auto', undefined);
+    const other = new HandoffModeStore({ home: dir });
+    other.setThread(A, null, undefined);
+    expect(fileOf(dir).threads[A]).toMatchObject({ cleared: true });
+    // The stale one still holds A's auto in memory, older than the marker: neither its write nor a reload revives it.
+    stale.setThread(B, 'off', undefined);
+    expect(fileOf(dir).threads[A]).toMatchObject({ cleared: true });
+    expect(stale.threadMode(A, undefined)).toBeUndefined();
+    stale.reload();
+    expect(stale.threadMode(A, undefined)).toBeUndefined();
+    expect(new HandoffModeStore({ home: dir }).threadMode(A, undefined)).toBeUndefined();
+  });
+
+  it('reports a stuck auto-continue lock in its settings, for Preferences', () => {
+    const store = new HandoffModeStore();
+    store.setAutoLockHeldBy(4242);
+    expect(store.settings().autoLockHeldBy).toBe(4242);
+    store.setAutoLockHeldBy(undefined);
+    expect(store.settings().autoLockHeldBy).toBeUndefined();
   });
 });

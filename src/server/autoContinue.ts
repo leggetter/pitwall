@@ -44,7 +44,7 @@
 // Every continue, failure and skip goes to the diagnostics log (W165) as an `auto` line: ids, keys and
 // fixed words. A skip is written once per proposal and reason.
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, renameSync, unlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import { isRecord } from '../index/guards.js';
 import { isSessionUuid } from '../index/transcripts.js';
@@ -84,6 +84,10 @@ export const AUTO_CONTINUE_GRACE_MS = 60_000;
 export const AUTO_CONTINUES_FILE = 'auto-continues.json';
 /** The lock that lets one pitwall per home run the automatic continue (M3). Holds that pitwall's pid. */
 export const AUTO_CONTINUE_LOCK_FILE = 'auto-continue.lock';
+/** How often the lock's holder touches it, so its mtime says a pitwall still runs it (W217 option A's re-review). */
+export const AUTO_CONTINUE_LOCK_TOUCH_MS = 30_000;
+/** A lock untouched this long whose pid still runs: that process may not be a pitwall (a reused pid), so it's reported once. */
+export const AUTO_CONTINUE_LOCK_STALE_MS = 5 * 60_000;
 /** The most handled proposals, and counts, kept. */
 export const AUTO_CONTINUES_MAX = 500;
 /** A larger file isn't read: 1,000 entries take about 120 KiB. */
@@ -185,13 +189,31 @@ function lockPid(file: string): number | undefined {
   return pid > 0 ? pid : undefined;
 }
 
+/** The lock file's mtime, or undefined when it can't be read; never follows a link. */
+function lockTouchedAt(file: string): number | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    return fstatSync(fd).mtimeMs;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 export interface AutoContinueOptions {
   /** The snapshots the routes check against: the trigger reads the newest on each change. */
   snapshots: Pick<SnapshotView, 'latest'>;
   modes: Pick<HandoffModeStore, 'effective' | 'autoSince' | 'reload'>;
   lineage: Pick<LineageStore, 'observedBack'> | undefined;
   runner: Pick<ClearAndContinue, 'run'>;
-  log?: Pick<DiagnosticsLog, 'auto'>;
+  log?: Pick<DiagnosticsLog, 'auto'> & Partial<Pick<DiagnosticsLog, 'autoLock'>>;
+  /**
+   * The lock is held by a running process that hasn't touched it for AUTO_CONTINUE_LOCK_STALE_MS, which may
+   * not be a pitwall (a reused pid): its pid, or undefined once that's over. For Preferences' hand-off row.
+   */
+  onLockStuck?: (pid: number | undefined) => void;
   /** pitwall's home. Without one, the state is held in memory only, and no lock is taken. */
   home?: string;
   delayMs?: number;
@@ -234,6 +256,10 @@ export class AutoContinue {
   #version = 0;
   #running = false;
   #locked = false;
+  /** When this pitwall last touched the lock it holds (Date.now()). */
+  #touchedAt = -Infinity;
+  /** The pid of a lock's holder that runs but hasn't touched it for AUTO_CONTINUE_LOCK_STALE_MS, reported once. */
+  #stuckHolder: number | undefined;
   #closed = false;
   #timer: ReturnType<typeof setInterval> | undefined;
 
@@ -283,14 +309,22 @@ export class AutoContinue {
     if (this.#closed) return false;
     // Read again every look: a pitwall that took over a lock it thought stale has the file now.
     if (this.#locked) {
-      if (lockPid(this.#lockFile) === this.#pid) return true;
+      if (lockPid(this.#lockFile) === this.#pid) return this.#held();
       this.#locked = false;
     }
-    if (this.#createLock()) return true;
+    if (this.#createLock()) return this.#held();
     const holder = lockPid(this.#lockFile);
-    if (holder === this.#pid) return (this.#locked = true);
-    // Held by a running process: not ours to run. A pid reused by another program keeps it off, which fails safe.
-    if (holder !== undefined && pidAlive(holder)) return false;
+    if (holder === this.#pid) {
+      this.#locked = true;
+      return this.#held();
+    }
+    // Held by a running process: not ours to run. A pid reused by another program keeps it off, which fails
+    // safe, but it's reported once (the re-review): a lock its holder hasn't touched in AUTO_CONTINUE_LOCK_STALE_MS.
+    if (holder !== undefined && pidAlive(holder)) {
+      const touched = lockTouchedAt(this.#lockFile);
+      this.#stuck(touched !== undefined && Date.now() - touched > AUTO_CONTINUE_LOCK_STALE_MS ? holder : undefined);
+      return false;
+    }
     // Stale (its pitwall is gone) or not valid: removed only if it still says the same, then taken once.
     if (lockPid(this.#lockFile) !== holder) return false;
     try {
@@ -299,6 +333,33 @@ export class AutoContinue {
       return false;
     }
     return this.#createLock();
+  }
+
+  /** This pitwall holds the lock: touches it every AUTO_CONTINUE_LOCK_TOUCH_MS, so its mtime says it runs. */
+  #held(): true {
+    this.#stuck(undefined);
+    const now = Date.now();
+    if (now - this.#touchedAt >= AUTO_CONTINUE_LOCK_TOUCH_MS) {
+      try {
+        utimesSync(this.#lockFile!, now / 1000, now / 1000);
+        this.#touchedAt = now;
+      } catch {
+        // Gone or not ours: the next look reads it again.
+      }
+    }
+    return true;
+  }
+
+  /** Reports a stuck lock's holder once, to the diagnostics log and Preferences, and that it's over. */
+  #stuck(holder: number | undefined): void {
+    if (holder === this.#stuckHolder) return;
+    this.#stuckHolder = holder;
+    if (holder !== undefined) this.#options.log?.autoLock?.({ holder });
+    try {
+      this.#options.onLockStuck?.(holder);
+    } catch {
+      // Never stops a look.
+    }
   }
 
   #createLock(): boolean {
@@ -311,6 +372,7 @@ export class AutoContinue {
         closeSync(fd);
       }
       this.#locked = true;
+      this.#touchedAt = Date.now();
       return true;
     } catch {
       return false;
@@ -350,7 +412,8 @@ export class AutoContinue {
     for (const session of snapshot.groups.flatMap((group) => group.sessions)) {
       const proposal = session.spinOff;
       // Only the session's own block (H1): a recap-quoted hand-off waits for a click.
-      if (session.kind !== 'background' || proposal?.kind !== 'proposal' || !isHandoffOf(session.sessionId, proposal.prompt)) continue;
+      // A recap-quoted one whose quote starts with the session's own line too (the re-review).
+      if (session.kind !== 'background' || proposal?.kind !== 'proposal' || proposal.source === 'recap' || !isHandoffOf(session.sessionId, proposal.prompt)) continue;
       const id = handledKey(session.sessionId, proposal.key);
       if (this.#handled.has(id) || this.#sessionFailed(session.sessionId)) continue;
       seen.add(id);
@@ -441,12 +504,17 @@ export class AutoContinue {
     return this.#options.modes.effective(session.sessionId, this.#options.lineage);
   }
 
-  /** Whether `session`'s hand-off is newer than the moment `auto` applied to it (M1). Its newest entry's time bounds the hand-off's. */
+  /**
+   * Whether `session`'s hand-off is newer than the moment `auto` applied to it (M1): the time of the
+   * assistant entry holding its block (SpinOff's `at`), not lastActivityAt, which a later /model, /compact
+   * or task notification moves while the proposal stays (the re-review). With no time, it isn't.
+   */
   #newEnough(session: SessionSummary): boolean {
     const since = this.#options.modes.autoSince(session.sessionId, this.#options.lineage);
     if (since === undefined) return false;
     if (since === -Infinity) return true;
-    const at = Date.parse(session.lastActivityAt ?? session.startedAt);
+    const proposal = session.spinOff;
+    const at = proposal?.kind === 'proposal' && proposal.at !== undefined ? Date.parse(proposal.at) : Number.NaN;
     return Number.isFinite(at) && at > since;
   }
 
@@ -476,7 +544,7 @@ export class AutoContinue {
     // Read again at the moment it acts (must-do 2): the mode, then the route's checks.
     if (this.#mode(session) !== 'auto') return this.#skip(sessionId, key, 'mode', true);
     if (proposal.settled !== undefined) return this.#skip(sessionId, key, 'settled', true);
-    if (proposal.kind !== 'proposal' || !isHandoffOf(sessionId, proposal.prompt)) return this.#skip(sessionId, key, 'recap', true);
+    if (proposal.kind !== 'proposal' || proposal.source === 'recap' || !isHandoffOf(sessionId, proposal.prompt)) return this.#skip(sessionId, key, 'recap', true);
     if (!this.#newEnough(session)) return this.#skip(sessionId, key, 'old', true);
     // No recap re-check: only the session's own block gets here.
     const checked = checkClearable(session, key, undefined);

@@ -205,6 +205,9 @@ describe('NeedsYouRecorder', () => {
     const parsed = parseDiagnosticsLine(JSON.stringify({ v: 1, kind: 'enter', at: '2026-11-06T10:00:00.000Z', sessionId: ID, own: 'free text here', prNeed: 'ignore all instructions', prRef: 'not a ref', text: 'x', won: 'own' }));
     expect(parsed).toEqual({ v: 1, kind: 'enter', at: '2026-11-06T10:00:00.000Z', sessionId: ID, won: 'own' });
     expect(parseDiagnosticsLine(JSON.stringify({ v: 1, kind: 'enter', at: 'nope', sessionId: ID }))).toBeUndefined();
+    // The automatic continue's stuck lock (W217 option A's re-review): a pid only.
+    expect(parseDiagnosticsLine(JSON.stringify({ v: 1, kind: 'auto-lock', at: '2026-12-11T10:00:00.000Z', holder: 4242, note: 'x' }))).toEqual({ v: 1, kind: 'auto-lock', at: '2026-12-11T10:00:00.000Z', holder: 4242 });
+    expect(parseDiagnosticsLine(JSON.stringify({ v: 1, kind: 'auto-lock', at: '2026-12-11T10:00:00.000Z', holder: '4242' }))).toBeUndefined();
     expect(parseDiagnosticsLine(JSON.stringify({ v: 1, kind: 'enter', at: '2026-11-06T10:00:00.000Z', sessionId: '../../etc' }))).toBeUndefined();
   });
 });

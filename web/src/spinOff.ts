@@ -369,9 +369,9 @@ const clock = (iso: string): string => {
   return Number.isNaN(at.getTime()) ? 'shortly' : `at ${at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
 };
 
-/** The hand-off card's line for `note`, the server's AutoContinueNote, when it is about the card's proposal `key`. */
-export function autoContinueCardNote(note: AutoContinueNote | undefined, key: string): string | undefined {
-  if (note?.kind === 'waiting' && note.key === key) return `Continues automatically ${clock(note.at)}: this thread's hand-off mode is Automatic. To stop it, pick Ask under Hand-off for this thread in the Session view's actions menu.`;
+/** The hand-off card's line for `note`, the server's AutoContinueNote, when it is about the card's proposal `key`. No countdown for a `recap`-quoted one (the re-review). */
+export function autoContinueCardNote(note: AutoContinueNote | undefined, key: string, recap = false): string | undefined {
+  if (note?.kind === 'waiting' && note.key === key && !recap) return `Continues automatically ${clock(note.at)}: this thread's hand-off mode is Automatic. To stop it, pick Ask under Hand-off for this thread in the Session view's actions menu.`;
   if (note?.kind === 'held' && note.key === key && note.perDay === true) return `Not continued automatically: pitwall has continued ${note.cap} sessions with no click in the last 24 hours, its daily limit. Clear and continue it yourself.`;
   if (note?.kind === 'held' && note.key === key) return `Not continued automatically: pitwall has already continued this thread ${note.cap} times in a row with no message from you. Clear and continue it yourself, or send it a message first.`;
   if (note?.kind === 'manual' && note.key === key) return AUTO_MANUAL_NOTE;

@@ -193,9 +193,9 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
               {clearWaitNote(clearWait)}
             </p>
           )}
-          {autoContinueCardNote(session.autoContinue, spinOff.key) !== undefined && (
+          {autoContinueCardNote(session.autoContinue, spinOff.key, spinOff.kind === 'proposal' && spinOff.source === 'recap') !== undefined && (
             <p className="approval-note" data-auto-continue>
-              {autoContinueCardNote(session.autoContinue, spinOff.key)}
+              {autoContinueCardNote(session.autoContinue, spinOff.key, spinOff.kind === 'proposal' && spinOff.source === 'recap')}
             </p>
           )}
           {spinOff.source === 'recap' && <p className="approval-note">{SPIN_OFF_RECAP_NOTE}</p>}

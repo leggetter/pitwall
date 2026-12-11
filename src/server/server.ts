@@ -479,6 +479,7 @@ export async function startServerWithInternals(
     lineage,
     runner: clearAndContinue,
     log: diagnostics,
+    onLockStuck: (pid) => handoffModes.setAutoLockHeldBy(pid),
     ...(options.pitwallHome === undefined ? {} : { home: options.pitwallHome }),
     ...(internals.autoContinue ?? {}),
   });

@@ -12,12 +12,15 @@
 // back (W167) along lines pitwall saw happen only (LineageStore.observedBack()), so a /clear, which gives
 // the job a new session id, keeps it. Kept across restarts in
 //
-//   $PITWALL_HOME/handoff-modes.json, 0600: { "v": 1, "threads": { "<session id>": { "mode", "at" } } }
+//   $PITWALL_HOME/handoff-modes.json, 0600: { "v": 1, "threads": { "<session id>": { "mode", "at" } | { "cleared": true, "at" } } }
 //
-// Session ids, a mode and a time only. At most HANDOFF_THREADS_MAX threads, the oldest choice going
-// first; a file over HANDOFF_THREADS_MAX_BYTES, not ours, or not 0600-safe is read as empty, and each
-// entry is checked again when it's read. Written by a new file and a rename. Fails soft: a failed write
-// keeps the choice in memory for this run.
+// Session ids, a mode and a time only. A cleared choice is kept as a marker with its own time, so a
+// choice another pitwall on the same home still holds, older, can't bring it back. At most
+// HANDOFF_THREADS_MAX entries, the oldest going first; a file over HANDOFF_THREADS_MAX_BYTES, not ours,
+// or not 0600-safe is read as empty, and each entry is checked again when it's read. Written by a new
+// file and a rename, after reading the file again and merging it per thread, the newer `at` winning, so
+// two pitwalls on one home never drop each other's choices (W217 option A's re-review). Fails soft: a
+// failed write keeps the choice in memory for this run, and reload() keeps it while it's newer.
 //
 //   GET  HANDOFF_MODE_PATH     HandoffModeSettings
 //   POST HANDOFF_MODE_PATH     a HandoffModeUpdate; answers HandoffModeSettings, or 400 { error }
@@ -72,14 +75,43 @@ interface ThreadChoice {
   at: number;
 }
 
-/** The choices in `file`, newest HANDOFF_THREADS_MAX, or none when it's missing, too large, not ours or not valid. */
-export function readHandoffThreads(file: string): Map<string, ThreadChoice> {
-  return readHandoffThreadsFile(file) ?? new Map();
+/** A thread's entry: its choice, or, with no `mode`, a cleared choice's marker. */
+interface ThreadEntry {
+  mode?: HandoffMode;
+  at: number;
 }
 
-/** As readHandoffThreads(), but undefined when the file is missing, too large, not ours or not valid. */
-function readHandoffThreadsFile(file: string): Map<string, ThreadChoice> | undefined {
-  const threads = new Map<string, ThreadChoice>();
+/** The choices in `file`, from its newest HANDOFF_THREADS_MAX entries, or none when it's missing, too large, not ours or not valid. */
+export function readHandoffThreads(file: string): Map<string, ThreadChoice> {
+  const choices = new Map<string, ThreadChoice>();
+  for (const [id, entry] of readHandoffThreadsFile(file) ?? []) if (entry.mode !== undefined) choices.set(id, { mode: entry.mode, at: entry.at });
+  return choices;
+}
+
+/** The newest HANDOFF_THREADS_MAX of `entries`, oldest first. */
+function newest(entries: Iterable<[string, ThreadEntry]>): Map<string, ThreadEntry> {
+  return new Map([...entries].sort((a, b) => a[1].at - b[1].at).slice(-HANDOFF_THREADS_MAX));
+}
+
+/** `mine` and `theirs` merged per thread, the newer `at` winning, `theirs` on a tie; the newest HANDOFF_THREADS_MAX. */
+function mergeThreads(mine: Map<string, ThreadEntry>, theirs: Map<string, ThreadEntry>): Map<string, ThreadEntry> {
+  const merged = new Map(theirs);
+  for (const [id, entry] of mine) {
+    const other = merged.get(id);
+    if (other === undefined || entry.at > other.at) merged.set(id, entry);
+  }
+  return newest(merged);
+}
+
+const sameThreads = (a: Map<string, ThreadEntry>, b: Map<string, ThreadEntry>): boolean =>
+  a.size === b.size &&
+  [...a].every(([id, entry]) => {
+    const other = b.get(id);
+    return other !== undefined && other.mode === entry.mode && other.at === entry.at;
+  });
+
+/** The entries in `file`, markers included, or undefined when it's missing, too large, not ours or not valid. */
+function readHandoffThreadsFile(file: string): Map<string, ThreadEntry> | undefined {
   let fd: number | undefined;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -95,20 +127,19 @@ function readHandoffThreadsFile(file: string): Map<string, ThreadChoice> | undef
     }
     const body: unknown = JSON.parse(buffer.subarray(0, read).toString('utf8'));
     if (!isRecord(body) || body.v !== 1 || !isRecord(body.threads)) return undefined;
-    const entries: [string, ThreadChoice][] = [];
+    const entries: [string, ThreadEntry][] = [];
     for (const [id, entry] of Object.entries(body.threads)) {
-      if (!isSessionUuid(id) || !isRecord(entry) || !isHandoffMode(entry.mode) || typeof entry.at !== 'number' || !Number.isFinite(entry.at)) continue;
-      entries.push([id, { mode: entry.mode, at: entry.at }]);
+      if (!isSessionUuid(id) || !isRecord(entry) || typeof entry.at !== 'number' || !Number.isFinite(entry.at)) continue;
+      if (isHandoffMode(entry.mode)) entries.push([id, { mode: entry.mode, at: entry.at }]);
+      else if (entry.cleared === true) entries.push([id, { at: entry.at }]);
     }
-    entries.sort((a, b) => a[1].at - b[1].at);
-    for (const [id, choice] of entries.slice(-HANDOFF_THREADS_MAX)) threads.set(id, choice);
+    return newest(entries);
   } catch {
     // Missing, unreadable or not JSON: no choices.
     return undefined;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
-  return threads;
 }
 
 export interface HandoffModeStoreOptions {
@@ -132,9 +163,11 @@ export class HandoffModeStore {
   readonly #file: string | undefined;
   readonly #now: () => number;
   #override: HandoffMode | undefined;
-  #threads: Map<string, ThreadChoice>;
+  #threads: Map<string, ThreadEntry>;
   /** Since when all of pitwall's `auto` applies: this run's start, or when the override last made it `auto` (W217 option A's review, M1). */
   #globalAutoAt: number;
+  /** The pid AutoContinue reports holds its lock and may not be a pitwall (the re-review). */
+  #autoLockHeldBy: number | undefined;
   readonly #listeners = new Set<() => void>();
   #version = 0;
 
@@ -144,24 +177,22 @@ export class HandoffModeStore {
     this.#home = options.home === undefined ? undefined : path.resolve(options.home);
     this.#file = this.#home === undefined ? undefined : path.join(this.#home, HANDOFF_THREADS_FILE);
     this.#now = options.now ?? Date.now;
-    this.#threads = this.#file === undefined ? new Map() : readHandoffThreads(this.#file);
+    this.#threads = this.#file === undefined ? new Map() : (readHandoffThreadsFile(this.#file) ?? new Map());
     this.#globalAutoAt = options.startedAt ?? Date.now();
   }
 
   /**
    * Reads the threads' choices again from the file, so a choice another pitwall on the same home made
-   * counts (W217 option A's review, M3). Kept as they are when the file is missing or not valid.
+   * counts (W217 option A's review, M3), merged per thread: one of this pitwall's newer than the file's,
+   * such as one whose write failed, stays (the re-review). Kept as they are when the file is missing or not valid.
    */
   reload(): void {
     if (this.#file === undefined) return;
     const read = readHandoffThreadsFile(this.#file);
     if (read === undefined) return;
-    const same = read.size === this.#threads.size && [...read].every(([id, choice]) => {
-      const mine = this.#threads.get(id);
-      return mine !== undefined && mine.mode === choice.mode && mine.at === choice.at;
-    });
-    if (same) return;
-    this.#threads = read;
+    const merged = mergeThreads(this.#threads, read);
+    if (sameThreads(merged, this.#threads)) return;
+    this.#threads = merged;
     this.#changed();
   }
 
@@ -189,7 +220,13 @@ export class HandoffModeStore {
       ...(this.#override === undefined ? {} : { override: this.#override }),
       effective: this.mode(),
       ...(this.#configFile === undefined ? {} : { configFile: this.#configFile }),
+      ...(this.#autoLockHeldBy === undefined ? {} : { autoLockHeldBy: this.#autoLockHeldBy }),
     };
+  }
+
+  /** AutoContinue's onLockStuck: the pid holding its lock that may not be a pitwall, or undefined. */
+  setAutoLockHeldBy(pid: number | undefined): void {
+    this.#autoLockHeldBy = pid;
   }
 
   /** Replaces the override with `body`'s, a HandoffModeUpdate, once it passes the check. */
@@ -215,8 +252,8 @@ export class HandoffModeStore {
   threadMode(sessionId: string, lineage: Pick<LineageStore, 'observedBack'> | undefined): HandoffMode | undefined {
     if (this.#threads.size === 0) return undefined;
     for (const id of this.#chainBack(sessionId, lineage)) {
-      const choice = this.#threads.get(id);
-      if (choice !== undefined) return choice.mode;
+      const mode = this.#threads.get(id)?.mode;
+      if (mode !== undefined) return mode;
     }
     return undefined;
   }
@@ -230,28 +267,31 @@ export class HandoffModeStore {
    * Sets `sessionId`'s thread's choice, kept by the thread's first session id, or clears it with `null`.
    * Any choice kept by another session of the same chain goes, so a thread has one. The chain is the
    * observed one only, so a choice across an inferred link is never deleted (the review's must-do 3).
+   * The file is read and merged first, so another pitwall's newer choices stay (the re-review); a cleared
+   * choice leaves a marker. Each new entry is later than the one it replaces, so it wins the next merge.
    */
   setThread(sessionId: string, mode: HandoffMode | null, lineage: Pick<LineageStore, 'observedBack'> | undefined): HandoffThreadSettings {
     const chain = this.#chainBack(sessionId, lineage);
     const thread = chain.at(-1) ?? sessionId;
+    const read = this.#file === undefined ? undefined : readHandoffThreadsFile(this.#file);
+    const before = this.#threads;
+    const next = read === undefined ? new Map(before) : mergeThreads(before, read);
+    const now = this.#now();
+    const after = (id: string) => Math.max(now, (next.get(id)?.at ?? -Infinity) + 1);
     let changed = false;
-    for (const id of chain) if (this.#threads.delete(id)) changed = true;
-    if (mode !== null) {
-      this.#threads.set(thread, { mode, at: this.#now() });
+    for (const id of chain) {
+      if (next.get(id)?.mode === undefined || (id === thread && mode !== null)) continue;
+      next.set(id, { at: after(id) });
       changed = true;
-      while (this.#threads.size > HANDOFF_THREADS_MAX) {
-        let oldest: string | undefined;
-        let at = Infinity;
-        for (const [id, choice] of this.#threads) if (choice.at < at) [oldest, at] = [id, choice.at];
-        if (oldest === undefined) break;
-        this.#threads.delete(oldest);
-      }
     }
-    if (changed) {
-      this.#write();
-      this.#changed();
+    if (mode !== null) {
+      next.set(thread, { mode, at: after(thread) });
+      changed = true;
     }
-    return { thread, ...(mode === null ? {} : { mode }), effective: mode ?? this.mode() };
+    this.#threads = changed ? newest(next) : next;
+    if (changed) this.#write();
+    if (changed || !sameThreads(before, this.#threads)) this.#changed();
+    return { thread, ...(mode === null ? {} : { mode }), effective: this.effective(sessionId, lineage) };
   }
 
   /** `snapshot` with `handoffMode`, all of pitwall's, and each session's that isn't `ask` with no choice of its own; itself when all is `ask`. */
@@ -303,8 +343,8 @@ export class HandoffModeStore {
 
   #write(): void {
     if (this.#file === undefined || this.#home === undefined) return;
-    const threads: Record<string, ThreadChoice> = {};
-    for (const [id, choice] of this.#threads) threads[id] = choice;
+    const threads: Record<string, { mode: HandoffMode; at: number } | { cleared: true; at: number }> = {};
+    for (const [id, entry] of this.#threads) threads[id] = entry.mode === undefined ? { cleared: true, at: entry.at } : { mode: entry.mode, at: entry.at };
     const temporary = `${this.#file}.${randomBytes(6).toString('hex')}.tmp`;
     try {
       ensureLaunchDir(this.#home);

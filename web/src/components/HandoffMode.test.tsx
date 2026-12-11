@@ -52,6 +52,10 @@ describe("Preferences: the hand-off mode's row (W217)", () => {
     expect(readHandoffModeSettings(SETTINGS)).toEqual(SETTINGS);
     expect(readHandoffModeSettings({ ...SETTINGS, effective: 'yes' })).toBeUndefined();
     expect(readHandoffModeSettings({ ...SETTINGS, override: 3 })).toBeUndefined();
+    // A stuck auto-continue lock's pid (the re-review): kept when it's a pid, dropped otherwise.
+    expect(readHandoffModeSettings({ ...SETTINGS, autoLockHeldBy: 4242 })).toEqual({ ...SETTINGS, autoLockHeldBy: 4242 });
+    expect(readHandoffModeSettings({ ...SETTINGS, autoLockHeldBy: 'x' })).toEqual(SETTINGS);
+    expect(HANDOFF_MODE_TEXT.lockHeld(4242)).toContain('process 4242');
   });
 
   it("shows the config file's default, sends a choice and Reset as the override, and puts a refusal back", async () => {

@@ -10,6 +10,7 @@
 // so the Terminal tab holds back its own keys while the server types /clear and the prompt (W217's review).
 
 import { useContext, useRef, useState } from 'react';
+import type { SessionSummary } from '../../src/shared/protocol.js';
 import { ApiContext } from './api.js';
 import { clearAndContinue, type ClearOutcome } from './spinOff.js';
 
@@ -24,6 +25,16 @@ let serverClearing: ReadonlySet<string> = new Set();
 /** The sessions whose job an automatic continue is typing into now (AutoContinueNote `running`), from each snapshot. */
 export function setServerClearing(sessionIds: Iterable<string>): void {
   serverClearing = new Set(sessionIds);
+}
+
+/**
+ * The session ids to hold for each snapshot's `running` notes: the job's session and the one it's moving
+ * from, `from`, so a Terminal tab still on the old session is held too (W217 option A's re-review).
+ */
+export function serverClearingIds(sessions: Iterable<Pick<SessionSummary, 'sessionId' | 'autoContinue'>>): string[] {
+  const ids: string[] = [];
+  for (const session of sessions) if (session.autoContinue?.kind === 'running') ids.push(session.sessionId, session.autoContinue.from);
+  return ids;
 }
 
 /** Whether any place on the page, or the server's automatic continue, is clearing `sessionId` now: read in the same tick as a key, before React renders. */

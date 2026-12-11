@@ -493,6 +493,8 @@ export interface Fields {
    * message: past 64 KiB, `assistantText` has lost it. The same string as `assistantText` until then.
    */
   assistantTail?: string;
+  /** The newest line of that text's timestamp: when a spin-off block at its end was written (SpinOff's `at`, W217 option A's re-review). */
+  assistantTextMs?: number;
   userPrompt?: string;
   /** True when a prompt came after the newest assistant text, in file order. */
   promptAfterText?: boolean;
@@ -635,6 +637,8 @@ export function applyEntry(fields: Fields, entry: unknown): void {
     if (!sameMessage) fields.assistantMessageId = text.id;
     fields.assistantText = cap(joined, ASSISTANT_TEXT_KEEP);
     fields.assistantTail = tail(joinedTail, ASSISTANT_TEXT_KEEP);
+    if (at !== undefined) fields.assistantTextMs = at;
+    else if (!sameMessage) delete fields.assistantTextMs;
     fields.promptAfterText = false;
     return;
   }
@@ -1016,7 +1020,11 @@ function toInfo(state: FileState): TranscriptInfo {
   if (fields.assistantText !== undefined) {
     const derived = derive(state, fields.assistantText, fields.assistantTail ?? fields.assistantText);
     if (derived.askedYou !== undefined && fields.promptAfterText !== true) info.askedYou = derived.askedYou;
-    if (derived.spinOff !== undefined && fields.promptAfterText !== true) info.spinOff = derived.spinOff;
+    if (derived.spinOff !== undefined && fields.promptAfterText !== true) {
+      // The block's own time, not lastActivityAt, which a later /model or task notification moves (W217 option A's re-review).
+      const spinOff = derived.spinOff;
+      info.spinOff = spinOff.kind === 'proposal' && fields.assistantTextMs !== undefined ? { ...spinOff, at: new Date(fields.assistantTextMs).toISOString() } : spinOff;
+    }
     if (fields.promptAfterText !== true) info.assistantEnding = fields.assistantTail ?? fields.assistantText;
   }
   if (fields.userPrompt !== undefined) info.lastUserPrompt = fields.userPrompt;
