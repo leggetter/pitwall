@@ -243,6 +243,13 @@ export interface SessionSummary {
   status?: ProcessStatus;
   state?: BackgroundState;
   waitingFor?: WaitingFor;
+  /**
+   * True for a running background job that is blocked on your reply, not at a dialog (W254, spike 025):
+   * the listing says blocked, idle and no waitingFor (listingWaitsOnReply()), and its `state.json` says
+   * the turn ended asking you something (readReplyWait()). Clear and continue is offered on a blocked
+   * job only then; the server reads both again before each keystroke.
+   */
+  waitsOnReply?: true;
   /** ISO 8601. */
   startedAt: string;
   /**

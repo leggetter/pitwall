@@ -205,6 +205,18 @@ export function newSessionDirectory(selection: Selection, roots: readonly string
   return directoryProblem(selection.repo, roots, tab) === undefined ? selection.repo : undefined;
 }
 
+/**
+ * The root tab New session is scoped to when it opens with a folder already filled in, from a spin-off's
+ * or a pull request's Start (W256): the folder's own root, or the open tab when no root holds it, so
+ * directoryProblem() still says why. W38's tab rule is about where a session is listed, not safety; the
+ * server's spawn check takes a folder under any root, and you read the filled-in folder before Start.
+ * After Start, the page opens the session in its own root tab (W63). Undefined with one root, as `tab` is.
+ */
+export function prefilledTab(cwd: string, roots: readonly string[], tab: string | undefined): string | undefined {
+  if (tab === undefined) return undefined;
+  return rootOf(cwd, roots) ?? tab;
+}
+
 function isWithin(root: string, dir: string): boolean {
   const clean = dir.length > 1 ? dir.replace(/\/+$/, '') : dir;
   return clean === root || clean.startsWith(root.endsWith('/') ? root : `${root}/`);

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SPAWN_PATH, type ConversationPage, type IndexSnapshot, type SessionSummary } from '../../../src/shared/protocol.js';
 import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { shortenHome as short } from '../format.js';
-import { newSessionDirectory } from '../spawn.js';
+import { newSessionDirectory, prefilledTab } from '../spawn.js';
 import { group, minutesAgo, NOW, session, snapshot } from '../test/fixtures.js';
 import { fakeHistory } from '../test/history.js';
 import { AppShell } from './AppShell.js';
@@ -103,6 +103,25 @@ describe('newSessionDirectory', () => {
     // With a root tab open (W38), only a directory in that tab.
     expect(newSessionDirectory({ repo: `${CODE}/oss/thing` }, [CODE, `${CODE}/oss`], CODE)).toBeUndefined();
     expect(newSessionDirectory({ repo: `${CODE}/oss/thing` }, [CODE, `${CODE}/oss`], `${CODE}/oss`)).toBe(`${CODE}/oss/thing`);
+  });
+});
+
+describe('prefilledTab (W256)', () => {
+  const OSS = '/Users/example/oss';
+  const roots = [CODE, OSS];
+
+  it("is the filled-in folder's own root, whichever tab is open", () => {
+    expect(prefilledTab(`${OSS}/blog`, roots, CODE)).toBe(OSS);
+    expect(prefilledTab(DEMO, roots, OSS)).toBe(CODE);
+    expect(prefilledTab(DEMO, roots, CODE)).toBe(CODE);
+  });
+
+  it('is the open tab for a folder under no root, so New session still says why', () => {
+    expect(prefilledTab('/tmp/elsewhere', roots, CODE)).toBe(CODE);
+  });
+
+  it('is undefined with one root, as the open tab is', () => {
+    expect(prefilledTab(DEMO, [CODE], undefined)).toBeUndefined();
   });
 });
 

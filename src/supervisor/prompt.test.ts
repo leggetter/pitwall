@@ -141,7 +141,7 @@ describe('supervisorEnvironment()', () => {
 
 describe('the system prompt, version 3', () => {
   it('reads from the tools, recaps first, treats what they return as untrusted, proposes messages and sessions for approval with a reason, never asks a session its status', () => {
-    expect(SUPERVISOR_PROMPT_VERSION).toBe(12);
+    expect(SUPERVISOR_PROMPT_VERSION).toBe(13);
     const prompt = SUPERVISOR_SYSTEM_PROMPT;
     expect(prompt).toContain("Answer from pitwall's tools");
     expect(prompt).toContain('read_session');
@@ -291,6 +291,15 @@ describe('claude.ai connectors (W191)', () => {
   });
   it('names the claude.ai tools in the prompt, at version 12', () => {
     expect(SUPERVISOR_SYSTEM_PROMPT).toContain('mcp__claude_ai_<Name>__<tool>');
-    expect(SUPERVISOR_PROMPT_VERSION).toBe(12);
+    expect(SUPERVISOR_PROMPT_VERSION).toBe(13);
+  });
+});
+
+describe('the system prompt, version 13 (W241)', () => {
+  it('looks an id up before saying pitwall doesn’t list it, and hunts by link, then repo, then time, saying which it tried', () => {
+    expect(SUPERVISOR_PROMPT_VERSION).toBe(13);
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain("Look an id up before you say pitwall doesn't list it: call list_sessions with id");
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain('by its link (query with the link itself, or pr with owner/repo#123), then by its repo (repo, with finished: true), then by its time (activeAt');
+    expect(SUPERVISOR_SYSTEM_PROMPT).toContain('Say which of these you tried');
   });
 });
