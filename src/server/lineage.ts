@@ -235,7 +235,6 @@ export class LineageStore {
   #version = 0;
   #indexed: { version: number; index: LineIndex } | undefined;
   #successors: ({ version: number } & SuccessorMaps) | undefined;
-  #clearIndexed: { version: number; index: LineIndex } | undefined;
   /** The last listing's background rows by job short id. */
   #jobs = new Map<string, Seen>();
   /** Jobs backfilled this run, by short id and the session id the listing gave. */
@@ -286,10 +285,15 @@ export class LineageStore {
    */
   soleSuccessorOf(sessionId: string, options: { inferred?: boolean; running?: (sessionId: string) => boolean } = {}): string | undefined {
     const maps = this.#successorMaps();
-    // A session that still runs isn't the session that continued it (W259): only its `clear` lines count.
-    const clearsOnly = options.running?.(sessionId) === true;
-    const found = (options.inferred === false ? (clearsOnly ? maps.observedClears : maps.observed) : clearsOnly ? maps.clears : maps.next).get(sessionId);
-    return found?.size === 1 ? [...found][0] : undefined;
+    const found = (options.inferred === false ? maps.observed : maps.next).get(sessionId);
+    const sole = found?.size === 1 ? [...found][0] : undefined;
+    // A session that still runs isn't the session that continued it (W259): its sole successor is dropped
+    // unless that line is a `clear`. Dropped, never swapped for another line (W259's security review), so a
+    // `clear` that was ambiguous beside a `continue`, or an inferred one hidden by an observed `continue`,
+    // doesn't become the successor while the session runs.
+    if (sole === undefined || options.running?.(sessionId) !== true) return sole;
+    const clears = (options.inferred === false ? maps.observedClears : maps.clears).get(sessionId);
+    return clears?.has(sole) === true ? sole : undefined;
   }
 
   /**
@@ -299,9 +303,10 @@ export class LineageStore {
    * a `clear` is the same job or process under a new session id, so it always follows.
    */
   successorOf(sessionId: string, options: { running?: (sessionId: string) => boolean } = {}): string | undefined {
-    if (options.running?.(sessionId) !== true) return this.linksOf(sessionId).to;
-    if (this.#clearIndexed === undefined || this.#clearIndexed.version !== this.#version) this.#clearIndexed = { version: this.#version, index: indexLines(this.#lines.filter((line) => line.how === 'clear')) };
-    return this.#clearIndexed.index.byFrom.get(sessionId)?.to;
+    const next = this.chain(sessionId).forward[0];
+    if (next === undefined) return undefined;
+    // Dropped, never swapped for an older `clear` (W259's security review).
+    return options.running?.(sessionId) === true && next.how !== 'clear' ? undefined : next.to;
   }
 
   #successorMaps(): SuccessorMaps {

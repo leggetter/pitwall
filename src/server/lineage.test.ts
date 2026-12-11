@@ -153,11 +153,14 @@ describe('soleSuccessorOf', () => {
     expect(store.soleSuccessorOf(A, { inferred: false, running })).toBeUndefined();
     expect(store.successorOf(C, { running })).toBe(D);
     expect(store.soleSuccessorOf(C, { inferred: false, running })).toBe(D);
-    // A `continue` beside a `clear`: two successors, but while it runs only the `clear` counts.
+    // A `continue` beside a `clear`: ambiguous, and running drops successors, never swaps one in
+    // (W259's security review): the `clear` that was ambiguous doesn't become the answer.
     expect(store.record({ from: C, to: A, how: 'continue' })).toBe(true);
     expect(store.soleSuccessorOf(C, { inferred: false })).toBeUndefined();
-    expect(store.soleSuccessorOf(C, { inferred: false, running })).toBe(D);
-    expect(store.successorOf(C, { running })).toBe(D);
+    expect(store.soleSuccessorOf(C, { inferred: false, running })).toBeUndefined();
+    // The nearest line is the newer `continue`: while C runs it's dropped, not swapped for the older `clear`.
+    expect(store.successorOf(C)).toBe(A);
+    expect(store.successorOf(C, { running })).toBeUndefined();
   });
 });
 
