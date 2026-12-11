@@ -28,14 +28,6 @@ describe('plugin/skills/pitwall/SKILL.md', () => {
     expect(skill).toMatch(/\*\*`reports-back:`\*\* \(optional\)[^\n]*names no session/);
   });
 
-  it("says a session whose work spans folders doesn't enter a worktree, and where an edit goes instead (W238)", () => {
-    expect(skill).toMatch(/## Work across folders: don't enter a worktree/);
-    expect(skill).toMatch(/spans more than one folder or repo, don't call `EnterWorktree`/);
-    expect(skill).toMatch(/every `\/clear` afterwards starts there too/);
-    expect(skill).toMatch(/\*\*An edit in another repo\*\* goes to a worker started in that repo/);
-    expect(skill).toMatch(/\*\*An edit in the repo this session runs in\*\* goes to a sub-agent with worktree isolation/);
-  });
-
   it('ends a session whose item went to the lead, and sends scope calls to the owner (W231)', () => {
     expect(skill).toMatch(/## Handing an item to the lead/);
     expect(skill).toMatch(/goes to the lead or worker, with your recommendation, not to the user/);

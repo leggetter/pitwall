@@ -559,8 +559,8 @@ export function jobWorktreeOf(parsed: unknown): JobWorktree | undefined {
   return { path: worktree, startedIn };
 }
 
-// Control characters, zero-width, bidi marks and a BOM: a path with any of them is left out, not cleaned.
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+// Control characters, line and paragraph separators, zero-width and invisible characters, bidi marks and a BOM (W238 review): a path with any of them is left out, not cleaned.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
 
 function absolutePath(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length === 0 || value.length > PATH_MAX) return undefined;
