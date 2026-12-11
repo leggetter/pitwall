@@ -39,6 +39,22 @@
 // review): Claude Code lists a job whose turn ended as idle while a Monitor still runs, and the Monitor can
 // start a turn while pitwall types. The rule is clearVerdict() in src/shared/handoff.ts, which the index
 // also puts on the snapshot for the hand-off's card.
+//
+// The job's input box is emptied first (W260): every `claude attach` client on a job shares one input box
+// (W217's spike), so a draft left in it, from pitwall's Terminal tab or any terminal attached to the job,
+// would sit in front of `/clear` and the job would get `<draft>/clear` as one line. One Ctrl+C empties the
+// whole input on Claude Code 2.1.345, one line or many and wherever the cursor is, and on an empty prompt
+// only arms "ctrl+c again to detach" (W260's spike). A second Ctrl+C from any client on the job within
+// the window (it detached at 500 ms apart and not at 800 ms) detaches the one that pressed it into Claude
+// Code's agent view, where typed text would go to other sessions, so pitwall presses it once and waits
+// past that window.
+//
+// Before every keystroke group pitwall reads the job again, and then, in the same tick as the write, its
+// own PTY (W260's review): the output must have been quiet for quietMs (a new turn paints within about
+// 25 ms), or pitwall waits for quiet and reads everything again; the newest terminal title must not be a
+// working spinner (isWorkingTitle()) or the agent view's (isAgentViewTitle(), W258's check); and the PTY
+// must not have left the job's screen since it was ready (the alternate screen ended, or Claude Code's
+// detach marker), which also covers a detach that shows a folder-trust prompt and sets no title.
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import type { Context, Hono } from 'hono';
@@ -46,6 +62,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { AgentRow, AgentsSource } from '../index/agents.js';
 import { isRecord } from '../index/guards.js';
 import { readJobClearState, type JobClearState } from '../index/jobs.js';
+import { isAgentViewTitle, isWorkingTitle } from '../shared/agentView.js';
 import { clearVerdict, isOwnHandoff, listingWaitsOnReply, typedPromptProblem } from '../shared/handoff.js';
 import {
   clearAndContinuePath,
@@ -79,6 +96,11 @@ export interface ClearTimings {
   settleMs: number;
   /** After Enter, before the PTY is closed, so the prompt has gone in. */
   afterPromptMs: number;
+  /**
+   * After the Ctrl+C that empties the input, before anything else is typed (W260's spike: a second Ctrl+C
+   * from any client detached at 500 ms apart and not at 800 ms; two Escs opened rewind at 700 ms and not at 1 s).
+   */
+  emptyWaitMs: number;
 }
 
 export const CLEAR_TIMINGS: ClearTimings = {
@@ -89,6 +111,7 @@ export const CLEAR_TIMINGS: ClearTimings = {
   pollMs: 250,
   settleMs: 500,
   afterPromptMs: 1500,
+  emptyWaitMs: 1500,
 };
 
 /** Terminal sizes for the PTY: the attach socket's own range, a plain size. */
@@ -102,6 +125,37 @@ const SAFE_SHORT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const BRACKETED_PASTE_ON = '\u001b[?2004h';
 const PASTE_START = '\u001b[200~';
 const PASTE_END = '\u001b[201~';
+/** Ctrl+C: empties the job's whole input box (W260). Sent once per run, never twice: a second detaches. */
+export const EMPTY_INPUT = '\u0003';
+/** The longest unfinished title sequence carried from one chunk of output to the next. */
+const TITLE_CARRY_MAX = 1024;
+/**
+ * The PTY has left the job's screen (W260's review): the alternate screen ended, which `claude attach` does
+ * on a detach, or Claude Code's own detach marker, an APC sequence.
+ */
+const LEFT_MARKERS = ['\u001b[?1049l', '\u001b_cc-detach-msg;'];
+const LEFT_TAIL = Math.max(...LEFT_MARKERS.map((marker) => marker.length)) - 1;
+
+/**
+ * The terminal titles (OSC 0 and 2) set in `data`, read on from `carry`, the unfinished end of the chunk
+ * before; returns the carry for the next chunk. A sequence longer than TITLE_CARRY_MAX is dropped.
+ */
+export function readTitles(carry: string, data: string): { titles: string[]; carry: string } {
+  const joined = carry + data;
+  const titles: string[] = [];
+  let end = 0;
+  for (const match of joined.matchAll(/\u001b\][02];([^\u0007\u001b]*)(?:\u0007|\u001b\\)/g)) {
+    titles.push(match[1]!);
+    end = match.index + match[0].length;
+  }
+  const rest = joined.slice(end);
+  // A title whose rest is in the next chunk: from its last start, with no terminator yet, or only the ESC of
+  // its ESC `\` (W260's review). Otherwise the end may be the start of one: ESC, ESC ], ESC ]0 or ESC ]2.
+  const start = Math.max(rest.lastIndexOf('\u001b]0;'), rest.lastIndexOf('\u001b]2;'));
+  const open = start === -1 ? '' : rest.slice(start);
+  const unfinished = /^\u001b\][02];[^\u0007\u001b]*\u001b?$/.test(open) ? open : (/\u001b(?:\][02]?)?$/.exec(rest)?.[0] ?? '');
+  return { titles, carry: unfinished.length <= TITLE_CARRY_MAX ? unfinished : '' };
+}
 
 /** The job a Clear and continue is for, from the snapshot's summary of the session that proposed it. */
 export interface ClearJob {
@@ -165,7 +219,40 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
   const ABORTED = 'pitwall is closing, so Clear and continue stopped.';
   class Aborted extends Error {}
 
+  /** What has gone into the job so far, said at the end of an error. Only these two leave `typed` unset. */
+  const NOTHING_TYPED = 'Nothing was typed.';
+  const ONLY_EMPTIED = 'pitwall had emptied the job’s input box with Ctrl+C and typed nothing else.';
   const fail = (status: 409 | 429 | 502 | 504, error: string, typed?: true): ClearOutcome => ({ ok: false, status, error, ...(typed === true ? { typed } : {}) });
+  /** Said when the check right after pitwall's Ctrl+C finds a turn or a dialog (W260's review). */
+  const INTERRUPTED = 'pitwall’s Ctrl+C may have interrupted a turn that had just started: check the job.';
+
+  /**
+   * How far a run has got, for its errors: `typed` says what has gone into the job, `left` says it instead
+   * when pitwall's PTY has left the job's screen and the last keys may have gone there, not to the job.
+   */
+  interface Stage {
+    typed: string;
+    hasTyped: boolean;
+    left?: string;
+    /** Before any key: a moved session id means the card is out of date. */
+    before?: true;
+    /** Right after the Ctrl+C: a turn or a dialog found now may be one the Ctrl+C interrupted. */
+    afterEmpty?: true;
+  }
+  const START: Stage = { typed: NOTHING_TYPED, hasTyped: false, before: true };
+  const EMPTIED: Stage = { typed: ONLY_EMPTIED, hasTyped: false, afterEmpty: true };
+  const CLEAR_TYPED: Stage = {
+    typed: '“/clear” was typed but not run: check the job’s input box.',
+    hasTyped: true,
+    left: '“/clear” was typed without Enter, maybe into that screen and not the job: check the job’s input box.',
+  };
+  const CLEARED: Stage = { typed: '/clear ran; the prompt was not typed.', hasTyped: true };
+  const PASTED: Stage = {
+    typed: 'The prompt was pasted but not sent: check the job’s input box.',
+    hasTyped: true,
+    left: 'The prompt was pasted, maybe into that screen and not the job, and not sent: check the job’s input box.',
+  };
+  const refusal = (stage: Stage, why: string, status: 409 | 502 | 504 = 409): ClearOutcome => fail(status, `${why} ${stage.typed}`, stage.hasTyped ? true : undefined);
 
   /** The job's row in a fresh listing, or why not. */
   const readRow = async (job: ClearJob): Promise<{ row: AgentRow } | { gone: true } | { error: string }> => {
@@ -181,42 +268,42 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
    * (W254), and either way no task running or queued (W232). A missing or unknown state, a turn, a dialog,
    * a task, a file that can't be read and a failed job all refuse.
    */
-  const notTypeable = async (row: AgentRow, shortId: string, sessionId: string): Promise<string | undefined> => {
+  const notTypeable = async (row: AgentRow, shortId: string, sessionId: string): Promise<{ why: string; turn: boolean } | undefined> => {
     const read = await jobState(shortId, sessionId).catch((): JobClearState => ({ replyWait: 'unknown', inFlight: 'unknown' }));
     const verdict = clearVerdict({ state: row.state, status: row.status, waitingFor: row.waitingFor, ...read });
+    const no = (why: string, turn = false) => ({ why, turn });
     switch (verdict) {
       case 'ok':
         return undefined;
       case 'working':
-        return 'The job is still working,';
+        return no('The job is still working,', true);
       case 'tasks':
-        return row.state === 'blocked' ? 'The job is waiting for you but still running a task that could start a turn,' : 'The job still runs a task, such as a Monitor, that could start a turn,';
+        return no(row.state === 'blocked' ? 'The job is waiting for you but still running a task that could start a turn,' : 'The job still runs a task, such as a Monitor, that could start a turn,');
       case 'dialog':
-        return 'The job is waiting for you at a prompt or dialog, not its input box,';
+        return no('The job is waiting for you at a prompt or dialog, not its input box,', true);
       case 'unconfirmed':
-        if (listingWaitsOnReply(row)) return 'The job is waiting for you, but pitwall couldn’t confirm it’s at its input box and not a dialog,';
-        return row.state === 'done' ? 'pitwall couldn’t confirm from the job’s state.json that no task is running,' : `The job is waiting for you (${row.status ?? 'no status'}),`;
+        if (listingWaitsOnReply(row)) return no('The job is waiting for you, but pitwall couldn’t confirm it’s at its input box and not a dialog,');
+        return no(row.state === 'done' ? 'pitwall couldn’t confirm from the job’s state.json that no task is running,' : `The job is waiting for you (${row.status ?? 'no status'}),`);
       case 'not-idle':
-        return `The job is not idle (${row.state ?? 'no state'}, ${row.status ?? 'no status'}),`;
+        return no(`The job is not idle (${row.state ?? 'no state'}, ${row.status ?? 'no status'}),`);
     }
   };
 
   /**
    * The job's row if it is still the idle job pitwall means to type into: the single background row
    * with this short id, the expected session id, a worker, and notTypeable() says nothing against it.
-   * `typed` says in the error what has gone in so far.
+   * `stage` says in the error what has gone in so far.
    */
-  const idleRow = async (job: ClearJob, sessionId: string, typed: string, before: boolean): Promise<{ row: AgentRow } | { outcome: ClearOutcome }> => {
+  const idleRow = async (job: ClearJob, sessionId: string, stage: Stage): Promise<{ row: AgentRow } | { outcome: ClearOutcome }> => {
     const read = await readRow(job);
-    const hasTyped = typed !== 'Nothing was typed.';
-    const refuse = (why: string): { outcome: ClearOutcome } => ({ outcome: fail(409, `${why} ${typed}`, hasTyped ? true : undefined) });
-    if ('error' in read) return { outcome: fail(502, `${read.error} ${typed}`, hasTyped ? true : undefined) };
+    const refuse = (why: string): { outcome: ClearOutcome } => ({ outcome: refusal(stage, why) });
+    if ('error' in read) return { outcome: refusal(stage, read.error, 502) };
     if ('gone' in read) return refuse('The job isn’t listed any more.');
     const row = read.row;
-    if (row.sessionId !== sessionId) return refuse(before ? 'That job has moved on to another session since the card was drawn. Read its new state first.' : 'The job’s session id isn’t the one pitwall expected.');
+    if (row.sessionId !== sessionId) return refuse(stage.before ? 'That job has moved on to another session since the card was drawn. Read its new state first.' : 'The job’s session id isn’t the one pitwall expected.');
     if (row.pid === undefined) return refuse('The job has no running process, and attaching to it would restart it.');
-    const why = await notTypeable(row, job.shortId, sessionId);
-    if (why !== undefined) return refuse(`${why} so pitwall stopped before the next keystroke.`);
+    const no = await notTypeable(row, job.shortId, sessionId);
+    if (no !== undefined) return refuse(`${no.why} so pitwall stopped before the next keystroke.${no.turn && stage.afterEmpty ? ` ${INTERRUPTED}` : ''}`);
     return { row };
   };
 
@@ -232,8 +319,7 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
     let killTimer: NodeJS.Timeout | undefined;
     try {
       // 1. The job as it is now: a worker, and not in a turn or waiting on a dialog.
-      const NOTHING = 'Nothing was typed.';
-      const first = await idleRow(job, job.sessionId, NOTHING, true);
+      const first = await idleRow(job, job.sessionId, START);
       if ('outcome' in first) return first.outcome;
       const before = first.row;
 
@@ -242,6 +328,12 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
       let seen = false;
       let tail = '';
       let bracketed = false;
+      let title = '';
+      let titleCarry = '';
+      // Set once the job is ready to type into; from then on, leaving its screen stops the run (W260's review).
+      let watching = false;
+      let left = false;
+      let leftTail = '';
       try {
         const cwd = existsSync(before.cwd) ? before.cwd : homedir();
         pty = options.spawnPty(claudeBin, ['attach', job.shortId], {
@@ -268,10 +360,56 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
         const joined = tail + data;
         if (joined.includes(BRACKETED_PASTE_ON)) bracketed = true;
         tail = joined.slice(-BRACKETED_PASTE_ON.length);
+        const leaving = leftTail + data;
+        if (watching && LEFT_MARKERS.some((marker) => leaving.includes(marker))) left = true;
+        leftTail = leaving.slice(-LEFT_TAIL);
+        const read = readTitles(titleCarry, data);
+        titleCarry = read.carry;
+        if (read.titles.length > 0) title = read.titles.at(-1)!;
       });
+      /**
+       * Why pitwall won't type now, from its own PTY: attach ended, it left the job's screen or shows the
+       * agent view (W260), or the job's title says a turn runs (W260's review).
+       */
+      const ptyProblem = (stage: Stage): ClearOutcome | undefined => {
+        if (exited) return refusal(stage, '`claude attach` ended before pitwall could type the next keystroke.');
+        if (left || isAgentViewTitle(title)) {
+          const said = stage.left ?? stage.typed;
+          return fail(409, `pitwall’s terminal left the job’s screen for Claude Code’s list of sessions or another screen, which a second Ctrl+C from a terminal attached to the job does, so pitwall stopped. ${said}`, stage.hasTyped ? true : undefined);
+        }
+        if (isWorkingTitle(title)) {
+          return refusal(stage, `The job’s terminal title says it is working (${[...title.trimStart()][0]}), so pitwall stopped before the next keystroke.${stage.afterEmpty ? ` ${INTERRUPTED}` : ''}`);
+        }
+        return undefined;
+      };
       started.onExit(() => {
         exited = true;
       });
+      /**
+       * Types `keys` once the job is still typeable (idleRow()), its PTY still on the job's screen
+       * (ptyProblem()) and the output quiet for quietMs. The quiet is checked again after the reads, in the
+       * same tick as the write, so output that arrived during them (a turn starting) sends it back to
+       * waiting and reading again (W260's review).
+       */
+      const typeWhenQuiet = async (keys: string, sessionId: string, stage: Stage): Promise<ClearOutcome | undefined> => {
+        const quietBy = now() + timings.readyMaxMs;
+        for (;;) {
+          while (now() - lastData < timings.quietMs) {
+            const problem = ptyProblem(stage);
+            if (problem !== undefined) return problem;
+            if (now() >= quietBy) return refusal(stage, 'The job’s terminal didn’t go quiet in time for pitwall to type the next keystroke.', 504);
+            await sleep(timings.pollMs);
+          }
+          const check = await idleRow(job, sessionId, stage);
+          if ('outcome' in check) return check.outcome;
+          const problem = ptyProblem(stage);
+          if (problem !== undefined) return problem;
+          if (now() - lastData >= timings.quietMs) {
+            started.write(keys);
+            return undefined;
+          }
+        }
+      };
 
       // 3. Ready to type: the output has been quiet, and the job's input takes a bracketed paste.
       const readyBy = now() + timings.readyMaxMs;
@@ -282,23 +420,30 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
       }
       if (exited) return fail(409, '`claude attach` ended before pitwall could type. Nothing was typed.');
       if (!bracketed) return fail(409, 'The job’s terminal didn’t turn on bracketed paste, so pitwall can’t type a multi-line prompt as one message. Nothing was typed.');
+      watching = true;
 
-      // 4. /clear, then Enter as its own write. The job is read again before each keystroke group, so a
+      // 4. Empty the input box (W260): one Ctrl+C, then a wait past the window in which a second Ctrl+C,
+      // from any client on the job, would detach this one. The job is read again before it, as before
+      // every keystroke group, so a job that started a turn meanwhile isn't interrupted.
+      const notEmptied = await typeWhenQuiet(EMPTY_INPUT, job.sessionId, START);
+      if (notEmptied !== undefined) return notEmptied;
+      await sleep(timings.emptyWaitMs);
+
+      // 5. /clear, then Enter as its own write. The job is read again before each keystroke group, so a
       // job that turned to a dialog meanwhile gets no Enter (a dialog's default is Yes).
-      const beforeClear = await idleRow(job, job.sessionId, NOTHING, true);
-      if ('outcome' in beforeClear) return beforeClear.outcome;
-      started.write('/clear');
+      const notClear = await typeWhenQuiet('/clear', job.sessionId, EMPTIED);
+      if (notClear !== undefined) return notClear;
       await sleep(timings.enterGapMs);
-      const beforeEnter = await idleRow(job, job.sessionId, '“/clear” was typed but not run: check the job’s input box.', false);
-      if ('outcome' in beforeEnter) return beforeEnter.outcome;
-      started.write('\r');
+      const notEnter = await typeWhenQuiet('\r', job.sessionId, CLEAR_TYPED);
+      if (notEnter !== undefined) return notEnter;
 
-      // 5. Wait for the same job to list a new session id, with a worker.
+      // 6. Wait for the same job to list a new session id, with a worker.
       const clearBy = now() + timings.clearMaxMs;
       let after: AgentRow | undefined;
       let misses = 0;
       while (after === undefined) {
         if (exited) return fail(409, '`claude attach` ended after /clear was typed, so the prompt was not typed. Check the job.');
+        if (left || isAgentViewTitle(title)) return fail(409, 'pitwall’s terminal left the job’s screen after /clear and Enter were typed, so the prompt was not typed. Check whether /clear ran in the job.', true);
         if (now() >= clearBy) return fail(504, 'The job didn’t list a new session id in time, so the prompt was not typed. /clear may or may not have run: check the job.');
         await sleep(timings.pollMs);
         const next = await readRow(job);
@@ -314,17 +459,15 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
         if (next.row.sessionId !== job.sessionId && next.row.pid !== undefined && (await notTypeable(next.row, job.shortId, next.row.sessionId)) === undefined) after = next.row;
       }
 
-      // 6. The prompt, bracketed, then Enter.
+      // 7. The prompt, bracketed, then Enter.
       await sleep(timings.settleMs);
       if (exited) return fail(409, '`claude attach` ended after /clear, so the prompt was not typed. The job has a new session; check it.');
       const newId = after.sessionId;
-      const beforePaste = await idleRow(job, newId, '/clear ran; the prompt was not typed.', false);
-      if ('outcome' in beforePaste) return beforePaste.outcome;
-      started.write(`${PASTE_START}${prompt}${PASTE_END}`);
+      const notPaste = await typeWhenQuiet(`${PASTE_START}${prompt}${PASTE_END}`, newId, CLEARED);
+      if (notPaste !== undefined) return notPaste;
       await sleep(timings.enterGapMs);
-      const beforePromptEnter = await idleRow(job, newId, 'The prompt was pasted but not sent: check the job’s input box.', false);
-      if ('outcome' in beforePromptEnter) return beforePromptEnter.outcome;
-      started.write('\r');
+      const notSent = await typeWhenQuiet('\r', newId, PASTED);
+      if (notSent !== undefined) return notSent;
       await sleep(timings.afterPromptMs);
 
       // The listing already gave both ids; the live diff may have recorded the clear first, and then this adds nothing.

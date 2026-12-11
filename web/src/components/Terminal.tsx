@@ -56,6 +56,7 @@
 
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ATTACH_COMMAND, attachSocketUrl, endMessage, startReconnectingAttach, type AttachEnd, type AttachEnv, type AttachSession, type AttachStatus, type EndNotice } from '../attach.js';
+import { isAgentViewTitle } from '../../../src/shared/agentView.js';
 import { isComposing } from '../composing.js';
 import { plainText } from '../format.js';
 import type { BadgeLook } from '../sessions.js';
@@ -111,16 +112,8 @@ export interface TerminalHandle {
   dispose(): void;
 }
 
-/**
- * Whether a terminal title is Claude Code's agent view's (W258): "claude agents", or "<n> awaiting
- * input · claude agents" once it has counted (Claude Code 2.1.345, spike in PLAN.md's W258). A session's
- * own screen sets an empty title, or none. Anchored to a count and lower-case words before the dot, so a
- * title such as "Fix · claude agents" doesn't freeze the tab (W258's review); other counters, such as
- * "1 working", still match.
- */
-export function isAgentViewTitle(title: string): boolean {
-  return /^(?:\d+ [a-z ]+?\s*·\s*)?claude agents$/.test(title.trim());
-}
+/** Whether a terminal title is Claude Code's agent view's (W258); shared with Clear and continue's PTY (W260). */
+export { isAgentViewTitle };
 
 /** xterm.js (xterm.ts), loaded on first use so the dashboard doesn't download it up front. */
 async function createTerminal(container: HTMLElement, options: XtermOptions): Promise<TerminalHandle> {
