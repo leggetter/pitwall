@@ -164,9 +164,9 @@ afterAll(() => {
 });
 
 describe('the tools', () => {
-  it('are the eight read-only ones, each with a schema that takes no other argument', () => {
+  it('are the nine read-only ones, each with a schema that takes no other argument', () => {
     const made = Object.values(tools());
-    expect(made.map((tool) => tool.name)).toEqual(['list_sessions', 'read_session', 'list_prs', 'get_recap', 'get_usage', 'session_lineage', 'why_state', 'pitwall_states']);
+    expect(made.map((tool) => tool.name)).toEqual(['list_sessions', 'read_session', 'search_transcripts', 'list_prs', 'get_recap', 'get_usage', 'session_lineage', 'why_state', 'pitwall_states']);
     for (const tool of made) {
       expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
       expect(tool.description).toContain('untrusted');

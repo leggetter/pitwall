@@ -2618,6 +2618,12 @@ export interface SessionRecap {
    * handoffProblem(), and no prompt or newer message has come since. Absent when there is none.
    */
   handoff?: string;
+  /**
+   * W247: the topics the session covered, at most RECAP_TOPICS_MAX of at most RECAP_TOPIC_MAX
+   * characters each, plain and on one line, for list_sessions' query. Untrusted. Absent from a recap
+   * made before W247, from Claude Code's own, and when the model gave none.
+   */
+  topics?: string[];
   /** ISO 8601: when it was made. */
   at: string;
   /** ISO 8601: the newest transcript entry it covers. */
@@ -2725,6 +2731,14 @@ export const RECAP_YOUR_MESSAGE_MAX = 600;
 
 /** The longest summary, the longest to-do, and the longest goal, working on and plan line (W150). */
 export const RECAP_FIELD_MAX = 400;
+
+/**
+ * W247 (the supervisor finds a session by what was said in it): the most topics a recap keeps, and
+ * the longest one, in characters, so list_sessions' query can match what a session covered that its
+ * summary leaves out, at little cost to the recap's size.
+ */
+export const RECAP_TOPICS_MAX = 8;
+export const RECAP_TOPIC_MAX = 60;
 
 /**
  * The most of a session's PRs a recap's input names (W150): its strong links
@@ -3064,6 +3078,7 @@ export const MCP_TOOLS = {
   sessionLineage: 'session_lineage',
   whyState: 'why_state',
   pitwallStates: 'pitwall_states',
+  searchTranscripts: 'search_transcripts',
   spawnSession: 'spawn_session',
   resumeSession: 'resume_session',
   approve: 'approve',

@@ -431,6 +431,8 @@ export async function startServerWithInternals(
               // W241: what list_sessions' query and activeAt also read, from the index's memory.
               findText: (sessionId) => indexer.findText?.(sessionId),
               activeIn: (sessionId, fromMs, toMs) => indexer.activeIn?.(sessionId, fromMs, toMs),
+              // W247: search_transcripts reads only the file the index found for a listed session.
+              transcriptFile: (sessionId) => indexer.transcriptFile?.(sessionId),
               ...(recaps === undefined ? {} : { recaps }),
               prs,
               // session_lineage (W167): the chain of sessions around one.

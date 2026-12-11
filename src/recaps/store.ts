@@ -168,6 +168,8 @@ export function storedText(sessionId: string, recap: SessionRecap): string {
       items: (planItems ?? []).map(({ text, state }) => ({ text, state })),
       changes: planChanges ?? '',
       ...(recap.handoff === undefined ? {} : { handoff: recap.handoff }),
+      // W247: optional, so a file from before it still reads, and the store's version stays 3.
+      ...(recap.topics === undefined || recap.topics.length === 0 ? {} : { topics: recap.topics }),
     },
   })}\n`;
 }
@@ -223,6 +225,10 @@ export function parseStoredRecap(text: string, sessionId: string, nowMs: number,
   if (answer.summary !== raw.summary || answer.title !== raw.title || answer.waitingOn !== raw.waitingOn) return undefined;
   // The hand-off (W210) as written, or none in the file and none in the answer.
   if ((answer.handoff ?? '') !== (raw.handoff ?? '') || (raw.handoff !== undefined && typeof raw.handoff !== 'string')) return undefined;
+  // The topics (W247) exactly as written, or none in the file and none in the answer.
+  if (raw.topics !== undefined && (!Array.isArray(raw.topics) || raw.topics.length === 0)) return undefined;
+  const keptTopics = (raw.topics ?? []) as unknown[];
+  if ((answer.topics ?? []).length !== keptTopics.length || (answer.topics ?? []).some((topic, i) => topic !== keptTopics[i])) return undefined;
   if (answer.goal !== raw.goal || answer.done !== raw.done || answer.workingOn !== raw.workingOn || answer.plan !== raw.plan) return undefined;
   if (answer.todos.length !== raw.todos.length) return undefined;
   // The plan's items (W172): exactly as written, changes "" for none; with an empty plan, none at all.

@@ -462,3 +462,21 @@ describe('the hand-off (W210)', () => {
     }
   });
 });
+
+describe('topics (W247)', () => {
+  it('keeps them across a restart, and a file without them still reads', () => {
+    const kept = recap({ topics: ['export bug', 'CSV quoting'] });
+    expect(JSON.parse(storedText(A, kept)).recap.topics).toEqual(['export bug', 'CSV quoting']);
+    expect((parseStoredRecap(storedText(A, kept), A, NOW) as SessionRecap).topics).toEqual(['export bug', 'CSV quoting']);
+    expect(JSON.parse(storedText(A, recap())).recap).not.toHaveProperty('topics');
+    expect(parseStoredRecap(storedText(A, recap()), A, NOW)).not.toHaveProperty('topics');
+  });
+
+  it("ignores a file whose topics pitwall didn't write", () => {
+    for (const bad of ['export bug', [], ['  padded  '], ['a​b'], Array.from({ length: 9 }, (_, i) => `t${i}`), ['same', 'SAME']]) {
+      const file = JSON.parse(storedText(A, recap({ topics: ['export bug'] })));
+      file.recap.topics = bad;
+      expect(parseStoredRecap(JSON.stringify(file), A, NOW), JSON.stringify(bad)).toBeUndefined();
+    }
+  });
+});
