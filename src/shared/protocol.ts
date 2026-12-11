@@ -2313,7 +2313,12 @@ export type AttachServerMessage =
   | { type: 'needs-restart' }
   | { type: 'attached' }
   | { type: 'exit'; code: number | null }
-  | { type: 'error'; error: string };
+  /**
+   * retry: the refusal is for now only (pitwall hasn't listed the sessions yet, or the session is
+   * still starting), and the socket closes with 1013. A Terminal tab that's reconnecting tries again
+   * (W206); a first attach shows the error, as before.
+   */
+  | { type: 'error'; error: string; retry?: true };
 
 // ---------------------------------------------------------------------------
 // Trust a folder (W214, spike 020): a WebSocket carrying a PTY that runs a bare

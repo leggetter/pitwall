@@ -250,11 +250,14 @@ export function createAttachServer(options: AttachOptions): AttachServer {
       if (message) send(message);
       ws.close(code);
     };
-    const fail = (error: string, code = WS_CLOSE_POLICY) => end(code, { type: 'error', error });
+    // A refusal for now only closes with 1013 and says so, so a reconnecting Terminal tab tries again (W206).
+    const fail = (error: string, code = WS_CLOSE_POLICY) =>
+      end(code, code === WS_CLOSE_TRY_AGAIN ? { type: 'error', error, retry: true } : { type: 'error', error });
 
     const open = async (message: Extract<AttachClientMessage, { type: 'open' }>) => {
       const lookup = resolveSession(indexer, message.sessionId);
-      if (!lookup.ok) return fail(LOOKUP_ERRORS[lookup.status]);
+      // Before the first snapshot, as right after pitwall restarts, the refusal is for now only (W206).
+      if (!lookup.ok) return fail(LOOKUP_ERRORS[lookup.status], lookup.status === 503 ? WS_CLOSE_TRY_AGAIN : WS_CLOSE_POLICY);
       const session = lookup.session;
       if (session.ended === true) {
         // Resumed moments ago, and listed as a background session from the next poll on.
