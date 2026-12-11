@@ -56,6 +56,14 @@ The new session knows nothing of this conversation. Write the prompt so it stand
 
 Write plain text. pitwall won't show a block with a control, zero-width, bidi or other invisible character in it, and says so on the card instead.
 
+## Handing an item to the lead (W231)
+
+Once an item is handed to the lead or to a worker, it is theirs, and this session stops running it.
+
+- **Scope calls go to the owner:** a question about what the item includes goes to the lead or worker, with your recommendation, not to the user. Ask the user only about a choice that is the user's, such as a decision about their own priorities, access or money.
+- **Finish when your own part is done:** when the question this session was asked is answered and its work has gone to the lead, say it's done and suggest ending the session. Don't stay to relay.
+- **The owner reports to the user:** tell the lead or worker to send PR links and questions to the user directly, not back through this session. Don't offer "message me when the PR is up".
+
 ## One at a time, and never twice
 
 pitwall shows the last block of your newest message in Needs you, and only while it ends the message. A later message without one clears it from Needs you. The block stays a card in your conversation in pitwall, and the link keeps it startable, so don't repeat a proposal in a later message to keep its card: in a terminal that's a screen of text to scroll past. To propose two sessions, propose one, and the next in a later turn.

@@ -22,4 +22,11 @@ describe('plugin/skills/pitwall/SKILL.md', () => {
     expect(skill).toMatch(/\*\*A spin-off\*\*[^\n]*result you don't need at all/);
     expect(skill).toMatch(/\*\*`reports-back:`\*\* \(optional\)[^\n]*names no session/);
   });
+
+  it('ends a session whose item went to the lead, and sends scope calls to the owner (W231)', () => {
+    expect(skill).toMatch(/## Handing an item to the lead/);
+    expect(skill).toMatch(/goes to the lead or worker, with your recommendation, not to the user/);
+    expect(skill).toMatch(/say it's done and suggest ending the session/);
+    expect(skill).toMatch(/directly, not back through this session/);
+  });
 });
