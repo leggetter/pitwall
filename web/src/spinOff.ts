@@ -362,6 +362,19 @@ export const SPIN_OFF_HANDOFF_START_NOTE = 'Start opens New session filled in wi
 /** The toast once a job is cleared and has its prompt. */
 export const clearedText = (name: string) => `Cleared ${name} and sent it the prompt. It carries on as the same job.`;
 
+// --- The Terminal tab's bar (W217 option B) -----------------------------------------------------------
+
+/** Beside the button, once the session has handed off and Clear and continue can type into it. */
+export const HANDED_OFF_LABEL = 'Handed off';
+/** The bar's button: Clear and continue, named for what it does to the job you're watching (Phil, 2026-12-01). */
+export const CLEAR_RESUME_LABEL = 'Clear context and resume';
+/** The button's tooltip, before its shortcut. */
+export const CLEAR_RESUME_TIP = 'Types /clear into this job, then its hand-off prompt as one message. The job, its name and its pull requests stay.';
+/** Under the bar while the button is off (W232's reason, the cards' clearWaitReason()). */
+export const clearResumeWaitNote = (reason: string): string => `${reason} Clear context and resume works once the job is idle or waiting on your reply.`;
+/** In the button's place once the server has cleared the job, until the view follows it (W230). */
+export const CLEARED_BAR_TEXT = 'Cleared and sent the prompt';
+
 // --- The Conversation tab's card (W209) --------------------------------------------------------------
 
 /**

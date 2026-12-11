@@ -66,7 +66,10 @@ import { Badge, type BadgeProps } from './Badge.js';
 import { Button } from './Button.js';
 import { FileLinksContext } from './FileLinks.js';
 import { InlineConfirm } from './InlineConfirm.js';
-import { KeyCaps } from './KeyCaps.js';
+import { KeyCaps, modEnter, usesCommandKey } from './KeyCaps.js';
+import { Tooltip } from './Tooltip.js';
+import { CLEAR_RESUME_LABEL, CLEAR_RESUME_TIP, CLEARED_BAR_TEXT, clearResumeWaitNote, HANDED_OFF_LABEL } from '../spinOff.js';
+import { useClearAndContinue, type OnCleared } from '../useClearAndContinue.js';
 import './Terminal.css';
 
 /** The restart confirmation: open, or busy once confirmed, until the attach has started or failed. */
@@ -278,6 +281,29 @@ export function pasteGoesToTerminal(active: Element | null, screen: HTMLElement,
   return view !== null && view.contains(active);
 }
 
+/**
+ * Clear context and resume's shortcut on the Terminal tab (W217 option B): ⌘ ↵ on Apple platforms, Ctrl ↵
+ * elsewhere, the design system's "submit" pair (modEnter()), with no other modifier and not while an input
+ * method composes. Anywhere in the tab, the screen included, it never reaches the session, whether or not
+ * the button shows: xterm.js would send it as a plain Enter, and a key that submits in one state and clears
+ * the context in another is a trap.
+ */
+export function isClearKey(event: KeyboardEvent, command = usesCommandKey()): boolean {
+  if (event.key !== 'Enter' || event.altKey || event.shiftKey || isComposing(event)) return false;
+  return command ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+/** The session has handed off and Clear and continue can type into it (canClearAndContinue()): the bar offers it. */
+export interface TerminalHandoff {
+  /** The proposal's key, which the server checks against the session's current one. */
+  key: string;
+  /** The session's name, as plain text, for the toast. */
+  from: string;
+  /** Why it's off now (clearWaitReason()), or undefined when the job is idle. */
+  wait?: string | undefined;
+  onCleared: OnCleared;
+}
+
 export interface SessionTerminalProps {
   sessionId: string;
   /** The token and socket factory for the attach. The view shows the Terminal tab only when it has one. */
@@ -305,15 +331,36 @@ export interface SessionTerminalProps {
   onAsk?: (target: Element | undefined) => void;
   /** The id for the hint that says how to type to it, which the view's Terminal tab is described by (W57). */
   typeHintId?: string;
+  /** The session's own hand-off, when Clear and continue can type into it: "Handed off" and Clear context and resume on the bar (W217). */
+  handoff?: TerminalHandoff | undefined;
 }
 
-export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, onRestartChange, wait = false, canFocus, onAsk, typeHintId }: SessionTerminalProps) {
+export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, onRestartChange, wait = false, canFocus, onAsk, typeHintId, handoff }: SessionTerminalProps) {
   // The box xterm.js opens in, inside the screen's padding: what the fit addon measures, and what a
   // resize is watched on (W74).
   const container = useRef<HTMLDivElement>(null);
   // The F6 hint, which describes xterm.js's textarea, so a screen reader in the terminal hears how to leave.
   const hintId = useId();
   const ownTypeHintId = useId();
+  // Clear context and resume (W217 option B): Clear and continue's one path, the cards' too.
+  const root = useRef<HTMLDivElement>(null);
+  const handoffWaitId = useId();
+  const { clearing, run: runClear } = useClearAndContinue(handoff?.onCleared);
+  const [clearError, setClearError] = useState<{ key: string; text: string }>();
+  const [clearedKey, setClearedKey] = useState<string>();
+  const handoffKey = handoff?.key;
+  // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
+  const handoffWaitShown = handoff?.wait !== undefined && !clearing;
+  const clearResume = async () => {
+    if (!handoff || handoff.wait !== undefined || clearedKey === handoff.key) return;
+    const { key } = handoff;
+    setClearError(undefined);
+    const outcome = await runClear(sessionId, key, handoff.from);
+    if (outcome?.kind === 'failed') setClearError({ key, text: outcome.error });
+    else if (outcome?.kind === 'cleared') setClearedKey(key);
+  };
+  const clearResumeRef = useRef(clearResume);
+  clearResumeRef.current = clearResume;
   // Whether focus is in the screen, xterm.js's textarea, for which hint the bar shows.
   const [focused, setFocused] = useState(false);
   const onAskRef = useRef(onAsk);
@@ -595,6 +642,22 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
     };
   }, []);
 
+  // ⌘ ↵ (Ctrl ↵) anywhere in the tab, the screen included: captured on the tab's root, ahead of the screen's
+  // own listeners and xterm.js, so it never reaches the session (W217). It runs Clear context and resume once
+  // when the bar offers it and it's on; a held key's repeats do nothing.
+  useEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isClearKey(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) void clearResumeRef.current();
+    };
+    element.addEventListener('keydown', onKey, true);
+    return () => element.removeEventListener('keydown', onKey, true);
+  }, []);
+
   // A paste while it's attached and focus isn't in the screen: to the terminal, which takes focus,
   // when pasteGoesToTerminal() says so (W151). A paste in the screen is xterm.js's own, and stops there.
   const attached = status.kind === 'attached';
@@ -637,7 +700,7 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
   const typeHint = status.kind === 'attached' && (!focused || held);
 
   return (
-    <div className="attach">
+    <div className="attach" ref={root}>
       <div className="attach-bar">
         {/* A status region, so each change is announced, as the connection badge's is. */}
         <span className="attach-status" data-status={status.kind} role="status">
@@ -659,6 +722,33 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
           </span>
         </span>
         <span className="attach-actions">
+          {handoff && (
+            <span className="attach-handoff" data-handoff={handoff.key}>
+              <span className="attach-handoff-label">{HANDED_OFF_LABEL}</span>
+              {clearedKey === handoff.key ? (
+                <span className="attach-handoff-label" role="status" data-handoff-cleared="">
+                  {CLEARED_BAR_TEXT}
+                </span>
+              ) : (
+                <Tooltip content={CLEAR_RESUME_TIP} keys={modEnter()}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon="restart"
+                    busy={clearing}
+                    busyLabel="Clearing…"
+                    disabled={handoffWaitShown}
+                    aria-describedby={handoffWaitShown ? handoffWaitId : undefined}
+                    aria-keyshortcuts={usesCommandKey() ? 'Meta+Enter' : 'Control+Enter'}
+                    data-clear-resume=""
+                    onClick={() => void clearResume()}
+                  >
+                    {CLEAR_RESUME_LABEL}
+                  </Button>
+                </Tooltip>
+              )}
+            </span>
+          )}
           {ended && (
             <Button
               ref={attachAgain}
@@ -678,6 +768,16 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
           </Button>
         </span>
       </div>
+      {handoff && handoffWaitShown && clearedKey !== handoff.key && (
+        <p className="attach-handoff-note" id={handoffWaitId} data-clear-wait="">
+          {clearResumeWaitNote(handoff.wait!)}
+        </p>
+      )}
+      {handoff && clearError !== undefined && clearError.key === handoffKey && (
+        <Alert tone="danger" role="alert" className="attach-notice attach-handoff-error">
+          {clearError.text}
+        </Alert>
+      )}
       {phase && (
         <InlineConfirm
           question={RESTART.question}
