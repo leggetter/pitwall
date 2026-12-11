@@ -2490,7 +2490,8 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
         // A block's `reports-back: yes` (W218 piece 3): Start opens Start a worker… for the session that proposed it,
         // when that session was a lead you set when you clicked Start; the server checks that again and writes its own
         // paragraph. Otherwise a plain session, with why. Decided once, at the click (startSpinOff), so the dialog
-        // doesn't change under what's typed (the security review's F2).
+        // doesn't change under what's typed (the security review's F2). W239's Make lead and start worker… on the card
+        // hands on only once the list shows the session as a lead you set, so it comes here as a lead's Start does.
         const workerKind = spinOffStart.workerKind;
         const asWorker = workerKind === 'worker';
         const props = {

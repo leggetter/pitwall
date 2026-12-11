@@ -12,7 +12,7 @@ import { DEMO_APP_WEB, NAMES, SPIN_OFF_PROMPT, SPIN_OFF_WORKER } from '../fixtur
 import { fingerprint } from '../../../src/shared/fingerprint.js';
 import type { Part } from '../runner.js';
 import { briefText } from '../server.js';
-import { chooseInRepoList, DIALOG, dialogButton, dialogName, openFinished, openFromRow, row, VIEW, toasts, viewClose, viewName, viewTab } from './_dom.js';
+import { attachStatus, chooseInRepoList, DIALOG, dialogButton, dialogName, openFinished, openFromRow, row, VIEW, toasts, viewClose, viewName, viewTab } from './_dom.js';
 
 const q = JSON.stringify;
 const LEAD = NAMES.conversation;
@@ -327,6 +327,67 @@ const part: Part = {
       await page.evaluate(`document.querySelectorAll('.toasts .toast:not(.leaving) .toast-dismiss').forEach((b) => b.click())`);
       await closeView();
       // The started worker's folder is demo-app/web, so the list moved to its repo; start again from the world with the leads.
+      await setUp('?view=all');
+    });
+
+    await t.step('a spin-off with reports-back from a session that isn’t a lead offers Make lead and start worker…: one click marks it a lead and opens Start a worker… for it; a worker’s card offers no lead (W239)', async () => {
+      const PROPOSER = NAMES.asked;
+      const body = ['folder: ' + DEMO_APP_WEB, 'name: pitwall-test-spin-off', 'reports-back: yes', 'prompt:', ...SPIN_OFF_PROMPT.split('\n')];
+      const block = (sessionName: string) => {
+        server.world.blockMessages(id(sessionName), [{ kind: 'assistant', markdown: true, at: new Date().toISOString(), text: ['A worker for this session.', '', '```spin-off', ...body, '```'].join('\n'), spinOffs: [{ spinOff: SPIN_OFF_WORKER, lines: body.length, check: fingerprint(body.join('\n')) }] }]);
+        server.world.spinOff(id(sessionName), SPIN_OFF_WORKER);
+      };
+      block(PROPOSER);
+      server.broadcast();
+      await openFromRow(t, PROPOSER);
+      const card = `${VIEW}?.querySelector('.spin-off-block')`;
+      const button = `${card}?.querySelector('[data-lead-and-start]')`;
+      await page.waitFor('the card with Make lead and start worker…', `!!${button}`);
+      const shown = await page.evaluate<Record<string, unknown>>(`(() => ({
+        note: ${card}.querySelector('[data-worker-note]')?.getAttribute('data-worker-note'),
+        label: ${button}.textContent.trim(),
+        buttons: [...${card}.querySelectorAll('.approval-actions button')].map((b) => b.textContent.trim()),
+        inside: (() => { const b = ${VIEW}.querySelector('.session-view-body').getBoundingClientRect(); const r = ${card}.getBoundingClientRect(); return r.right <= b.right + 1 && r.left >= b.left - 1; })(),
+      }))()`);
+      t.expectEqual(shown.note, 'not-a-lead', 'the note says it isn’t a lead you set');
+      t.expectEqual(shown.label, 'Make lead and start worker…', 'the action');
+      t.expect((shown.buttons as string[]).includes('Start…'), 'Start stays, for a plain session', String(shown.buttons));
+      t.expect(shown.inside === true, 'inside the view');
+      await page.evaluate(`${card}.scrollIntoView({ block: 'center' })`);
+      await t.shot('spin-off-lead-card');
+      server.clearRecords();
+      await page.click('Make lead and start worker…', button);
+      await page.waitFor('Start a worker… with the paragraph', `${dialogName} === 'New session' && !!${DIALOG}.querySelector('[data-worker-brief="ok"]')`);
+      t.expectEqual(server.records.leadMarks, [{ name: PROPOSER, on: true }], 'Make lead’s own request, once');
+      const dialog = await page.evaluate<Record<string, unknown>>(`(() => ({
+        role: ${DIALOG}.querySelector('[data-session-role]')?.getAttribute('data-session-role'),
+        brief: ${BRIEF_IN_DIALOG}.textContent,
+        wide: ${DIALOG}.scrollWidth > ${DIALOG}.clientWidth + 1,
+      }))()`);
+      t.expectEqual(dialog.role, 'worker', 'Worker of');
+      t.expectEqual(dialog.brief, briefText(PROPOSER), 'the paragraph names the new lead');
+      t.expect(dialog.wide !== true, 'the dialog does not overflow sideways');
+      await t.shot('spin-off-lead-dialog');
+      t.expectEqual(server.records.spawns, [], 'nothing started yet');
+      await page.click('Start session', dialogButton('Start session'));
+      await page.waitFor('the dialog to close', `!${DIALOG}`);
+      const spawned = server.records.spawns.at(-1);
+      t.expectEqual([spawned?.lead, spawned?.leadName], [id(PROPOSER), PROPOSER], 'the proposing session is the lead');
+      await page.waitFor('the worker’s view', `!!${viewName} && ${viewName} !== ${q(PROPOSER)}`, 8000);
+      // Its Terminal attaches; closing it before the socket is up is a page error the check counts.
+      await page.waitFor('the worker’s Terminal attached', `${viewTab} !== 'Terminal' || ${attachStatus} === 'attached'`, 8000);
+      await page.evaluate(`document.querySelectorAll('.toasts .toast:not(.leaving) .toast-dismiss').forEach((b) => b.click())`);
+      await closeView();
+      // A worker can't be a lead (W218's one level): its card keeps Start only, and says why.
+      await setUp('?view=all');
+      // The interactive worker: a running background one would attach its Terminal, which the reload cuts.
+      block(NAMES.waiting);
+      server.broadcast();
+      await openFromRow(t, NAMES.waiting);
+      await page.waitFor('the worker’s card', `!!${card}`);
+      t.expectEqual(await page.evaluate(`${card}.querySelector('[data-worker-note]')?.getAttribute('data-worker-note')`), 'is-a-worker', 'the note says it is a worker');
+      t.expect(!(await page.evaluate<boolean>(`!!${button}`)), 'no Make lead and start worker…');
+      await closeView();
       await setUp('?view=all');
     });
 

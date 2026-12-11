@@ -174,6 +174,8 @@ export interface Records {
   refreshes: number[];
   /** Each GET of a session's recap (W111), by the session's name and its status: 200 or 404. */
   recapFetches: Array<{ name: string; status: number }>;
+  /** Each Make lead or Not a lead (W218, POST leadPath(id)), by the session's name, as W239's spin-off card sends it. */
+  leadMarks: Array<{ name: string; on: unknown }>;
   /** Each POST asking for a new recap (W111), by the session's name and its status: 200, 404, 409 or 429. */
   recapRefreshes: Array<{ name: string; status: number }>;
   /** Each Clone and start the server answered (W107): the repo the page sent, and the status it got. */
@@ -221,6 +223,7 @@ const emptyRecords = (): Records => ({
   ends: [],
   refreshes: [],
   recapFetches: [],
+  leadMarks: [],
   recapRefreshes: [],
   clones: [],
   supervisorMessages: [],
@@ -552,7 +555,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     const recapRefresh = /^\/api\/sessions\/([^/]+)\/recap\/refresh$/.exec(url.pathname);
     if (recapRefresh && method === 'POST') return refreshRecap(req, res, decodeURIComponent(recapRefresh[1]!));
 
-    const match = /^\/api\/sessions\/([^/]+)\/(conversation\/spin-off|conversation|relay|flag|unflag|snooze|unsnooze|spin-off\/settle|spin-off|clear-and-continue|continued|stop|remove|resume|open|open-file|subagents|end|recap|worker|worker-started|lead-brief|worker-brief)$/.exec(url.pathname);
+    const match = /^\/api\/sessions\/([^/]+)\/(conversation\/spin-off|conversation|relay|flag|unflag|snooze|unsnooze|spin-off\/settle|spin-off|clear-and-continue|continued|stop|remove|resume|open|open-file|subagents|end|recap|worker|worker-started|lead|lead-brief|worker-brief)$/.exec(url.pathname);
     if (!match) return end(res, 404);
     const session = world.session(decodeURIComponent(match[1]!));
     if (!session) return end(res, 404);
@@ -590,6 +593,17 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
         return json(res, 409, { ok: false, error: 'That session is a lead only by its own transcript’s word. Choose Confirm as lead on it first.' } satisfies LeadResult);
       }
       world.reportTo(session.sessionId, body.lead);
+      json(res, 200, { ok: true } satisfies LeadResult);
+      return void broadcast();
+    }
+    // Make lead (W218; W239's spin-off card): { on: true } marks a listed session a lead you set, then the list shows it.
+    // A worker is refused in the real server's words (W218's one level).
+    if (route === 'lead' && method === 'POST') {
+      const body = await readJson(req);
+      records.leadMarks.push({ name: session.name, on: isRecord(body) ? body.on : undefined });
+      if (!isRecord(body) || body.on !== true) return json(res, 400, { ok: false, error: 'Made up: only Make lead.' } satisfies LeadResult);
+      if (session.workerOf) return json(res, 409, { ok: false, error: 'It’s a worker. Choose Not a worker first, then Make lead.' } satisfies LeadResult);
+      world.leads(session.sessionId, session.lead?.workers ?? [], true);
       json(res, 200, { ok: true } satisfies LeadResult);
       return void broadcast();
     }

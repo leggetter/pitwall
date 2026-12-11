@@ -6,13 +6,13 @@
 import { roleLeadGone } from '../leads.js';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { leadBriefPath, SPAWN_PATH, spinOffPath, spinOffSettlePath, workerStartedPath, type IndexSnapshot, type SessionSummary, type SpinOff } from '../../../src/shared/protocol.js';
+import { leadBriefPath, leadPath, SPAWN_PATH, spinOffPath, spinOffSettlePath, workerStartedPath, type IndexSnapshot, type SessionSummary, type SpinOff } from '../../../src/shared/protocol.js';
 import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { AttachContext, type AttachEnv } from '../attach.js';
 import { shortenHome } from '../format.js';
 import type { StorageSource } from '../groupState.js';
 import { memoryNavigation } from '../selection.js';
-import { spinOffTitle } from '../spinOff.js';
+import { LEAD_WAIT_MS, leadNotShownText, spinOffTitle } from '../spinOff.js';
 import { fakeSockets, group, NOW, session, snapshot } from '../test/fixtures.js';
 import { toastMessages } from '../test/toasts.js';
 import { AppShell, startedText } from './AppShell.js';
@@ -367,6 +367,96 @@ describe('a spin-off proposal that reports back', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
     expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).not.toHaveProperty('lead');
     expect(server.posts().some((post) => post.url === workerStartedPath(ASKER_ID))).toBe(false);
+  });
+
+  // W239: a proposer that isn't a lead you set gets Make lead and start worker…, beside Start.
+  /** `server` with the lead route answering `answer`. */
+  const withLeadRoute = (server: Server, answer: [number, unknown] = [200, { ok: true }]) => {
+    const base = server.fetch.getMockImplementation()!;
+    server.fetch.mockImplementation(async (url, init) => {
+      // The base records every POST, then answers this route's own way.
+      const response = await base(url, init);
+      return url === leadPath(ASKER_ID) && init.method === 'POST' ? new Response(JSON.stringify(answer[1]), { status: answer[0] }) : response;
+    });
+    return server;
+  };
+  const leadButton = () => within(card()).queryByRole('button', { name: /and start worker…$/ });
+
+  it('offers Make lead and start worker… for a proposer that isn’t a lead: the mark is posted, then Start a worker… opens with Worker of it, and the worker is linked (W239)', async () => {
+    const server = withLeadRoute(fakeServer(CHECKED));
+    const view = renderAppShell(server, leadSnap(false));
+    const note = card().querySelector('[data-worker-note]');
+    expect(note?.getAttribute('data-worker-note')).toBe('not-a-lead');
+    expect(note?.textContent).toContain('Make lead and start worker makes it one');
+    expect(leadButton()?.textContent).toBe('Make lead and start worker…');
+    expect(within(card()).getByRole('button', { name: 'Start…' })).not.toBeNull();
+    fireEvent.click(leadButton()!);
+    await waitFor(() => expect(server.posts().find((post) => post.url === leadPath(ASKER_ID))?.body).toEqual({ on: true }));
+    // Checked first, then marked; nothing opens until the list shows it as a lead you set.
+    expect(server.posts().map((post) => post.url).slice(0, 2)).toEqual([spinOffPath(ASKER_ID), leadPath(ASKER_ID)]);
+    expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull();
+    await view.update(leadSnap(true));
+    await waitFor(() => expect(dialog().querySelector('[data-worker-brief="ok"]')).not.toBeNull());
+    expect(dialog().querySelector('[data-session-role="worker"]')).not.toBeNull();
+    expect(dialog().querySelector('[data-worker-rule]')).not.toBeNull();
+    // F2: decided once, at the click; what is typed doesn’t turn it into a plain session (the unmark case is the F2 test above).
+    fireEvent.change(field('First prompt'), { target: { value: 'Typed after the click.' } });
+    expect(dialog().querySelector('[data-session-role="worker"]')).not.toBeNull();
+    fireEvent.change(field('First prompt'), { target: { value: PROMPT } });
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Start session' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull());
+    expect(server.posts().find((post) => post.url === SPAWN_PATH)?.body).toEqual({ cwd: DOCS, name: 'tidy-readme', prompt: PROMPT, lead: ASKER_ID, leadName: 'export-work' });
+    await waitFor(() => expect(server.posts().find((post) => post.url === workerStartedPath(ASKER_ID))?.body).toEqual({ shortId: STARTED.shortId }));
+  });
+
+  it('offers Confirm as lead and start worker…, not Make lead, for a session shown as a lead you haven’t confirmed (W239, F3)', async () => {
+    const server = withLeadRoute(fakeServer(CHECKED));
+    renderAppShell(server, snapOf({ lead: { workers: [], marked: false } as unknown as SessionSummary['lead'] }));
+    expect(leadButton()?.textContent).toBe('Confirm as lead and start worker…');
+    expect(card().querySelector('[data-worker-note]')?.textContent).not.toContain('Make lead');
+    fireEvent.click(leadButton()!);
+    await waitFor(() => expect(server.posts().find((post) => post.url === leadPath(ASKER_ID))?.body).toEqual({ on: true }));
+  });
+
+  it('offers no lead for a proposer that is itself a worker, and for a lead you set (W239)', () => {
+    const { unmount } = renderAppShell(fakeServer(CHECKED), snapOf({ workerOf: { lead: '00000000-0000-4000-8000-000000163002', how: 'started' } }));
+    expect(card().querySelector('[data-worker-note]')?.textContent).toContain('a worker itself');
+    expect(leadButton()).toBeNull();
+    unmount();
+    renderAppShell(fakeServer(CHECKED), leadSnap(true));
+    expect(leadButton()).toBeNull();
+  });
+
+  it('shows the server’s refusal on the card and opens nothing when the mark is refused (W239)', async () => {
+    const server = withLeadRoute(fakeServer(CHECKED), [409, { ok: false, error: 'It’s a worker. Choose Not a worker first, then Make lead.' }]);
+    renderAppShell(server, leadSnap(false));
+    fireEvent.click(leadButton()!);
+    await waitFor(() => expect(within(card()).getByRole('alert').textContent).toBe('It’s a worker. Choose Not a worker first, then Make lead.'));
+    expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull();
+    expect(server.posts().some((post) => post.url === SPAWN_PATH)).toBe(false);
+  });
+
+  it('makes no lead when the check refuses, and says so when the list never shows the mark (W239)', async () => {
+    const refused = withLeadRoute(fakeServer([409, { ok: false, error: 'The folder is gone.' }]));
+    const { unmount } = renderAppShell(refused, leadSnap(false));
+    fireEvent.click(leadButton()!);
+    await waitFor(() => expect(within(card()).getByRole('alert').textContent).toBe('The folder is gone.'));
+    expect(refused.posts().some((post) => post.url === leadPath(ASKER_ID))).toBe(false);
+    unmount();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const server = withLeadRoute(fakeServer(CHECKED));
+      renderAppShell(server, leadSnap(false));
+      fireEvent.click(leadButton()!);
+      await waitFor(() => expect(server.posts().some((post) => post.url === leadPath(ASKER_ID))).toBe(true));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LEAD_WAIT_MS + 100);
+      });
+      await waitFor(() => expect(within(card()).getByRole('alert').textContent).toBe(leadNotShownText('export-work')));
+      expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('starts a plain session, with why, when its session isn’t a lead you set', async () => {
