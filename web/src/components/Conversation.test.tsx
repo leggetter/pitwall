@@ -6,6 +6,7 @@
 import { act, fireEvent, render, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AskedQuestion, ConversationEntry, ConversationPage, SessionSummary } from '../../../src/shared/protocol.js';
+import { leadPath } from '../../../src/shared/protocol.js';
 import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { AttachContext } from '../attach.js';
 import { absoluteTime, clockTime } from '../format.js';
@@ -1168,14 +1169,14 @@ describe('Conversation: spin-off blocks', () => {
   const fenced = (prompt: string) => ['```spin-off', ...bodyOf(prompt), '```'].join('\n');
   const withBlocks = (second: number, texts: string[], spinOffs: NonNullable<ConversationEntry['spinOffs']>): ConversationEntry => ({ ...claude(second, texts.join('\n\nAnd then.\n\n')), spinOffs });
 
-  async function viewWith(entries: ConversationEntry[], overrides: Partial<SessionSummary> = {}, search = '') {
+  async function viewWith(entries: ConversationEntry[], overrides: Partial<SessionSummary> = {}, search = '', checked: Record<string, unknown> = {}) {
     const posts: Array<{ url: string; body: unknown }> = [];
     const server = fakeServer(page(entries));
     const fetch = withoutSubagents(async (url, init) => {
       if (init?.method === 'POST') {
         posts.push({ url, body: JSON.parse(String(init.body)) });
         if (url.endsWith('/clear-and-continue')) return new Response(JSON.stringify({ ok: true, sessionId: 'after-clear' }), { status: 200 });
-        return new Response(JSON.stringify({ ok: true, cwd: '/home/dev/oss/demo-app', name: 'fix-export', prompt: 'Fix it.' }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true, cwd: '/home/dev/oss/demo-app', name: 'fix-export', prompt: 'Fix it.', ...checked }), { status: 200 });
       }
       return server.fetch(url, init);
     });
@@ -1184,14 +1185,20 @@ describe('Conversation: spin-off blocks', () => {
     const opened: string[] = [];
     const cleared: unknown[] = [];
     window.history.replaceState(null, '', `/${search}`);
-    const current = target(overrides);
-    const result = render(
+    const spinOffs = { onStart: (checked: unknown) => started.push(checked), onOpenSession: (id: string) => opened.push(id), onCleared: (id: string, key: string, from: string) => cleared.push({ id, key, from }) };
+    const tree = (session: SessionSummary) => (
       <ApiContext.Provider value={api}>
-        <SessionView session={current} listed onClose={() => {}} spinOffs={{ onStart: (checked) => started.push(checked), onOpenSession: (id) => opened.push(id), onCleared: (id, key, from) => cleared.push({ id, key, from }) }} />
-      </ApiContext.Provider>,
+        <SessionView session={session} listed onClose={() => {}} spinOffs={spinOffs} />
+      </ApiContext.Provider>
     );
+    const result = render(tree(target(overrides)));
     await settle();
-    return { ...result, body: result.container.querySelector<HTMLElement>('.session-view-body')!, posts, started, opened, cleared };
+    /** The next snapshot lists the session with `next` (W239: shown as a lead once marked). */
+    const relist = async (next: Partial<SessionSummary>) => {
+      result.rerender(tree(target({ ...overrides, ...next })));
+      await settle();
+    };
+    return { ...result, body: result.container.querySelector<HTMLElement>('.session-view-body')!, posts, started, opened, cleared, relist };
   }
 
   it('draws a block mid-message as a card with its folder, name and whole prompt, and a block in another fence as code', async () => {
@@ -1227,6 +1234,26 @@ describe('Conversation: spin-off blocks', () => {
     other.unmount();
     const plain = await viewWith([withBlocks(2, [fenced('Fix the export.')], [proposal(KEY, 'Fix the export.')])], { lead: { workers: [], marked: true, trusted: true } });
     expect(plain.body.querySelector('.spin-off-block [data-worker-note]')).toBeNull();
+  });
+
+  it('the Conversation tab’s card offers Make lead and start worker… for a session that isn’t a lead: checks, marks it, and hands on once it is listed as a lead you set (W239)', async () => {
+    const entry = withBlocks(2, [fenced('Fix the export.')], [proposal(KEY, 'Fix the export.', { reportsBack: true })]);
+    const view = await viewWith([entry], {}, '', { reportsBack: true });
+    const button = within(view.body).getByRole('button', { name: 'Make lead and start worker…' });
+    expect(view.body.querySelector('.spin-off-block [data-worker-note]')?.textContent).toContain('to make it one and start this as its worker (it stays a lead if you then cancel)');
+    fireEvent.click(button);
+    await settle();
+    expect(view.posts).toEqual([
+      { url: `/api/sessions/${SID}/conversation/spin-off`, body: { key: KEY } },
+      { url: leadPath(SID), body: { on: true } },
+    ]);
+    expect(view.started).toEqual([]);
+    await view.relist({ lead: { workers: [], marked: true, trusted: true } });
+    expect(view.started).toEqual([{ sessionId: SID, key: KEY, from: 'demo-conversation', cwd: '/home/dev/oss/demo-app', name: 'fix-export', prompt: 'Fix it.', reportsBack: true }]);
+    view.unmount();
+    // A worker keeps the plain Start only (W218's one level).
+    const worker = await viewWith([entry], { workerOf: { lead: '00000000-0000-4000-8000-000000163002', how: 'started' } }, '', { reportsBack: true });
+    expect(within(worker.body).queryByRole('button', { name: /and start worker…$/ })).toBeNull();
   });
 
   // W217: a continuation is the session's own hand-off, and its card offers Clear and continue first.

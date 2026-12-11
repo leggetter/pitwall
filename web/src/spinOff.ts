@@ -219,6 +219,25 @@ export const WORKER_NOT_STARTED: Record<Exclude<WorkerCardNote['kind'], 'worker'
   'is-a-worker': 'is a worker, so it can’t have workers',
 };
 
+// W239: a card whose proposing session isn't a lead you set offers to make it one, or confirm it, and start
+// the worker in the same click. A worker proposer keeps the plain Start only (W218's one level).
+
+/** Whether a card offers W239's action: only for a session that could be a lead (not a worker, not a lead you set already). */
+export const offersLeadAndStart = (kind: WorkerCardNote['kind'] | undefined): kind is LeadAndStartKind => kind === 'not-a-lead' || kind === 'unconfirmed-lead';
+export type LeadAndStartKind = 'not-a-lead' | 'unconfirmed-lead';
+
+/** The action's label: Confirm as lead for a session shown as a lead you haven't confirmed (W218 piece 3's F3), else Make lead. */
+export const leadAndStartLabel = (kind: 'not-a-lead' | 'unconfirmed-lead'): string => (kind === 'unconfirmed-lead' ? 'Confirm as lead and start worker…' : 'Make lead and start worker…');
+
+/** How long the card waits for the list to show the session as a lead you set after the mark took, before it says so. */
+export const LEAD_WAIT_MS = 10_000;
+
+/** The mark took but the list didn't show it in LEAD_WAIT_MS: nothing opened. */
+export const leadNotShownText = (name: string): string => `pitwall made ${name} a lead, but the list hasn’t shown it yet, so nothing opened. Choose Start a worker… on it once it shows as a lead.`;
+
+/** The server's check no longer says the block asks to report back: no lead made, nothing opened. */
+export const LEAD_NOT_ASKED = 'pitwall’s check found the proposal no longer asks to report back, so it made no lead. Start begins a plain session.';
+
 /** What a card needs to know about the proposing session: whether it is a lead you set (`lead.trusted`), or a worker. */
 export interface LeadState {
   trustedLead: boolean;

@@ -11,11 +11,12 @@
 // - A proposal pitwall couldn't read says why, in pitwall's words, with Open session and Dismiss.
 // - A list with headings: a region named "Proposed sessions", a <ul>, each card an <li> named by its <h4>.
 
-import { useContext, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import type { SessionSummary, SpinOff } from '../../../src/shared/protocol.js';
 import { visibleParts, visibleString } from '../../../src/shared/hiddenText.js';
 import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
+import { makeLead } from '../leads.js';
 import {
   canClearAndContinue,
   clearFailedNote,
@@ -33,8 +34,14 @@ import {
   SPIN_OFF_HANDOFF_START_NOTE,
   SPIN_OFF_RECAP_NOTE,
   SPIN_OFF_NOTE, SPIN_OFF_UNREADABLE, SPIN_OFF_UNREADABLE_NEXT, spinOffTitle,
+  leadAndStartLabel,
+  leadNotShownText,
   leadStateOf,
+  LEAD_NOT_ASKED,
+  LEAD_WAIT_MS,
+  offersLeadAndStart,
   workerCardNote,
+  type LeadAndStartKind,
   type LeadState,
   type ListedSpinOff,
 } from '../spinOff.js';
@@ -69,7 +76,7 @@ export interface CheckedSpinOff {
  * done" when the proposing session is a lead you set, else why Start starts a plain session. Nothing
  * for a plain spin-off or a hand-off. The lead is the proposing session, by its name here, as text.
  */
-export function WorkerCardNote({ session, spinOff, trustedLead, isWorker, unconfirmedLead }: { session: Pick<SessionSummary, 'sessionId' | 'name'>; spinOff: SpinOff } & Partial<LeadState>) {
+export function WorkerCardNote({ session, spinOff, trustedLead, isWorker, unconfirmedLead, offersLead }: { session: Pick<SessionSummary, 'sessionId' | 'name'>; spinOff: SpinOff; offersLead?: boolean | undefined } & Partial<LeadState>) {
   const note = workerCardNote(session.sessionId, spinOff, { trustedLead: trustedLead === true, isWorker: isWorker === true, unconfirmedLead: unconfirmedLead === true });
   if (note === undefined) return null;
   const name = <bdi>{plainText(session.name)}</bdi>;
@@ -78,6 +85,14 @@ export function WorkerCardNote({ session, spinOff, trustedLead, isWorker, unconf
       {note.kind === 'worker' ? (
         <>
           <strong>Worker:</strong> reports to {name} when done.
+        </>
+      ) : note.kind === 'not-a-lead' && offersLead === true ? (
+        <>
+          <strong>Asks to report back</strong> to {name} when done, but {name} isn’t a lead you set. Choose {leadAndStartLabel('not-a-lead')} to make it one and start this as its worker (it stays a lead if you then cancel), or Start for a plain session.
+        </>
+      ) : note.kind === 'unconfirmed-lead' && offersLead === true ? (
+        <>
+          <strong>Asks to report back</strong> to {name} when done, but you haven’t confirmed {name} as a lead. Choose {leadAndStartLabel('unconfirmed-lead')} to confirm it and start this as its worker (it stays a lead if you then cancel), or Start for a plain session.
         </>
       ) : note.kind === 'not-a-lead' ? (
         <>
@@ -93,6 +108,62 @@ export function WorkerCardNote({ session, spinOff, trustedLead, isWorker, unconf
         </>
       )}
     </p>
+  );
+}
+
+/**
+ * W239: a card's Make lead and start worker, or Confirm as lead and start worker. `check` is the card's own
+ * server check, as its Start runs it. Then it marks the proposing session a lead with Make lead's own request
+ * (makeLead(), the authenticated leadPath() POST, so the mark is yours and trusted as Make lead's is, and the
+ * server refuses a worker), and waits for the list to show the session as a lead you set before handing the
+ * proposal on. AppShell's startSpinOff() then decides Start a worker… from the snapshot, once, as it does for
+ * a lead you set already (W218 piece 3's F2), so W261's dialog, paragraph and link apply unchanged.
+ */
+export function useLeadAndStart(trustedLead: boolean, onStart: (checked: CheckedSpinOff) => void, setError: (error: string | undefined) => void) {
+  const api = useContext(ApiContext);
+  const [running, setRunning] = useState(false);
+  const [waiting, setWaiting] = useState<CheckedSpinOff>();
+  const latest = useRef({ onStart, setError });
+  latest.current = { onStart, setError };
+  useEffect(() => {
+    if (waiting === undefined) return;
+    if (trustedLead) {
+      setWaiting(undefined);
+      setRunning(false);
+      latest.current.onStart(waiting);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setWaiting(undefined);
+      setRunning(false);
+      latest.current.setError(leadNotShownText(waiting.from));
+    }, LEAD_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, trustedLead]);
+
+  const run = async (check: () => Promise<CheckedSpinOff | string>) => {
+    if (running || !api) return;
+    setRunning(true);
+    setError(undefined);
+    const checked = await check();
+    // Refused, or the block no longer asks for a worker: no lead is made.
+    const error = typeof checked === 'string' ? checked : checked.reportsBack !== true ? LEAD_NOT_ASKED : await makeLead(api, checked.sessionId, true);
+    if (error !== undefined || typeof checked === 'string') {
+      setError(error);
+      setRunning(false);
+      return;
+    }
+    setWaiting(checked);
+  };
+  return { running, run };
+}
+
+/** W239's button, beside Start: Make lead and start worker…, or Confirm as lead and start worker… (F3). */
+export function LeadAndStartButton({ kind, running, disabled, onClick }: { kind: LeadAndStartKind; running: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <Button variant="primary" size="sm" icon="add" busy={running} busyLabel="Making lead…" disabled={disabled} data-lead-and-start={kind} onClick={onClick}>
+      {leadAndStartLabel(kind)}
+    </Button>
   );
 }
 
@@ -140,17 +211,25 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
   const endActions = useSessionActions(session, () => {});
   const from = plainText(session.name);
 
+  // The server's check, as Start and W239's action both run it: what to hand on, or the refusal to show.
+  const check = async (): Promise<CheckedSpinOff | string> => {
+    const outcome = await checkSpinOff(api!, session.sessionId, spinOff.key);
+    if (outcome.kind === 'failed') return outcome.error;
+    return { sessionId: session.sessionId, key: spinOff.key, from, cwd: outcome.cwd, prompt: outcome.prompt, ...(isHandoffProposal(session, spinOff) ? { handoff: true } : {}), ...(outcome.reportsBack === true ? { reportsBack: true as const } : {}), ...(outcome.name === undefined ? {} : { name: outcome.name }) };
+  };
+  const leadState = leadStateOf(session);
+  const lead = useLeadAndStart(leadState.trustedLead, onStart, setError);
+  const leadKind = workerCardNote(session.sessionId, spinOff, leadState)?.kind;
+  const offersLead = api !== undefined && offersLeadAndStart(leadKind);
+
   const start = async () => {
-    if (busy || !api) return;
+    if (busy || lead.running || !api) return;
     setBusy(true);
     setError(undefined);
-    const outcome = await checkSpinOff(api, session.sessionId, spinOff.key);
+    const checked = await check();
     setBusy(false);
-    if (outcome.kind === 'failed') {
-      setError(outcome.error);
-      return;
-    }
-    onStart({ sessionId: session.sessionId, key: spinOff.key, from, cwd: outcome.cwd, prompt: outcome.prompt, ...(isHandoffProposal(session, spinOff) ? { handoff: true } : {}), ...(outcome.reportsBack === true ? { reportsBack: true as const } : {}), ...(outcome.name === undefined ? {} : { name: outcome.name }) });
+    if (typeof checked === 'string') setError(checked);
+    else onStart(checked);
   };
 
   const clear = async () => {
@@ -174,7 +253,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
   const parts = spinOff.kind === 'proposal' ? visibleParts(spinOff.prompt) : [];
   const notes = spinOff.kind === 'proposal' ? [overflowing ? lengthNote(spinOff.prompt) : undefined, hiddenNote(parts), ...typedPromptNotes(spinOff.prompt)].filter((note) => note !== undefined) : [];
   return (
-    <li className="approval-card spin-off-card" data-session={session.sessionId} data-kind={spinOff.kind} aria-labelledby={ids.heading} aria-busy={busy || clearing || undefined}>
+    <li className="approval-card spin-off-card" data-session={session.sessionId} data-kind={spinOff.kind} aria-labelledby={ids.heading} aria-busy={busy || clearing || lead.running || undefined}>
       <h4 className="approval-title" id={ids.heading}>
         <bdi>{canClear ? continuationTitle(from) : handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
       </h4>
@@ -207,7 +286,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
             </p>
           )}
           {spinOff.source === 'recap' && <p className="approval-note">{SPIN_OFF_RECAP_NOTE}</p>}
-          <WorkerCardNote session={session} spinOff={spinOff} {...leadStateOf(session)} />
+          <WorkerCardNote session={session} spinOff={spinOff} {...leadState} offersLead={offersLead} />
           {/* The whole path, as it is: the page can't know the real home, so it never shortens it to ~. */}
           <p className="approval-where">
             In <bdi className="approval-folder">{visibleString(spinOff.folder)}</bdi>
@@ -251,8 +330,9 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
             Clear and continue
           </Button>
         )}
+        {offersLead && offersLeadAndStart(leadKind) && <LeadAndStartButton kind={leadKind} running={lead.running} disabled={busy || clearing} onClick={() => void lead.run(check)} />}
         {spinOff.kind === 'proposal' && (
-          <Button variant={canClear ? 'outline' : 'primary'} size="sm" icon="add" busy={busy} busyLabel="Checking…" disabled={clearing} onClick={() => void start()}>
+          <Button variant={canClear || offersLead ? 'outline' : 'primary'} size="sm" icon="add" busy={busy} busyLabel="Checking…" disabled={clearing || lead.running} onClick={() => void start()}>
             {handoff ? 'Start new session…' : 'Start…'}
           </Button>
         )}
@@ -262,11 +342,11 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
           </Button>
         )}
         {onOpen && (
-          <Button size="sm" disabled={busy || clearing} onClick={() => onOpen(session.sessionId)}>
+          <Button size="sm" disabled={busy || clearing || lead.running} onClick={() => onOpen(session.sessionId)}>
             Open session
           </Button>
         )}
-        <Button variant="ghost" size="sm" disabled={busy || clearing} onClick={() => onDismiss(session.sessionId, spinOff.key)}>
+        <Button variant="ghost" size="sm" disabled={busy || clearing || lead.running} onClick={() => onDismiss(session.sessionId, spinOff.key)}>
           Dismiss
         </Button>
       </div>

@@ -20,14 +20,14 @@ import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import { SPIN_OFF_BLOCK_CLASS } from '../spinOffBlock.js';
 import { endsWithBackslash } from '../../../src/shared/handoff.js';
-import { checkSpinOff, clearedText, clearFailedNote, clearWaitNote, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
+import { checkSpinOff, clearedText, offersLeadAndStart, workerCardNote, clearFailedNote, clearWaitNote, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
 import { typedPromptNotes } from '../supervisor.js';
 import type { SessionSummary } from '../../../src/shared/protocol.js';
 import { Alert } from './Alert.js';
 import { ExactText, hiddenNote, lengthNote } from './ApprovalCards.js';
 import { Button } from './Button.js';
 import { ScrollBox, useOverflowing } from './ScrollBox.js';
-import { WorkerCardNote, type CheckedSpinOff } from './SpinOffCards.js';
+import { LeadAndStartButton, useLeadAndStart, WorkerCardNote, type CheckedSpinOff } from './SpinOffCards.js';
 import { useClearAndContinue } from '../useClearAndContinue.js';
 import '../supervisor.css';
 import './SpinOffCards.css';
@@ -76,17 +76,25 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
   const parts = visibleParts(spinOff.prompt);
   const notes = [overflowing ? lengthNote(spinOff.prompt) : undefined, hiddenNote(parts), ...typedPromptNotes(spinOff.prompt)].filter((note) => note !== undefined);
 
+  // The server's check, as Start and W239's action both run it: what to hand on, or the refusal to show.
+  const check = async (): Promise<CheckedSpinOff | string> => {
+    const outcome = await checkSpinOff(api!, session.sessionId, spinOff.key, 'conversation');
+    if (outcome.kind === 'failed') return outcome.error;
+    return { sessionId: session.sessionId, key: spinOff.key, from, cwd: outcome.cwd, prompt: outcome.prompt, ...(handoff ? { handoff: true } : {}), ...(outcome.reportsBack === true ? { reportsBack: true as const } : {}), ...(outcome.name === undefined ? {} : { name: outcome.name }) };
+  };
+  const leadState = { trustedLead: trustedLead === true, isWorker: isWorker === true, unconfirmedLead: unconfirmedLead === true };
+  const lead = useLeadAndStart(leadState.trustedLead, onStart, setError);
+  const leadKind = workerCardNote(session.sessionId, spinOff, leadState)?.kind;
+  const offersLead = api !== undefined && offersLeadAndStart(leadKind);
+
   const start = async () => {
-    if (busy || !api) return;
+    if (busy || lead.running || !api) return;
     setBusy(true);
     setError(undefined);
-    const outcome = await checkSpinOff(api, session.sessionId, spinOff.key, 'conversation');
+    const checked = await check();
     setBusy(false);
-    if (outcome.kind === 'failed') {
-      setError(outcome.error);
-      return;
-    }
-    onStart({ sessionId: session.sessionId, key: spinOff.key, from, cwd: outcome.cwd, prompt: outcome.prompt, ...(handoff ? { handoff: true } : {}), ...(outcome.reportsBack === true ? { reportsBack: true as const } : {}), ...(outcome.name === undefined ? {} : { name: outcome.name }) });
+    if (typeof checked === 'string') setError(checked);
+    else onStart(checked);
   };
 
   const clear = async () => {
@@ -99,7 +107,7 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
 
   const startedName = settled?.how === 'started' ? (settled.name === undefined ? 'a new session' : plainText(settled.name)) : undefined;
   return (
-    <div className={`approval-card spin-off-card ${SPIN_OFF_BLOCK_CLASS}`} role="group" aria-labelledby={ids.heading} aria-busy={busy || clearing || undefined} data-key={spinOff.key}>
+    <div className={`approval-card spin-off-card ${SPIN_OFF_BLOCK_CLASS}`} role="group" aria-labelledby={ids.heading} aria-busy={busy || clearing || lead.running || undefined} data-key={spinOff.key}>
       <h4 className="approval-title" id={ids.heading}>
         <bdi>{canClear ? continuationTitle(from) : handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
       </h4>
@@ -119,7 +127,7 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
           {clearKeeps}
         </p>
       )}
-      <WorkerCardNote session={session} spinOff={spinOff} trustedLead={trustedLead === true} isWorker={isWorker === true} unconfirmedLead={unconfirmedLead === true} />
+      <WorkerCardNote session={session} spinOff={spinOff} {...leadState} offersLead={offersLead} />
       <p className="approval-where">
         In <bdi className="approval-folder">{visibleString(spinOff.folder)}</bdi>
         {spinOff.name !== undefined && (
@@ -171,7 +179,8 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
                 Clear and continue
               </Button>
             )}
-            <Button variant={canClear ? 'outline' : 'primary'} size="sm" icon="add" busy={busy} busyLabel="Checking…" disabled={clearing} onClick={() => void start()}>
+            {offersLead && offersLeadAndStart(leadKind) && <LeadAndStartButton kind={leadKind} running={lead.running} disabled={busy || clearing} onClick={() => void lead.run(check)} />}
+            <Button variant={canClear || offersLead ? 'outline' : 'primary'} size="sm" icon="add" busy={busy} busyLabel="Checking…" disabled={clearing || lead.running} onClick={() => void start()}>
               {handoff ? 'Start new session…' : 'Start…'}
             </Button>
           </>
