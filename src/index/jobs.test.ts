@@ -28,6 +28,22 @@ describe('parseReplyWait', () => {
     expect(parseReplyWait(state({ state: 'working', block: { questions: [] }, needs: 'answer: made-up' }), SID)).toBe('dialog');
     expect(parseReplyWait(state({ ...ask, block: { questions: [] } }), SID)).toBe('dialog');
   });
+  it('is dialog when needs has a dialog prefix, even with the rest of a reply', () => {
+    expect(parseReplyWait(state({ ...ask, needs: 'approve Bash: made-up' }), SID)).toBe('dialog');
+    expect(parseReplyWait(state({ ...ask, needs: 'answer: made-up' }), SID)).toBe('dialog');
+    expect(parseReplyWait(state({ ...ask, needs: 'Red or blue?' }), SID)).toBe('reply');
+    expect(parseReplyWait(state({ ...ask, needs: 'approved the plan?' }), SID)).toBe('reply');
+  });
+  it('is reply only when no task is in flight or queued', () => {
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: 0 } }), SID)).toBe('reply');
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: 0, queued: 0 } }), SID)).toBe('reply');
+    expect(parseReplyWait(state({ ...ask, inFlight: null }), SID)).toBe('reply');
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: 3 } }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: 0, queued: 1 } }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, inFlight: { tasks: '0' } }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, inFlight: {} }), SID)).toBe('unknown');
+    expect(parseReplyWait(state({ ...ask, inFlight: 'busy' }), SID)).toBe('unknown');
+  });
   it('is unknown for anything else, another session, or a file that is not JSON', () => {
     expect(parseReplyWait(state(), SID)).toBe('unknown');
     expect(parseReplyWait(state({ ...ask, tempo: 'active' }), SID)).toBe('unknown');

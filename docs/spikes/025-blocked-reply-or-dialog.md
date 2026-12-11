@@ -42,7 +42,7 @@ Each was read only: `claude agents --all --json`, the job's `~/.claude/jobs/<sho
 A blocked job is typed into only when both say it waits on its reply, read again before `/clear`, its Enter, the paste and its Enter:
 
 - **the listing:** `state: blocked`, `status: idle`, no `waitingFor` (`listingWaitsOnReply()`, `src/shared/handoff.ts`);
-- **`state.json`, through the jobs adapter:** the file is the session's, `state: "blocked"`, `tempo: "blocked"`, a `needsAsk` object and no `block` (`readReplyWait()`, `src/index/jobs.ts`). `state: "working"` or a `block` reads as a dialog; anything else, or a file that can't be read, is unknown. Both refuse.
+- **`state.json`, through the jobs adapter:** the file is the session's, `state: "blocked"`, `tempo: "blocked"`, a `needsAsk` object, no `block`, `inFlight` absent or with `tasks` 0 (and `queued` 0 if present), and no `needs` starting `approve ` or `answer` (`readReplyWait()`, `src/index/jobs.ts`). `state: "working"`, a `block` or one of those `needs` prefixes reads as a dialog; a task in flight, anything else, or a file that can't be read, is unknown. Only those fields' values and whether `needsAsk` is there are read, never its text. Both refuse.
 
 The listing is the documented interface; `state.json` is internal, so it is a second check that can only refuse, never allow on its own.
 

@@ -329,9 +329,24 @@ export async function readReplyWait(shortId: string, sessionId: string, options:
 function replyWaitOf(parsed: unknown, sessionId: string): ReplyWait {
   if (!isRecord(parsed) || latestSessionIdOf(parsed) !== sessionId) return 'unknown';
   const hasBlock = parsed.block !== undefined && parsed.block !== null;
-  if (parsed.state === 'working' || hasBlock) return 'dialog';
-  if (parsed.state === 'blocked' && parsed.tempo === 'blocked' && isRecord(parsed.needsAsk)) return 'reply';
+  if (parsed.state === 'working' || hasBlock || isDialogNeeds(parsed.needs)) return 'dialog';
+  if (parsed.state === 'blocked' && parsed.tempo === 'blocked' && isRecord(parsed.needsAsk) && nothingInFlight(parsed.inFlight)) return 'reply';
   return 'unknown';
+}
+
+/** Spike 025: a permission prompt's `needs` starts `approve `, an AskUserQuestion dialog's `answer`. Defence in depth beside `state` and `block`. */
+function isDialogNeeds(needs: unknown): boolean {
+  return typeof needs === 'string' && (needs.startsWith('approve ') || needs.startsWith('answer'));
+}
+
+/**
+ * True when `inFlight` is absent, or says no task is running and none is queued: a task in flight (a Monitor,
+ * a background shell) can start a turn while pitwall types. Any other shape is not nothing.
+ */
+function nothingInFlight(inFlight: unknown): boolean {
+  if (inFlight === undefined || inFlight === null) return true;
+  if (!isRecord(inFlight) || inFlight.tasks !== 0) return false;
+  return inFlight.queued === undefined || inFlight.queued === 0;
 }
 
 /** A `state.json`'s text, parsed once: its ids, and its needs for one session at a time, kept for the next read. Never throws. */
