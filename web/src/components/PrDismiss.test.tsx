@@ -250,6 +250,15 @@ describe('Not for me on a session row (W195)', () => {
     expect(sessionRow('zeta')).toBeNull();
   });
 
+  it('moves focus to the next row once its row leaves, as on a PR row (W195 review)', () => {
+    const { again } = renderAppShell(prList([mine]), '?view=needs-you', undefined, shot(zeta, eta));
+    within(sessionRow('zeta')!).getByRole('button', { name: notForMeLabel(mine) }).focus();
+    again(prList([dismissed(mine)]));
+    expect(sessionRow('zeta')).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(sessionRow('eta')!.contains(document.activeElement)).toBe(true);
+  });
+
   it('shows the flag, not Not for me, on a session that needs you itself', () => {
     renderAppShell(prList([mine]), '?view=needs-you', undefined, shot(eta));
     const rowShown = sessionRow('eta')!;

@@ -36,10 +36,10 @@ Still to do:
 | Item | State |
 | --- | --- |
 | W194 (a resumed job's recap and conversation read its latest transcript; a security review with W167's) | Planned (Phil, 2026-11-16) |
-| W195 (Not for me on a session row its PR puts in Needs you) | Built on `w195-w200-prs`, in review (PR into `main`) |
+| W195 (Not for me on a session row its PR puts in Needs you) | Merged in [#439](https://github.com/leggetter/pitwall/pull/439) |
 | W196 (a resume that finds the session open elsewhere stops and removes the copy it caused, and says "Not resumed") | Planned (Phil, 2026-11-17) |
 | W198 ("Added folder not trusted" says how to fix it: the hint, and a startup check that the attachments folder is trusted) | Planned (Phil, 2026-11-17). The failure itself is fixed on this machine: `~/.pitwall/attachments` is trusted |
-| W200 (a mention owns a PR inside the PR's repo: no "New session for #N" row while a session in that repo works on the PR) | Built on `w195-w200-prs` with W195, in review (PR into `main`) |
+| W200 (a mention owns a PR inside the PR's repo: no "New session for #N" row while a session in that repo works on the PR) | Merged with W195 in [#439](https://github.com/leggetter/pitwall/pull/439) |
 | W205 (npm's allowScripts covers node-pty and esbuild, so `npm ci` doesn't depend on pitwall's own execute-bit fix) | Planned (Phil, 2026-11-20) |
 | W206 (the Terminal tab reconnects by itself after a dropped connection, and Ctrl+Z and a second Ctrl+C or Ctrl+D no longer detach it) | Merged on 2026-12-11 in [#414](https://github.com/leggetter/pitwall/pull/414), after a review at high with fixes |
 | W207 (a message box on a running background session's Conversation tab, sent as you; #108's part A, a spike on Claude Code 2.1.329 first) and W208 (which views you use: a local count in the diagnostics log, built with W207) | Planned (Phil, 2026-11-20): Phil uses the Terminal tab for sessions and the conversation view only for the supervisor |

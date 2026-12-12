@@ -35,6 +35,7 @@ import {
   type PullRequestSearchState,
   type PullRequestSource,
   type PullRequestSummary,
+  PR_CLONES_MAX,
   type RootOwners,
   type SessionSummary,
 } from '../../src/shared/protocol.js';
@@ -198,8 +199,7 @@ export function parsePullRequest(value: unknown): PullRequestSummary | undefined
   return pr;
 }
 
-/** The most clones of one PR's repo the page keeps (W200): far more than anyone has. */
-const CLONES_MAX = 64;
+const CLONES_MAX = PR_CLONES_MAX;
 
 /** PullRequestSummary.stateHash (W188). */
 const STATE_HASH = new RegExp(`^${PR_STATE_HASH_PATTERN}$`);

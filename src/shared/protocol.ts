@@ -623,6 +623,9 @@ export function prLinkRank(link: PrLink): 0 | 1 | 2 {
   return link.kind === 'prompted' ? 1 : 2;
 }
 
+/** The most clones of one PR's repo the server sends and the page keeps (W200): far more than anyone has. */
+export const PR_CLONES_MAX = 64;
+
 /**
  * Whether a 'mentioned' link can make `session` the owner of `pr` (W200): the session started in a
  * git repo (SessionSummary.repoKey) that is one of the PR's repo's clones (PullRequestSummary.clones).

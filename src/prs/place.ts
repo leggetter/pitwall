@@ -34,7 +34,7 @@
 import path from 'node:path';
 import { groupLabel } from '../index/grouping.js';
 import type { LocalRepo } from '../index/repos.js';
-import { GITHUB_OWNER_PATTERN, type PullRequestList, type PullRequestPlace, type PullRequestSummary, type RootOwners } from '../shared/protocol.js';
+import { GITHUB_OWNER_PATTERN, PR_CLONES_MAX, type PullRequestList, type PullRequestPlace, type PullRequestSummary, type RootOwners } from '../shared/protocol.js';
 
 /**
  * Which GitHub owners each root claims, from the config file (W103), keyed by real-path root: a
@@ -172,7 +172,7 @@ export function placePullRequests(list: PullRequestList, roots: readonly string[
     ...list,
     prs: list.prs.map((pr) => {
       // Every clone of the PR's own repo, for prOwner()'s mention rule (W200): a fork's clone counts only with a remote for it.
-      const keys = (clones.get(pr.repo) ?? []).map((repo) => repo.key);
+      const keys = (clones.get(pr.repo) ?? []).map((repo) => repo.key).slice(0, PR_CLONES_MAX);
       return { ...pr, place: placeOf(pr, clones, owners, home), ...(keys.length === 0 ? {} : { clones: keys }) };
     }),
     roots: owners,
