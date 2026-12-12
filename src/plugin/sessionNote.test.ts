@@ -234,7 +234,7 @@ describe('runHook', () => {
   it('keeps the note to seven short lines (two of them W197’s, on fresh sub-agents, one W238’s, on worktrees)', () => {
     const note = noteFor('http://127.0.0.1:4518', SESSION);
     expect(note.split('\n')).toHaveLength(7);
-    expect(note).toContain("Background session: don't call EnterWorktree (it pins the job across /clear); edit a repo in a git worktree add worktree by absolute path.");
+    expect(note).toContain("Background session: don't call EnterWorktree (it pins the job across /clear); edit repos in a worktree made with git worktree add.");
     expect(noteFor('http://127.0.0.1:65535', SESSION).length).toBeLessThan(1000);
     expect(note).toMatch(/fresh sub-agent/);
     expect(note).toMatch(/this conversation continues with fresh context/);

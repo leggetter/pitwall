@@ -195,7 +195,7 @@ export function noteFor(url, sessionId, subagentLimit = CONTEXT_LIMIT_DEFAULT) {
     'To propose a new, separate session, use the pitwall skill; the user starts it from pitwall.',
     `Give each piece of work to a fresh sub-agent (a new Agent call with a brief from the repo and the last agent's report), not another message to a finished one: pitwall refuses that past ${short(subagentLimit)} tokens of its context.`,
     'If a hook tells you your context is large, finish the piece to a safe point, then hand off (this conversation continues with fresh context) or report.',
-    "Background session: don't call EnterWorktree (it pins the job across /clear); edit a repo in a git worktree add worktree by absolute path.",
+    "Background session: don't call EnterWorktree (it pins the job across /clear); edit repos in a worktree made with git worktree add.",
     'This replaces any earlier pitwall note in this conversation.',
   ].join('\n');
 }
