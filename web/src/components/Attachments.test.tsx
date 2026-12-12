@@ -248,6 +248,58 @@ describe("New session: an attachments folder Claude Code doesn't trust (W198)", 
     expect(alert.querySelector('code.command-chip')?.textContent).toBe(`cd ${FOLDER} && claude`);
     expect(within(alert).queryByRole('button', { name: TRUST_BUTTON })).toBeNull();
   });
+
+  const REPO = '/Users/example/dotfiles';
+
+  it("names the git repository the folder is in, with no command, when an upload says so (W198's review, L1)", async () => {
+    // A `repo` wins over a `hint` in the same answer: the trust prompt there would trust the whole repository.
+    const server = fakeServer({
+      auto: (upload, index) => json(201, { ok: true, attachment: { id: `id-${index}`, name: upload.name, type: upload.type, size: upload.size }, untrusted: { folder: FOLDER, repo: REPO, hint: `cd ${FOLDER} && claude` } }),
+    });
+    const { dialog } = renderDialog(server.fetch);
+    await choose(dialog, [file('notes.md', 'text/markdown')]);
+    await settle();
+    const notice = dialog.querySelector<HTMLElement>('.attach-untrusted')!;
+    expect(notice.textContent).toContain(ATTACH_UNTRUSTED_TEXT.body(FOLDER));
+    expect(notice.querySelector('.spawn-trust')?.textContent).toBe(ATTACH_UNTRUSTED_TEXT.repo(REPO));
+    expect(notice.querySelector('code.command-chip')).toBeNull();
+  });
+
+  it('shows no notice for an upload whose untrusted answer has no folder', async () => {
+    const server = fakeServer({
+      auto: (upload, index) => json(201, { ok: true, attachment: { id: `id-${index}`, name: upload.name, type: upload.type, size: upload.size }, untrusted: { repo: REPO } }),
+    });
+    const { dialog } = renderDialog(server.fetch);
+    await choose(dialog, [file('notes.md', 'text/markdown')]);
+    await settle();
+    expect(dialog.querySelector('.attach-untrusted')).toBeNull();
+  });
+
+  it("names the repository when a start is refused for an attachments folder inside one, with no command (W198's review, L1)", async () => {
+    const error = `Added folder not trusted: ${FOLDER}/0123abcd. Leave out its --add-dir or, if you trust it, run \`claude\` there once.`;
+    const fetch = vi.fn<FetchLike>(async () => json(422, { ok: false, error, folder: FOLDER, repo: REPO }));
+    const { dialog } = renderDialog(fetch);
+    fireEvent.change(prompt(dialog), { target: { value: 'go' } });
+    await act(async () => fireEvent.click(start(dialog)));
+    await settle();
+    const alert = within(dialog).getByRole('alert');
+    // Claude Code's own line names the folder; the repository's text follows it, with no command.
+    expect(alert.textContent).toContain(error);
+    expect(alert.querySelector('.spawn-trust')?.textContent).toBe(ATTACH_UNTRUSTED_TEXT.repo(REPO));
+    expect(alert.querySelector('code.command-chip')).toBeNull();
+    expect(within(alert).queryByRole('button', { name: TRUST_BUTTON })).toBeNull();
+  });
+
+  it("ignores a refusal's repo without a folder: only the attachments folder's repository is named", async () => {
+    const error = `Added folder not trusted: /elsewhere. Leave out its --add-dir or, if you trust it, run \`claude\` there once.`;
+    const fetch = vi.fn<FetchLike>(async () => json(422, { ok: false, error, repo: REPO }));
+    const { dialog } = renderDialog(fetch);
+    fireEvent.change(prompt(dialog), { target: { value: 'go' } });
+    await act(async () => fireEvent.click(start(dialog)));
+    await settle();
+    const alert = within(dialog).getByRole('alert');
+    expect(alert.textContent).not.toContain(ATTACH_UNTRUSTED_TEXT.repo(REPO));
+  });
 });
 
 describe('New session: code, configuration and logs', () => {

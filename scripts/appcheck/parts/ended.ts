@@ -30,7 +30,10 @@ const GONE_TEXT = "It ended when its Claude Code process exited, and its directo
 /** A directory whose path has a `'`, which zsh and bash read one way inside single quotes and fish another (W87). In demo-app's group, as a worktree is. */
 const QUOTED_DIR = `${DEMO_APP}/.claude/worktrees/pitwall-test-it's-fixed`;
 const NO_COMMAND_TEXT = "It ended when its Claude Code process exited. Resume it here in the background; its directory's path has a ' or \\, which shells don't all read the same way, so there's no command to copy.";
-const COPY_TEXT = `It was open in another Claude Code process after all, so Claude Code started a copy as ${COPY_SHORT_ID} instead. The copy is listed as a background session with no name, which you can stop and remove.`;
+/** A copy Claude Code started in place of the resume, which pitwall stopped and removed (W196), in settleCopy()'s words. */
+const COPY_TEXT = "Not resumed: it's open in another Claude Code process, so Claude Code started a copy, which pitwall stopped and removed, so nothing changed. Close it there, then resume it here.";
+/** Claude Code's note, as the fake server gives it, under the warning's Details. */
+const COPY_NOTE_TEXT = (sessionId: string) => `note: session ${sessionId.slice(0, 8)} is open in another Claude Code process, so this started a copy as ${COPY_SHORT_ID}. The original conversation is unchanged.`;
 const ON_A_TAB = `document.activeElement?.getAttribute('role') === 'tab' && !!document.activeElement.closest('section.session-view')`;
 
 /** The ways a resume fails, by the session the fake server fails it for, in W66's words. */
@@ -46,10 +49,10 @@ const FAILURES = [
   },
   {
     name: NAMES.endedCopy,
-    what: "409, a copy started instead: a warning in the server's words alone, and a toast, which is what announces it",
+    what: "409, a copy started instead, which pitwall removed: a warning in the server's words, announced by itself with no toast, and Claude Code's note under Details",
     tone: 'warning',
     text: `Claude Code started a copy instead${COPY_TEXT}`,
-    toast: `Couldn't resume ${NAMES.endedCopy}. ${COPY_TEXT}`,
+    copyDetails: true,
   },
   {
     name: NAMES.endedBusy,
@@ -225,17 +228,18 @@ const part: Part = {
         await page.waitFor('the alert', `!!${ALERT}`, 5000);
         await page.settle(100);
         t.expect(await page.evaluate(`${ALERT}.classList.contains(${q(failure.tone)})`), `a ${failure.tone} alert`, await page.evaluate(`${ALERT}.className`));
-        if ('toast' in failure) {
-          // Its toast outlives the footer, and announces it, so the warning has no role of its own.
-          t.expectEqual(await page.evaluate(`${ALERT}.getAttribute('role')`), null, 'not announced by the footer');
-          t.expect((await page.evaluate<string[]>(toasts)).includes(failure.toast), 'announced by its toast', await page.evaluate(toasts));
-        } else {
-          t.expectEqual(await page.evaluate(`${ALERT}.getAttribute('role')`), 'alert', 'announced');
-          t.expectEqual(await page.evaluate(toasts), [], 'no toast');
-        }
+        // Each is announced by the alert itself, with no toast: a removed copy left nothing running for a toast to outlive the footer (W196).
+        t.expectEqual(await page.evaluate(`${ALERT}.getAttribute('role')`), 'alert', 'announced');
+        t.expectEqual(await page.evaluate(toasts), [], 'no toast');
         const shown = await page.evaluate<string>(`${ALERT}.textContent`);
         t.expect(shown.startsWith(failure.text), 'what it says', shown);
-        if (failure.tone === 'warning') t.expect(!(await page.evaluate(`!!${ALERT}.querySelector('.alert-detail')`)), "the server's sentence alone, as text");
+        if (failure.tone === 'warning') {
+          t.expect(await page.evaluate(`[...${ALERT}.querySelectorAll('.alert-detail')].every((each) => !!each.closest('details'))`), "the server's sentence as text, Claude Code's words only under Details");
+        }
+        if ('copyDetails' in failure) {
+          t.expectEqual(await page.evaluate(`${ALERT}.querySelector('.resume-copy-details summary')?.textContent`), 'Details', 'a Details disclosure');
+          t.expectEqual(await page.evaluate(`${ALERT}.querySelector('.resume-copy-details .alert-detail')?.textContent`), COPY_NOTE_TEXT(sessionId), "Claude Code's note inside it");
+        }
         if ('command' in failure) t.expectEqual(await page.evaluate(`${ALERT}.querySelector('.command-chip')?.textContent`), failure.command, 'the command to run, in a chip');
         if ('trust' in failure) t.expect(shown.endsWith(failure.trust), 'then the line and Trust this folder…, after the command (W214)', shown);
         t.expectEqual(await page.evaluate(focused), 'Resume in background', 'focus stays on Resume in background');
@@ -285,18 +289,18 @@ const part: Part = {
       await t.shot('gone');
     });
 
-    await t.step('a copy started instead, then the original listed as running in its terminal: the footer goes, the toast stays, focus on the Terminal tab', async () => {
+    await t.step('a copy started and removed, then the original listed as running in its terminal: the footer and its warning go, no toast, focus on the Terminal tab', async () => {
       server.clearRecords();
       server.resumeOrder.copyReopens = true;
       t.allow(new RegExp(`/api/sessions/${id(NAMES.endedCopy)}/resume$`), 'the refused resume this step asks for');
       await openFromUrl(NAMES.endedCopy);
       await page.click('Resume in background', footButton('Resume in background'));
-      const toast = `Couldn't resume ${NAMES.endedCopy}. ${COPY_TEXT}`;
-      await page.waitFor('the toast', `${toasts}.includes(${q(toast)})`, 5000);
+      await page.waitFor('the warning', `!!${ALERT}`, 5000);
+      t.expectEqual(await page.evaluate(toasts), [], 'no toast: nothing was left running for one to outlive the footer');
       await page.waitFor('the footer to go', `!${VIEW}?.querySelector('.ended-foot')`, 5000);
       await page.settle(100);
       t.expect(await page.evaluate(`!!${VIEW}.querySelector('.message-box')`), 'the message box in its place: it is running in its terminal');
-      t.expect((await page.evaluate<string[]>(toasts)).includes(toast), 'the warning stays, in its toast', await page.evaluate(toasts));
+      t.expectEqual(await page.evaluate(toasts), [], 'still no toast');
       t.expect(await page.evaluate(ON_A_TAB), 'focus moved from Resume to the Terminal tab, not the page', await page.evaluate(focused));
       t.expectEqual(await page.evaluate(viewTab), 'Conversation', 'an interactive session: still on Conversation');
       t.expectEqual(server.records.attaches, [], 'nothing attached');
