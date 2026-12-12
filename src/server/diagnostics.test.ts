@@ -209,6 +209,11 @@ describe('NeedsYouRecorder', () => {
     expect(parseDiagnosticsLine(JSON.stringify({ v: 1, kind: 'auto-lock', at: '2026-12-11T10:00:00.000Z', holder: 4242, note: 'x' }))).toEqual({ v: 1, kind: 'auto-lock', at: '2026-12-11T10:00:00.000Z', holder: 4242 });
     expect(parseDiagnosticsLine(JSON.stringify({ v: 1, kind: 'auto-lock', at: '2026-12-11T10:00:00.000Z', holder: '4242' }))).toBeUndefined();
     expect(parseDiagnosticsLine(JSON.stringify({ v: 1, kind: 'enter', at: '2026-11-06T10:00:00.000Z', sessionId: '../../etc' }))).toBeUndefined();
+    // A resume that started a copy (W196): ids and a fixed outcome only, never Claude Code's note.
+    const copy = { v: 1, kind: 'resume-copy', at: '2026-12-12T10:00:00.000Z', sessionId: ID, copy: 'ee8a7a26', outcome: 'removed', idle: true };
+    expect(parseDiagnosticsLine(JSON.stringify({ ...copy, note: 'free text' }))).toEqual(copy);
+    expect(parseDiagnosticsLine(JSON.stringify({ ...copy, copy: '../x', idle: 'yes' }))).toEqual({ v: 1, kind: 'resume-copy', at: copy.at, sessionId: ID, outcome: 'removed' });
+    expect(parseDiagnosticsLine(JSON.stringify({ ...copy, outcome: 'deleted' }))).toBeUndefined();
   });
 });
 

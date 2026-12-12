@@ -43,6 +43,14 @@ export type AgentsResult =
        * source that leaves it out, as tests' fakes do.
        */
       pids?: AgentPid[];
+      /**
+       * Every row's `id` and `name` string, those parseAgentRows() skipped included, each at most
+       * MAX_RAW_ID characters (a longer one is no 8-digit short id). A skipped row is still a job Claude
+       * Code lists, and a `/clear`ed job's short id isn't its session id's prefix, so a resume's copy id
+       * that names one must never be stopped (W196's re-review, L-a). createAgentsSource() always sets it.
+       * Read it with listedIdsAndNames(), which adds `rows`' short ids, names and session id prefixes.
+       */
+      idsAndNames?: string[];
     }
   | { ok: false; error: string };
 
@@ -106,7 +114,7 @@ export function createAgentsSource(options: AgentsSourceOptions = {}): AgentsSou
       if (!Array.isArray(parsed)) {
         return { ok: false, error: `${COMMAND} didn't print a JSON array` };
       }
-      return { ok: true, rows: parseAgentRows(parsed), sessionIds: rawSessionIds(parsed), pids: rawPids(parsed) };
+      return { ok: true, rows: parseAgentRows(parsed), sessionIds: rawSessionIds(parsed), pids: rawPids(parsed), idsAndNames: rawIdsAndNames(parsed) };
     },
   };
 }
@@ -119,6 +127,20 @@ export function createAgentsSource(options: AgentsSourceOptions = {}): AgentsSou
 export function listedSessionIds(result: Extract<AgentsResult, { ok: true }>): Set<string> {
   const ids = new Set(result.sessionIds);
   for (const row of result.rows) ids.add(row.sessionId);
+  return ids;
+}
+
+/**
+ * Every short id, name and session id prefix (8 characters) a listing names, in any row, valid or not:
+ * a job that existed before a resume, which the resume's copy must never be taken for (W196, H1, L-a).
+ */
+export function listedIdsAndNames(result: Extract<AgentsResult, { ok: true }>): Set<string> {
+  const ids = new Set(result.idsAndNames);
+  for (const row of result.rows) {
+    if (row.shortId !== undefined) ids.add(row.shortId);
+    ids.add(row.name);
+  }
+  for (const each of listedSessionIds(result)) ids.add(each.slice(0, 8));
   return ids;
 }
 
@@ -160,6 +182,19 @@ function rawPids(input: readonly unknown[]): AgentPid[] {
 function rawSessionIds(input: readonly unknown[]): string[] {
   const ids = new Set<string>();
   for (const item of input) if (isRecord(item) && typeof item.sessionId === 'string') ids.add(item.sessionId);
+  return [...ids];
+}
+
+/** The longest `id` or `name` rawIdsAndNames() keeps: a copy's id is 8 hex digits, so a longer one can't match it. */
+const MAX_RAW_ID = 256;
+
+/** The `id` and `name` of every row that is an object with string ones, valid row or not, each at most MAX_RAW_ID characters. */
+function rawIdsAndNames(input: readonly unknown[]): string[] {
+  const ids = new Set<string>();
+  for (const item of input) {
+    if (!isRecord(item)) continue;
+    for (const value of [item.id, item.name]) if (typeof value === 'string' && value.length > 0 && value.length <= MAX_RAW_ID) ids.add(value);
+  }
   return [...ids];
 }
 

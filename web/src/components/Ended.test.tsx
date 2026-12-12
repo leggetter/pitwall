@@ -863,6 +863,26 @@ describe('Resume in background', () => {
     expect(toastSaying(`Couldn't resume demo-ended. ${COPY_ERROR}`).getAttribute('role')).toBe('alert');
   });
 
+  it('says a copy pitwall stopped and removed left nothing behind, with Claude Code’s note under Details, announced by the warning alone (W196)', async () => {
+    const error = "Not resumed: it's open in another Claude Code process, so Claude Code started a copy, which pitwall stopped and removed, so nothing changed. Close it there, then resume it here.";
+    const note = 'note: session 66666666 is open in another Claude Code process, so this started a copy as ee8a7a26. The original conversation is unchanged.';
+    renderAppShell(snap(), { answers: [{ status: 409, body: { ok: false, error, copyRemoved: true, details: note } }] });
+    await open('demo-ended');
+    fireEvent.click(button('Resume in background'));
+    await settle();
+    const alert = footer()!.querySelector<HTMLElement>('.resume-failure')!;
+    expect(alert.classList.contains('warning')).toBe(true);
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.querySelector('.inline-alert-title')?.textContent).toBe(COPY_STARTED);
+    const details = alert.querySelector('details.resume-copy-details')!;
+    expect(details.querySelector('summary')?.textContent).toBe('Details');
+    expect(details.querySelector('.alert-detail')?.textContent).toBe(note);
+    expect(alert.querySelector('.inline-alert-body')?.textContent).toBe(`${error}Details${note}`);
+    // Nothing is left running, so no toast outlives the footer.
+    expect(toastMessages()).toEqual([]);
+    expect(resumeToast('demo-ended', { kind: 'copied', error, removed: true })?.message).toBe(`Couldn't resume demo-ended: ${error.slice('Not resumed: '.length)}`);
+  });
+
   it('keeps the copy’s warning, in its toast, when the next snapshot lists the session as running in its terminal, which takes the footer away', async () => {
     const { update } = renderAppShell(snap(), { answers: [{ status: 409, body: { ok: false, error: COPY_ERROR, copyShortId: 'ee8a7a26' } }] });
     await open('demo-ended');

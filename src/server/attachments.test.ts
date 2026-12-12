@@ -170,6 +170,7 @@ interface StartOptions {
   run?: ReturnType<typeof fakeRunner>;
   actions?: ActionOptions;
   attachments?: ServerInternals['attachments'];
+  folderTrust?: ServerInternals['folderTrust'];
 }
 
 async function start(options: StartOptions = {}): Promise<Started> {
@@ -177,7 +178,7 @@ async function start(options: StartOptions = {}): Promise<Started> {
   const run = options.run ?? fakeRunner(backgrounded());
   const server = await startServerWithInternals(
     { indexer: fakeIndexer(), token: TOKEN, webRoot, port: 0, ...(home === undefined ? {} : { pitwallHome: home }) },
-    { actions: { pluginDir: false, run, env: {}, agents: fakeAgents(), ...options.actions }, ...(options.attachments ? { attachments: options.attachments } : {}) },
+    { actions: { pluginDir: false, run, env: {}, agents: fakeAgents(), ...options.actions }, ...(options.attachments ? { attachments: options.attachments } : {}), ...(options.folderTrust ? { folderTrust: options.folderTrust } : {}) },
   );
   running.push(server);
   return { server, apiKey: await apiKeyOf(server.port), run, home };
@@ -327,6 +328,25 @@ describe('the upload route: credentials, Host and Origin', () => {
 });
 
 describe('the upload route: what it answers', () => {
+  it("adds the attachments folder and its command when Claude Code's config doesn't show it trusted, and stops reading once it does (W198)", async () => {
+    const asked: string[] = [];
+    let trust: 'trusted' | 'untrusted' | 'unknown' = 'untrusted';
+    const started = await start({ folderTrust: async (folder) => (asked.push(folder), trust) });
+    const folder = join(started.home as string, 'attachments');
+    const first = await upload(started, SAMPLES['text/plain']);
+    expect(first.status).toBe(201);
+    expect(first.json).toMatchObject({ ok: true, untrusted: { folder, hint: `cd ${folder} && claude` } });
+    trust = 'unknown';
+    expect((await upload(started, SAMPLES['text/plain'])).json).not.toHaveProperty('untrusted');
+    trust = 'trusted';
+    expect((await upload(started, SAMPLES['text/plain'])).json).not.toHaveProperty('untrusted');
+    const reads = asked.length;
+    trust = 'untrusted';
+    expect((await upload(started, SAMPLES['text/plain'])).json).not.toHaveProperty('untrusted');
+    expect(asked.length).toBe(reads);
+    expect(new Set(asked)).toEqual(new Set([folder]));
+  });
+
   it('keeps a file with 201, its id, cleaned name, type and size, and never caches the answer', async () => {
     const started = await start();
     const res = await upload(started, SAMPLES['image/png'], 'image/png', 'Screenshot 2026-10-28 at 09.41.png');

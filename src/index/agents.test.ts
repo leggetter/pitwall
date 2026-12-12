@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createAgentsSource, listedSessionIds, parseAgentRows, pidOwners, sessionPids } from './agents.js';
+import { createAgentsSource, listedIdsAndNames, listedSessionIds, parseAgentRows, pidOwners, sessionPids } from './agents.js';
 import { RunError, type RunFile } from './exec.js';
 
 // Synthetic rows, shaped like Claude Code 2.1.301's and 2.1.302's `claude agents --json --all`.
@@ -183,7 +183,7 @@ describe('createAgentsSource', () => {
       return JSON.stringify([interactive]);
     });
     const result = await source.list();
-    expect(result).toEqual({ ok: true, rows: parseAgentRows([interactive]), sessionIds: [interactive.sessionId], pids: [{ pid: interactive.pid, sessionId: interactive.sessionId }] });
+    expect(result).toEqual({ ok: true, rows: parseAgentRows([interactive]), sessionIds: [interactive.sessionId], pids: [{ pid: interactive.pid, sessionId: interactive.sessionId }], idsAndNames: ['repo-a-1'] });
     expect(calls).toEqual([
       { file: 'claude-test', args: ['agents', '--json', '--all'], options: { cwd: '/tmp/pitwall-test-cwd', timeoutMs: 1234 } },
     ]);
@@ -214,7 +214,7 @@ describe('createAgentsSource', () => {
   });
 
   it('returns an empty list', async () => {
-    expect(await sourceWith(async () => '[]\n').list()).toEqual({ ok: true, rows: [], sessionIds: [], pids: [] });
+    expect(await sourceWith(async () => '[]\n').list()).toEqual({ ok: true, rows: [], sessionIds: [], pids: [], idsAndNames: [] });
   });
 
   it('names every session id in its output, in rows parseAgentRows skips too, so none of them reads as ended (W81)', async () => {
@@ -229,6 +229,24 @@ describe('createAgentsSource', () => {
     expect(result.rows.map((row) => row.sessionId)).toEqual([interactive.sessionId]);
     expect(result.sessionIds).toEqual([interactive.sessionId, ...odd.map((row) => row.sessionId)]);
     expect([...listedSessionIds(result)]).toEqual(result.sessionIds);
+  });
+
+  it("names every row's id and name, in rows parseAgentRows skips too, so a resume's copy is never taken for one (W196's re-review, L-a)", async () => {
+    const output = [
+      interactive,
+      { ...interactive, sessionId: '33333333-3333-4333-8333-333333333333', kind: 'future-kind', id: 'deadbeef', name: 'pitwall-test-future' },
+      { ...interactive, sessionId: '44444444-4444-4444-8444-444444444444', startedAt: undefined, id: 'feedface' },
+      { ...interactive, sessionId: '55555555-5555-4555-8555-555555555555', cwd: 'relative/dir', id: 'c0ffee00' },
+      { id: 'abad1dea', name: 'x'.repeat(257) },
+      { id: 42 },
+      'not a row',
+    ];
+    const result = await sourceWith(async () => JSON.stringify(output)).list();
+    if (!result.ok) throw new Error(result.error);
+    expect(result.rows.map((row) => row.sessionId)).toEqual([interactive.sessionId]);
+    expect(result.idsAndNames).toEqual(['repo-a-1', 'deadbeef', 'pitwall-test-future', 'feedface', 'c0ffee00', 'abad1dea']);
+    const listed = listedIdsAndNames(result);
+    for (const each of ['deadbeef', 'feedface', 'c0ffee00', 'abad1dea', '33333333', interactive.sessionId.slice(0, 8)]) expect(listed.has(each)).toBe(true);
   });
 
   it('names every pid in its output, in rows parseAgentRows skips or merges too, so End session sees a pid two rows share (W90)', async () => {

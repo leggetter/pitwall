@@ -211,7 +211,8 @@ function nameOf(file: File): string {
 }
 
 export type UploadOutcome =
-  | { kind: 'uploaded'; attachment: Attachment }
+  /** `untrusted`: Claude Code's config doesn't show pitwall's attachments folder as trusted (W198). */
+  | { kind: 'uploaded'; attachment: Attachment; untrusted?: AttachmentsUntrusted }
   /** The server refused the file itself: 400 (its name, or an empty file), 413 (its size) or 415 (its type, or bytes that contradict it). Trying again won't help. */
   | { kind: 'refused'; error?: string; status?: number }
   /** 503: this pitwall keeps no attachments on this machine. The session can still start without them. */
@@ -225,6 +226,23 @@ const REFUSALS = new Set([400, 413, 415]);
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
+/** The attachments folder Claude Code doesn't trust, with the command that trusts it when there is one (W198). */
+export interface AttachmentsUntrusted {
+  folder: string;
+  hint?: string;
+  /** The git repository the folder is in: a trust prompt there trusts the whole repository, so there's no `hint`. */
+  repo?: string;
+}
+
+function asUntrusted(value: unknown): AttachmentsUntrusted | undefined {
+  const body = asRecord(value);
+  if (!body || typeof body.folder !== 'string' || body.folder === '') return undefined;
+  const out: AttachmentsUntrusted = { folder: body.folder };
+  if (typeof body.repo === 'string' && body.repo !== '') out.repo = body.repo;
+  else if (typeof body.hint === 'string' && body.hint !== '') out.hint = body.hint;
+  return out;
 }
 
 function asAttachment(value: unknown): Attachment | undefined {
@@ -247,7 +265,9 @@ export async function uploadAttachment(api: ApiClient, file: Blob, name: string,
   const body = asRecord(result.body);
   if (result.kind === 'ok') {
     const attachment = body?.ok === true ? asAttachment(body.attachment) : undefined;
-    return attachment ? { kind: 'uploaded', attachment } : { kind: 'failed', error: ATTACH_TEXT.unclear };
+    if (!attachment) return { kind: 'failed', error: ATTACH_TEXT.unclear };
+    const untrusted = asUntrusted(body?.untrusted);
+    return untrusted === undefined ? { kind: 'uploaded', attachment } : { kind: 'uploaded', attachment, untrusted };
   }
   const error = body?.ok === false && typeof body.error === 'string' && body.error !== '' ? body.error : undefined;
   if (result.status === 503) return error === undefined ? { kind: 'unavailable' } : { kind: 'unavailable', error };
@@ -396,6 +416,8 @@ export interface AttachmentsController {
    * taking turns: the latest in one, the other empty, so the same sentence twice is read twice.
    */
   announcements: readonly [string, string];
+  /** From the latest upload's answer: the attachments folder Claude Code doesn't trust, or undefined (W198). */
+  untrusted: AttachmentsUntrusted | undefined;
 }
 
 /**
@@ -405,6 +427,7 @@ export interface AttachmentsController {
 export function useAttachments(api: ApiClient | undefined): AttachmentsController {
   const [items, setItems] = useState<readonly AttachmentItem[]>([]);
   const [announcements, setAnnouncements] = useState<readonly [string, string]>(['', '']);
+  const [untrusted, setUntrusted] = useState<AttachmentsUntrusted>();
   // Which region the next sentence goes to.
   const turn = useRef<0 | 1>(0);
   // The list as it is now, for the async work, which mustn't read a render's stale copy.
@@ -476,6 +499,8 @@ export function useAttachments(api: ApiClient | undefined): AttachmentsControlle
         case 'uploaded': {
           // The list's name stays: it's the one sent, normalised as the server does, and numbered when listed twice.
           change(key, { state: 'uploaded', id: outcome.attachment.id, problem: undefined });
+          // Each upload reads it afresh, so a folder trusted since takes the notice away.
+          setUntrusted(outcome.untrusted);
           announce(ATTACH_TEXT.attached(name));
           break;
         }
@@ -567,7 +592,7 @@ export function useAttachments(api: ApiClient | undefined): AttachmentsControlle
   const ids = items.flatMap((item) => (item.state === 'uploaded' && item.id !== undefined ? [item.id] : []));
   const pending = items.filter((item) => item.state === 'waiting' || item.state === 'uploading').length;
   const failed = items.filter((item) => item.state === 'failed').length;
-  return { items, add, remove, retry, started, ids, pending, failed, announcements };
+  return { items, add, remove, retry, started, ids, pending, failed, announcements, untrusted };
 }
 
 /** Fields to change, an undefined one taking the field away. */

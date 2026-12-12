@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { API_SERVER, BLOG, CODE, DEMO_APP, DEMO_APP_WEB, handoffProposal, NAMES, SPIN_OFF, SPIN_OFF_PROMPT } from '../fixtures.js';
 import type { Case, Part } from '../runner.js';
-import { FAIL_UPLOAD, SLOW_UPLOAD, STALLED_UPLOAD, UNAVAILABLE_UPLOAD } from '../server.js';
+import { FAIL_UPLOAD, SLOW_UPLOAD, STALLED_UPLOAD, UNAVAILABLE_UPLOAD, UNTRUSTED_FOLDER, UNTRUSTED_REPO, UNTRUSTED_REPO_UPLOAD, UNTRUSTED_UPLOAD } from '../server.js';
 import { chooseDirectory, chooseOption, DIALOG, dialogBox, dialogButton, dialogName, focused, headerButton, openDialog, openFromRow, shortPath, toasts, viewName } from './_dom.js';
 
 const q = JSON.stringify;
@@ -570,6 +570,31 @@ const part: Part = {
       t.expect(await page.evaluate(START_OFF), 'Start session is off');
       // Chrome sends a request again when a reused connection answers 408, a few times, before the page hears it.
       t.expect(server.records.uploads.length > 0 && server.records.uploads.every((upload) => upload.status === 408 && upload.id === undefined), 'the fake server answered 408 to each send, keeping nothing', server.records.uploads);
+    });
+
+    await t.step("an attachments folder Claude Code doesn't trust: a warning beside the files, with the command, or the repository and no command, until an upload says nothing (W198)", async () => {
+      await t.fresh({ search: '?view=all' });
+      await openDialog(t, 'New session');
+      const NOTICE = `${DIALOG}?.querySelector('.attach-untrusted')`;
+      const CHIP = `${NOTICE}?.querySelector('code.command-chip')?.textContent`;
+      t.expect(!(await page.evaluate(`!!${NOTICE}`)), 'no notice before an upload');
+      await dropOnPrompt(t, [{ name: `${UNTRUSTED_UPLOAD}.txt`, type: 'text/plain', text: 'made up' }]);
+      await page.waitFor('the notice', `!!${NOTICE}`);
+      t.expect(await page.evaluate(`${NOTICE}.classList.contains('warning')`), 'a warning');
+      t.expect((await page.evaluate<string>(`${NOTICE}.textContent`)).includes(UNTRUSTED_FOLDER), 'it names the folder');
+      t.expectEqual(await page.evaluate(CHIP), `cd ${UNTRUSTED_FOLDER} && claude`, 'the command, in a chip');
+      t.expect(!(await page.evaluate<boolean>(START_OFF)), "advisory: it doesn't hold up Start session");
+      await page.evaluate(`${NOTICE}.scrollIntoView({ block: 'center' })`);
+      await page.settle(100);
+      await t.shot('attach-untrusted');
+      await dropOnPrompt(t, [{ name: `${UNTRUSTED_REPO_UPLOAD}.txt`, type: 'text/plain', text: 'made up' }]);
+      await page.waitFor('the repository', `(${NOTICE}?.querySelector('.spawn-trust')?.textContent ?? '').includes(${q(UNTRUSTED_REPO)})`);
+      t.expectEqual(await page.evaluate(`${CHIP} ?? null`), null, 'no command: the trust prompt there would trust the whole repository');
+      await page.evaluate(`${NOTICE}.scrollIntoView({ block: 'center' })`);
+      await page.settle(100);
+      await t.shot('attach-untrusted-repo');
+      await dropOnPrompt(t, [{ name: 'pitwall-test-trusted.txt', type: 'text/plain', text: 'made up' }]);
+      await page.waitFor('the notice to go', `!${NOTICE}`);
     });
 
     await t.step('Cancel closes it, with focus back on New session', async () => {
