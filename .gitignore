@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# Written by scripts/prepack.mjs for the tarball, deleted by postpack.mjs (W240)
+npm-shrinkwrap.json
 .env
 .env.*
 !.env.example
