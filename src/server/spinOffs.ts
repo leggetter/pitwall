@@ -156,6 +156,12 @@ export class SpinOffStore {
     this.#told(sessionId);
   }
 
+  /** Whether a click has settled `sessionId`'s proposal `key` as started (W238: a pinned job's continue is never started twice). */
+  isStarted(sessionId: string, key: string): boolean {
+    this.#reload();
+    return this.#entries.get(spinOffEntryId(sessionId, key))?.how === 'started';
+  }
+
   /** Called with the proposer's session id when its proposal is settled or found started, after the current work. */
   onSettled(listener: (sessionId: string) => void): () => void {
     this.#settledListeners.add(listener);

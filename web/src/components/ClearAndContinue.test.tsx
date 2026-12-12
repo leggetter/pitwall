@@ -9,8 +9,9 @@ import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { AttachContext, type AttachEnv } from '../attach.js';
 import type { StorageSource } from '../groupState.js';
 import { memoryNavigation } from '../selection.js';
+import { shortenHome } from '../format.js';
 import { statusBadge } from '../sessions.js';
-import { clearedText, continuationTitle, handoffTitle, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE } from '../spinOff.js';
+import { clearedText, continuationTitle, handoffTitle, pinnedContinueNote, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, startedInFolderText } from '../spinOff.js';
 import { fakeSockets, group, NOW, session, snapshot } from '../test/fixtures.js';
 import { toastMessages } from '../test/toasts.js';
 import { AppShell } from './AppShell.js';
@@ -290,5 +291,51 @@ describe('a hand-off written by hand, from the recap (W210)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'New session' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start session' }));
     await waitFor(() => expect(server.posts().some((post) => post.url === continuedPath(ASKER_ID))).toBe(true));
+  });
+});
+
+// W238: a job pinned to a worktree would stay there after /clear, so its hand-off's card offers to carry on in a
+// new session in the folder the job started in, says so, and names the new session once it has started.
+describe('a hand-off’s card on a job pinned to a worktree (W238)', () => {
+  const START = `${ROOT}/start`;
+  const pinned = (): IndexSnapshot => {
+    const asking = { ...asker('background', proposal(HANDOFF)), worktreePin: { path: `${DEMO}/.claude/worktrees/docs-fix`, startedIn: START } };
+    return snapshot([group({ key: DEMO, label: 'demo-app', root: ROOT, sessions: [asking] })], { roots: [ROOT] });
+  };
+  const STARTED = { shortId: 'cc238', name: 'next-item', cwd: START } as const;
+
+  it('offers Continue in a new session, and says where it starts and that the job is left as it is', () => {
+    const server = fakeServer();
+    renderAppShell(server, pinned());
+    expect(buttons()).toEqual(expect.arrayContaining(['Continue in a new session', 'Start new session…']));
+    expect(buttons()).not.toContain('Clear and continue');
+    expect(card().querySelector('.approval-title')?.textContent).toBe(handoffTitle('export-work'));
+    const note = card().querySelector('[data-pinned-note]')?.textContent;
+    expect(note).toBe(pinnedContinueNote({ worktreePin: { path: `${DEMO}/.claude/worktrees/docs-fix`, startedIn: START } }));
+    expect(note).toContain(`pinned to worktree docs-fix`);
+    expect(note).toContain(`starts a new background session in ${shortenHome(START)}, where the job started`);
+    expect(card().textContent).not.toContain(SPIN_OFF_FOLDER_NOTE);
+    expect(server.posts()).toEqual([]);
+  });
+
+  it('on a click, posts the key only, and the toast names the new session and its folder', async () => {
+    const server = fakeServer([200, { ok: true, started: STARTED }]);
+    renderAppShell(server, pinned());
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole('button', { name: 'Continue in a new session' }));
+    });
+    await waitFor(() => expect(toastMessages()).toContain(startedInFolderText('export-work', STARTED)));
+    expect(server.posts().filter((post) => post.url === clearAndContinuePath(ASKER_ID))).toEqual([{ url: clearAndContinuePath(ASKER_ID), body: { key: KEY } }]);
+    // Nothing else starts a session: no spawn from the page.
+    expect(server.posts().some((post) => post.url === SPAWN_PATH)).toBe(false);
+    expect(startedInFolderText('export-work', STARTED)).toBe(`Started next-item in ${shortenHome(START)}, continuing export-work. export-work is left as it was.`);
+  });
+
+  it('says the server’s reason when it refuses', async () => {
+    renderAppShell(fakeServer([409, { ok: false, error: 'pitwall won’t start a session where this job started: it doesn’t exist.' }]), pinned());
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole('button', { name: 'Continue in a new session' }));
+    });
+    await waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('it doesn’t exist.'));
   });
 });

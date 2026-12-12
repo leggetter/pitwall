@@ -720,6 +720,34 @@ const part: Part = {
       await t.shot('worktree-pin-view');
     });
 
+    await t.step('a pinned job’s hand-off offers Continue in a new session, says where it starts, and the toast names the new session (W238)', async () => {
+      await t.fresh({ search: '?view=needs-you' });
+      t.server.clearRecords();
+      const card = `document.querySelector('.session-list li.spin-off-card')`;
+      const job = t.server.world.byName(NAMES.running);
+      t.server.world.need(job.sessionId, { state: 'done', status: 'idle' });
+      t.server.world.pinToWorktree(job.sessionId, `${DEMO_APP}/.claude/worktrees/docs-fix`, CODE);
+      t.server.world.spinOff(job.sessionId, handoffProposal(job.sessionId));
+      t.server.broadcast();
+      await page.waitFor('the card', `!!${card}?.querySelector('[data-pinned-note]')`);
+      const look = await page.evaluate<{ buttons: string[]; note: string; left: number; right: number; buttonsInside: boolean; listScrollsSideways: boolean }>(`(() => {
+        const li = ${card};
+        const r = li.getBoundingClientRect();
+        const list = document.querySelector('.session-list');
+        const buttons = [...li.querySelectorAll('.approval-actions button')];
+        return { buttons: buttons.map((b) => b.textContent.trim()), note: li.querySelector('[data-pinned-note]').textContent, left: r.left, right: r.right, buttonsInside: buttons.every((b) => { const box = b.getBoundingClientRect(); return box.left >= r.left - 0.5 && box.right <= r.right + 0.5; }), listScrollsSideways: list.scrollWidth > list.clientWidth + 0.5 };
+      })()`);
+      t.expectEqual(look.buttons, ['Continue in a new session', 'Start new session…', 'Open session', 'Dismiss'], 'Continue in a new session first, in place of Clear and continue');
+      t.expect(look.note.includes('pinned to worktree docs-fix') && look.note.includes('starts a new background session in ~/code, where the job started'), 'its note says where the new session starts', look);
+      t.expect(look.left >= 0 && look.right <= t.viewport.width && look.buttonsInside && !look.listScrollsSideways, 'the card and its buttons inside the window, nothing scrolls sideways', look);
+      await t.shot('handoff-pinned');
+      t.expectEqual(t.server.records.clears, [], 'nothing sent before the click');
+      await page.click('Continue in a new session', `[...${card}.querySelectorAll('.approval-actions button')].find((b) => b.textContent.trim() === 'Continue in a new session')`);
+      await page.waitFor('the toast', `[...document.querySelectorAll('.toast-message')].some((toast) => toast.textContent.startsWith('Started next-item in ~/code, continuing'))`);
+      t.expectEqual(t.server.records.clears.map((c) => c.status), [200], 'one request, answered with the new session');
+      await t.shot('handoff-pinned-started');
+    });
+
     await t.step('in forced colours, as a Windows contrast theme sets them, turning a filter on or off moves nothing either', async () => {
       await t.fresh({ search: '?view=all', forcedColors: true });
       t.expect(await page.evaluate(`matchMedia('(forced-colors: active)').matches`), 'forced colours are on');

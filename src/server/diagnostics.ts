@@ -110,7 +110,7 @@ export interface StartLine {
 }
 
 /** Why an automatic Clear and continue didn't run (W217 option A). checkClearable()'s refusals, then the trigger's own. */
-export const AUTO_SKIPS = ['none', 'changed', 'unreadable', 'not-running', 'not-own', 'recap-changed', 'settled', 'verdict', 'mode', 'cap', 'busy', 'old', 'daily', 'recap'] as const;
+export const AUTO_SKIPS = ['none', 'changed', 'unreadable', 'not-running', 'not-own', 'recap-changed', 'settled', 'verdict', 'mode', 'cap', 'busy', 'old', 'daily', 'recap', 'pinned'] as const;
 export type AutoSkip = (typeof AUTO_SKIPS)[number];
 const AUTO_OUTCOMES = ['continued', 'failed', 'skipped'] as const;
 const VERDICTS = ['ok', 'working', 'tasks', 'dialog', 'unconfirmed', 'not-idle'] as const;

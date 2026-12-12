@@ -551,6 +551,9 @@ export class AutoContinue {
     const checked = checkClearable(session, key, undefined);
     if (!checked.ok) return this.#skip(sessionId, key, checked.reason, true);
     if (session.clearVerdict !== 'ok') return this.#skip(sessionId, key, 'verdict', false, session.clearVerdict);
+    // W238: a job pinned to a worktree carries on only in a new session, and only on your click: a new job in
+    // another folder is a person's call, and the old job keeps running, so a skip is final for this hand-off.
+    if (session.worktreePin !== undefined) return this.#skip(sessionId, key, 'pinned', true);
     const streak = this.#streaks.get(sessionId);
     const now = this.#now();
     const inRow = streak !== undefined && !this.#steppedIn(session, streak.at) ? streak.n : 0;
@@ -572,7 +575,10 @@ export class AutoContinue {
     this.#day.push(now);
     this.#changed();
     try {
+      // No newSession: the runner refuses a job pinned since the snapshot (W238), as PINNED_NO_CLICK.
       const outcome = await this.#options.runner.run(checked.job, checked.prompt);
+      // Never, without newSession; said as a final skip rather than a continue if it ever did.
+      if (outcome.ok && outcome.started !== undefined) return this.#skip(sessionId, key, 'pinned', true);
       if (outcome.ok) {
         this.#pending.delete(id);
         const at = this.#now();

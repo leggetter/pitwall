@@ -10,11 +10,12 @@
 // so the Terminal tab holds back its own keys while the server types /clear and the prompt (W217's review).
 
 import { useContext, useRef, useState } from 'react';
-import type { SessionSummary } from '../../src/shared/protocol.js';
+import type { NewSessionStarted, SessionSummary } from '../../src/shared/protocol.js';
 import { ApiContext } from './api.js';
 import { clearAndContinue, type ClearOutcome } from './spinOff.js';
 
-export type OnCleared = (sessionId: string, key: string, from: string) => void;
+/** `started` is set when the job was pinned to a worktree and carried on in a new session instead (W238). */
+export type OnCleared = (sessionId: string, key: string, from: string, started?: NewSessionStarted) => void;
 
 // Requests in flight, per session id, from every place on the page.
 const inFlightBySession = new Map<string, number>();
@@ -70,6 +71,7 @@ export function useClearAndContinue(onCleared: OnCleared | undefined): ClearAndC
     try {
       const outcome = await clearAndContinue(api, sessionId, key);
       if (outcome.kind === 'cleared') onClearedRef.current?.(sessionId, key, from);
+      else if (outcome.kind === 'started') onClearedRef.current?.(sessionId, key, from, outcome.started);
       return outcome;
     } finally {
       inFlight.current = false;

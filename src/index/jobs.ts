@@ -377,13 +377,19 @@ export async function readReplyWait(shortId: string, sessionId: string, options:
 export interface JobClearState {
   replyWait: ReplyWait;
   inFlight: InFlight;
+  /**
+   * The job's pin to a worktree (W238), from the same read: Clear and continue on a pinned job starts a new
+   * session in the folder it started in instead of typing /clear, since the cleared job would stay in the worktree.
+   */
+  worktree?: JobWorktree;
 }
 
-/** parseReplyWait() and inFlightOf() on one read of a `state.json`'s text. Pure; never throws. */
+/** parseReplyWait(), inFlightOf() and jobWorktreeOf() on one read of a `state.json`'s text. Pure; never throws. */
 export function parseJobClearState(text: string, sessionId: string): JobClearState {
   try {
     const parsed: unknown = JSON.parse(text);
-    return { replyWait: replyWaitOf(parsed, sessionId), inFlight: inFlightOf(parsed, sessionId) };
+    const worktree = jobWorktreeOf(parsed);
+    return { replyWait: replyWaitOf(parsed, sessionId), inFlight: inFlightOf(parsed, sessionId), ...(worktree === undefined ? {} : { worktree }) };
   } catch {
     return { replyWait: 'unknown', inFlight: 'unknown' };
   }
