@@ -1,18 +1,42 @@
 {
   "name": "@leggetter/pitwall",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "license": "Apache-2.0",
   "description": "The pit wall for your Claude Code sessions: watch every one on your machine, steer it, and start new ones, from a local web UI.",
+  "keywords": [
+    "claude-code",
+    "claude",
+    "agents",
+    "sessions",
+    "cli"
+  ],
+  "homepage": "https://github.com/leggetter/pitwall#readme",
+  "bugs": {
+    "url": "https://github.com/leggetter/pitwall/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leggetter/pitwall.git"
+  },
   "type": "module",
   "bin": {
     "pitwall": "dist/cli.js"
   },
+  "files": [
+    "dist/",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "engines": {
     "node": ">=22"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "npm run build:server && npm run build:plugin && npm run build:web",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "prepack": "npm run clean && npm run build",
     "build:plugin": "node scripts/copy-plugin.mjs && node scripts/copy-reference.mjs",
     "build:server": "tsc -p tsconfig.build.json",
     "build:web": "vite build",
@@ -48,5 +72,10 @@
     "typescript": "7.0.2",
     "vite": "8.3.5",
     "vitest": "5.0.3"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true,
+    "esbuild@0.28.2": true,
+    "fsevents@2.3.3": true
   }
 }

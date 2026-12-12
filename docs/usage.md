@@ -4,14 +4,14 @@ The command line, its options and variables, and a tour of the page.
 
 ## The command
 
-From the clone, after `npm run build`:
-
 ```
-node dist/cli.js [root...] [--config <path>] [--port <n>] [--interval <seconds>] [--no-open] [--no-prs] [--no-recaps] [--no-supervisor] [--no-connectors] [--no-usage]
-node dist/cli.js --connector-tools <name> [--config <path>]
+pitwall [root...] [--config <path>] [--port <n>] [--interval <seconds>] [--no-open] [--no-prs] [--no-recaps] [--no-supervisor] [--no-connectors] [--no-usage]
+pitwall --connector-tools <name> [--config <path>]
 ```
 
-`npm start -- [root...]`, with the same options, runs the same thing.
+- **From npm:** `npx @leggetter/pitwall [root...]`, with the same options, once pitwall is published to npm. It isn't yet. `npm install -g @leggetter/pitwall` puts `pitwall` on your `PATH` instead.
+- **From a clone,** after `npm ci` and `npm run build`: `node dist/cli.js [root...]`, or `npm start -- [root...]`, with the same options.
+- **Install scripts:** pitwall's one native dependency, `node-pty`, ships prebuilt binaries for macOS and Windows, so pitwall doesn't need its install script there. npm 11.19 and later skip a dependency's install scripts unless the project approves them, and `npx` and `npm install -g` have no project to approve them in, so npm may warn that it skipped `node-pty`'s. pitwall makes `node-pty`'s `spawn-helper` executable itself on the first terminal it opens. On Linux, `node-pty` has no prebuilt binary and must build from source: allow its script with `npx --allow-scripts=node-pty @leggetter/pitwall`, with a C++ toolchain installed. Nobody has run pitwall on Linux yet. In a clone, `package.json`'s `allowScripts` approves `node-pty`, `esbuild` and `fsevents` at their pinned versions, so `npm ci` runs them.
 
 | Option | What it does | Default |
 | --- | --- | --- |
