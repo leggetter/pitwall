@@ -121,6 +121,7 @@ docs/design-system.md    the web UI's design system: tokens, layout, components,
 docs/ui-map.md           the web UI's regions, one name each, and where each one's code is (W222)
 docs/images/             screenshots for README.md
 docs/spikes/             spike write-ups, one file per spike, with a script beside some
+docs/research/           research write-ups, such as other-pitwalls.md: the other AI-agent tools named pitwall, compared
 src/shared/protocol.ts   the contract between the index, the server and the web UI
 src/index/               the session index. Entry point index.ts: startIndexer()
 src/server/              the local HTTP and WebSocket server. Entry point index.ts: startServer()
