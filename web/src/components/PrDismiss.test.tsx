@@ -12,8 +12,10 @@ import type { StorageSource } from '../groupState.js';
 import { BACK_TEXT, DISMISSED_HEADING, DISMISSED_NOTE, dismissedToast, NOT_FOR_ME, notForMeLabel, UNDO_DISMISS, undismissedToast } from '../prDismiss.js';
 import { memoryNavigation } from '../selection.js';
 import { createShortcutsStore, ShortcutsStoreContext } from '../shortcuts.js';
-import { group, minutesAgo, pr, prList, session, snapshot } from '../test/fixtures.js';
+import { group, minutesAgo, pr, prLink, prList, session, snapshot } from '../test/fixtures.js';
+import { flagLabel } from '../flags.js';
 import { toastMessages, toastSaying } from '../test/toasts.js';
+import { prKey } from '../prs.js';
 import { AppShell } from './AppShell.js';
 import type { TerminalHandle } from './Terminal.js';
 
@@ -50,12 +52,12 @@ function memory(): StorageSource {
   return () => ({ getItem: (name) => items.get(name) ?? null, setItem: (name, value) => void items.set(name, value) });
 }
 
-function renderAppShell(prs: PullRequestList, search = '?view=prs', answer: unknown = { ok: true, dismissed: { at: AT } }) {
+function renderAppShell(prs: PullRequestList, search = '?view=prs', answer: unknown = { ok: true, dismissed: { at: AT } }, shown: IndexSnapshot = snap()) {
   const fetch = vi.fn<FetchLike>(async () => new Response(JSON.stringify(answer), { status: 200 }));
   const shortcuts = createShortcutsStore({ storage: memory(), events: { addEventListener: () => {} } });
   const api = createApiClient({ apiKey: API_KEY, fetch });
   const ui = (list: PullRequestList) => {
-    const view: ConnectionView = { state: 'live', snapshot: snap(), prs: list };
+    const view: ConnectionView = { state: 'live', snapshot: shown, prs: list };
     return (
       <ApiContext.Provider value={api}>
         <ShortcutsStoreContext.Provider value={shortcuts}>
@@ -77,7 +79,7 @@ const shownRows = () =>
   [...main().querySelectorAll<HTMLElement>('[data-open-pr]')].filter((button) => !button.closest('[hidden]')).map((button) => Number(button.dataset.openPr?.split('/').pop()));
 const row = (number: number) => main().querySelector<HTMLElement>(`li[data-pr$="/${number}"]`)!;
 const dismissedToggle = () => main().querySelector<HTMLButtonElement>('[data-dismissed-toggle]');
-const posted = (fetch: ReturnType<typeof vi.fn<FetchLike>>) => fetch.mock.calls.map(([url, init]) => [url, JSON.parse(String(init.body)) as unknown]);
+const posted = (fetch: ReturnType<typeof vi.fn<FetchLike>>) => fetch.mock.calls.filter(([, init]) => init.body !== undefined).map(([url, init]) => [url, JSON.parse(String(init.body)) as unknown]);
 const dismissed = (each: PullRequestSummary): PullRequestSummary => ({ ...each, dismissed: { at: AT } });
 
 describe('Not for me on a PR row', () => {
@@ -213,5 +215,63 @@ describe('the PR view', () => {
     await settle();
     expect(posted(fetch)[1]).toEqual([PR_UNDISMISS_PATH, { repo: 'example/demo-app', number: 11 }]);
     expect(toastMessages()).toContain(undismissedToast(asked));
+  });
+});
+
+describe('Not for me on a session row (W195)', () => {
+  // A finished job that owns #12, whose CI fails: in Needs you for the PR, not for itself.
+  const done = { kind: 'background' as const, alive: false, pid: undefined, status: undefined, state: 'done' as const, finished: true };
+  const zeta = session({ name: 'zeta', ...done, prLinks: [prLink('opened', mine, 30)] });
+  // A session waiting on you itself that owns #12: the flag is for that.
+  const eta = session({ name: 'eta', status: 'waiting', prLinks: [prLink('opened', mine, 30)] });
+  const shot = (...sessions: ReturnType<typeof session>[]) => snapshot([group({ key: `${ROOT}/demo-app`, label: 'demo-app', sessions })]);
+  const sessionRow = (name: string) => within(main()).queryByText(name)?.closest('li') ?? null;
+
+  it('ends line 2 of a row its PR puts in Needs you, with no flag, and dismisses that PR with Undo', async () => {
+    const { fetch } = renderAppShell(prList([mine]), '?view=needs-you', undefined, shot(zeta));
+    const rowShown = sessionRow('zeta')!;
+    const toggle = within(rowShown).getByRole('button', { name: notForMeLabel(mine) });
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle.closest('.session-line-2')).not.toBeNull();
+    expect(within(rowShown).queryByRole('button', { name: flagLabel('zeta') })).toBeNull();
+    fireEvent.click(toggle);
+    await settle();
+    expect(posted(fetch)).toEqual([[PR_DISMISS_PATH, { repo: 'example/demo-app', number: 12, seen: 'fedcba9876543210' }]]);
+    expect(toastMessages()).toEqual([dismissedToast(mine)]);
+    fireEvent.click(within(toastSaying(dismissedToast(mine))).getByRole('button', { name: UNDO_DISMISS }));
+    await settle();
+    expect(posted(fetch)[1]).toEqual([PR_UNDISMISS_PATH, { repo: 'example/demo-app', number: 12 }]);
+  });
+
+  it('leaves Needs you once that PR is dismissed, as nothing else holds it', () => {
+    const { again } = renderAppShell(prList([mine]), '?view=needs-you', undefined, shot(zeta));
+    expect(sessionRow('zeta')).not.toBeNull();
+    again(prList([dismissed(mine)]));
+    expect(sessionRow('zeta')).toBeNull();
+  });
+
+  it('moves focus to the next row once its row leaves, as on a PR row (W195 review)', () => {
+    const { again } = renderAppShell(prList([mine]), '?view=needs-you', undefined, shot(zeta, eta));
+    within(sessionRow('zeta')!).getByRole('button', { name: notForMeLabel(mine) }).focus();
+    again(prList([dismissed(mine)]));
+    expect(sessionRow('zeta')).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(sessionRow('eta')!.contains(document.activeElement)).toBe(true);
+  });
+
+  it('shows the flag, not Not for me, on a session that needs you itself', () => {
+    renderAppShell(prList([mine]), '?view=needs-you', undefined, shot(eta));
+    const rowShown = sessionRow('eta')!;
+    expect(within(rowShown).getByRole('button', { name: flagLabel('eta') })).toBeTruthy();
+    expect(within(rowShown).queryByRole('button', { name: notForMeLabel(mine) })).toBeNull();
+  });
+
+  it('is offered beside the PR’s line in the session view', async () => {
+    const { fetch } = renderAppShell(prList([mine]), `?session=${zeta.sessionId}`, undefined, shot(zeta));
+    const note = document.querySelector<HTMLElement>(`[data-pr-need="${prKey(mine)}"]`)!;
+    fireEvent.click(within(note).getByRole('button', { name: notForMeLabel(mine) }));
+    await settle();
+    expect(posted(fetch)).toEqual([[PR_DISMISS_PATH, { repo: 'example/demo-app', number: 12, seen: 'fedcba9876543210' }]]);
+    expect(toastMessages()).toEqual([dismissedToast(mine)]);
   });
 });

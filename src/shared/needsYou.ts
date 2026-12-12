@@ -126,8 +126,8 @@ export function prWakeOf(session: SessionSummary, snooze: SessionSnooze, owned: 
 /** The open PRs each session owns (prOwner()), by session id, most urgent first. Only sessions that own one. */
 export function ownedPrsBySession(sessions: readonly SessionSummary[], prs: readonly PullRequestSummary[]): Map<string, PullRequestSummary[]> {
   const owned = new Map<string, PullRequestSummary[]>();
-  // Only sessions with a strong link can own one, and few have any: the rest are left out of each search.
-  const linked = sessions.filter((session) => session.prLinks !== undefined && session.prLinks.some((link) => link.kind !== 'mentioned'));
+  // Only sessions with a link can own one (a mention only inside the PR's repo, W200), and few have any: the rest are left out of each search.
+  const linked = sessions.filter((session) => session.prLinks !== undefined && session.prLinks.length > 0);
   if (linked.length === 0) return owned;
   for (const pr of [...prs].sort(comparePrs)) {
     const owner = prOwner(pr, linked);
