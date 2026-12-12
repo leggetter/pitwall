@@ -96,6 +96,7 @@ import { Icon } from './Icon.js';
 import { InfoTip } from './InfoTip.js';
 import { ContextMeta, ContextNote } from './ContextGauge.js';
 import { PrNeedNote, SessionPrLinks } from './PrBadges.js';
+import { PrDismissButton } from './PrRow.js';
 import { browserNavigation } from '../selection.js';
 import { withoutParams } from '../openSession.js';
 import { SpinOffBlockContext, SPIN_OFF_BLOCK_CLASS, type SpinOffBlockHost } from '../spinOffBlock.js';
@@ -472,7 +473,15 @@ export interface SessionViewProps {
    * while it has any (W95); those it's strongly linked to that another session owns; and a way to open
    * one's view. The Pull requests tab lists both.
    */
-  prs?: { owned: readonly PullRequestSummary[]; linked: readonly LinkedPr[]; onOpen: (pr: PullRequestSummary) => void } | undefined;
+  prs?:
+    | {
+        owned: readonly PullRequestSummary[];
+        linked: readonly LinkedPr[];
+        onOpen: (pr: PullRequestSummary) => void;
+        /** Not for me on the PR it needs you for (W195, W188): its toggle beside that PR's line. None without. */
+        onDismiss?: ((pr: PullRequestSummary, on: boolean) => void) | undefined;
+      }
+    | undefined;
   /**
    * How recaps are doing, the snapshot's RecapHealth (M5, W111): with it, the recap strip sits between
    * the header and the tabs. Left out, as with recaps off and in the gallery's and tests' views that
@@ -1370,7 +1379,9 @@ export function SessionView({
               </span>
             </p>
           )}
-          {prs && prNeed !== undefined && <PrNeedNote pr={prNeed} onOpen={prs.onOpen} />}
+          {prs && prNeed !== undefined && (
+            <PrNeedNote pr={prNeed} onOpen={prs.onOpen} action={prs.onDismiss && <PrDismissButton pr={prNeed} onChange={prs.onDismiss} className="session-view-pr-dismiss" />} />
+          )}
           {prs && prs.owned.length > 0 && <SessionPrLinks linked={prs.owned} onOpen={prs.onOpen} />}
           {refused && (
             <p className="session-view-copy-fallback">

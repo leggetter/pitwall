@@ -2167,6 +2167,8 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
           .filter((pr) => work.ownerOf.get(prKey(pr))?.sessionId !== session.sessionId)
           .map((pr) => ({ pr, owner: work.ownerOf.get(prKey(pr)) })),
         onOpen: (pr) => openPrView(prKey(pr)),
+        // W195: Not for me on the PR that puts it in Needs you, as the PR row's toggle does, with its toast and Undo.
+        onDismiss: api ? (pr, on) => setDismissal(pr, on, 'row') : undefined,
       }}
     />
   );
@@ -2206,7 +2208,7 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
         key={`pr:${prOpen}`}
         pr={shownPr}
         missing={prMissing}
-        sessions={sessionsFor(shownPr, everyListed)}
+        sessions={sessionsFor(shownPr, everyListed, work.ownerOf.get(prOpen)?.sessionId)}
         ownerId={work.ownerOf.get(prOpen)?.sessionId}
         onStart={snapshot && prMissing === undefined && work.ownerOf.get(prOpen) === undefined ? startPr : undefined}
         onDismiss={api && prMissing === undefined ? (pr) => setDismissal(pr, true, 'view') : undefined}

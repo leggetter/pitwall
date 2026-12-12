@@ -35,6 +35,7 @@ import {
   type PullRequestSearchState,
   type PullRequestSource,
   type PullRequestSummary,
+  PR_CLONES_MAX,
   type RootOwners,
   type SessionSummary,
 } from '../../src/shared/protocol.js';
@@ -142,7 +143,7 @@ export function parseRootOwners(value: unknown): RootOwners[] | undefined {
 /** One PR from the 'prs' message, or undefined when it isn't the contract's shape. */
 export function parsePullRequest(value: unknown): PullRequestSummary | undefined {
   if (!isRecord(value)) return undefined;
-  const { url, repo, repoLabel, number, title, draft, createdAt, updatedAt, head, checks, failingChecks, failingCount, review, mergeable, relation, reviewRequest, place, stateHash, redHash, dismissed, dismissalEnded } = value;
+  const { url, repo, repoLabel, number, title, draft, createdAt, updatedAt, head, checks, failingChecks, failingCount, review, mergeable, relation, reviewRequest, place, clones, stateHash, redHash, dismissed, dismissalEnded } = value;
   if (typeof repo !== 'string' || !isRepoKey(repo)) return undefined;
   if (typeof repoLabel !== 'string' || repoLabel.toLowerCase() !== repo) return undefined;
   if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1) return undefined;
@@ -185,6 +186,11 @@ export function parsePullRequest(value: unknown): PullRequestSummary | undefined
   }
   const placed = parsePlace(place);
   if (placed) pr.place = placed;
+  // The clones of its repo (W200), which a mention inside one can own it from: paths only, a few at most.
+  if (Array.isArray(clones)) {
+    const kept = clones.filter(isPath).slice(0, CLONES_MAX);
+    if (kept.length > 0) pr.clones = [...new Set(kept)];
+  }
   // Not for me (W188): the state hash the page sends back, and when it was dismissed or came back.
   if (typeof stateHash === 'string' && STATE_HASH.test(stateHash)) pr.stateHash = stateHash;
   if (typeof redHash === 'string' && STATE_HASH.test(redHash)) pr.redHash = redHash;
@@ -192,6 +198,8 @@ export function parsePullRequest(value: unknown): PullRequestSummary | undefined
   else if (isRecord(dismissalEnded) && isTime(dismissalEnded.at)) pr.dismissalEnded = { at: dismissalEnded.at };
   return pr;
 }
+
+const CLONES_MAX = PR_CLONES_MAX;
 
 /** PullRequestSummary.stateHash (W188). */
 const STATE_HASH = new RegExp(`^${PR_STATE_HASH_PATTERN}$`);
@@ -381,9 +389,11 @@ export function linksTo(session: SessionSummary, pr: PullRequestSummary): PrLink
 /**
  * The sessions linked to `pr`, each once, finished and ended ones included: those with a strong link
  * (opened, pushed or prompted), and those Claude only mentioned it in. Each list has the running ones
- * first, then the finished ones, each by its newest link of that kind.
+ * first, then the finished ones, each by its newest link of that kind. The owner (`ownerId`, prOwner())
+ * is listed with the strong ones even when it only mentioned the PR inside the PR's repo (W200), so the
+ * PR view says it owns it rather than offering a new session.
  */
-export function sessionsFor(pr: PullRequestSummary, sessions: readonly SessionSummary[]): { strong: LinkedSession[]; mentioned: LinkedSession[] } {
+export function sessionsFor(pr: PullRequestSummary, sessions: readonly SessionSummary[], ownerId?: string): { strong: LinkedSession[]; mentioned: LinkedSession[] } {
   const strong: LinkedSession[] = [];
   const mentioned: LinkedSession[] = [];
   const seen = new Set<string>();
@@ -393,6 +403,7 @@ export function sessionsFor(pr: PullRequestSummary, sessions: readonly SessionSu
     const links = linksTo(session, pr);
     const strongest = links.find(prLinkIsStrong);
     if (strongest) strong.push({ session, link: strongest });
+    else if (links[0] && session.sessionId === ownerId) strong.push({ session, link: links[0] });
     else if (links[0]) mentioned.push({ session, link: links[0] });
   }
   const order = (a: LinkedSession, b: LinkedSession) => Number(a.session.finished) - Number(b.session.finished) || time(b.link.lastAt) - time(a.link.lastAt);

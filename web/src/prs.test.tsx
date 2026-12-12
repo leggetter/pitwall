@@ -55,6 +55,16 @@ describe('parsePullRequestList', () => {
     expect([read.stateHash, read.redHash, read.dismissed, read.dismissalEnded]).toEqual([undefined, undefined, undefined, undefined]);
   });
 
+  it('keeps the clones of its repo, paths only (W200)', () => {
+    const list = prList([pr({ number: 1, clones: ['/Users/example/code/demo-app', '/Users/example/oss/demo-fork'] })]);
+    expect(parsePullRequestList(JSON.parse(JSON.stringify(list)))).toEqual(list);
+    const odd = prList([pr({ number: 2 }), pr({ number: 3 })]);
+    Object.assign(odd.prs[0]!, { clones: '/Users/example/code/demo-app' });
+    Object.assign(odd.prs[1]!, { clones: [7, '', '/Users/example/code/demo-app', '/Users/example/code/demo-app'] });
+    const [first, second] = parsePullRequestList(JSON.parse(JSON.stringify(odd)))!.prs;
+    expect([first?.clones, second?.clones]).toEqual([undefined, ['/Users/example/code/demo-app']]);
+  });
+
   it('ignores a list that is not the shape: no source, no refreshing, prs that are not a list', () => {
     const good = prList([pr({ number: 1 })]);
     for (const bad of [
@@ -376,6 +386,14 @@ describe('sessions and PRs', () => {
       ['both', 'opened'],
       ['prompted', 'prompted'],
     ]);
+    expect(linked.mentioned.map(({ session: each }) => each.name)).toEqual(['mentioner']);
+  });
+
+  it('lists the owner that only mentioned it inside its repo with the strong ones (W200)', () => {
+    const side = session({ name: 'side', repoKey: '/Users/example/code/demo-app', prLinks: [prLink('mentioned', failing, 2)] });
+    const mentioner = session({ name: 'mentioner', prLinks: [prLink('mentioned', failing, 1)] });
+    const linked = sessionsFor(failing, [side, mentioner], side.sessionId);
+    expect(linked.strong.map(({ session: each, link }) => [each.name, link.kind])).toEqual([['side', 'mentioned']]);
     expect(linked.mentioned.map(({ session: each }) => each.name)).toEqual(['mentioner']);
   });
 

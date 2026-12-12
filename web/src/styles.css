@@ -2034,6 +2034,15 @@ mark.match {
   margin-inline-start: 0;
 }
 
+/* W195's Not for me, for the PR that puts the row in Needs you: first of the set, the same way. */
+.session-pr-dismiss:not(:last-child) {
+  margin-inline-end: 0;
+}
+
+.session-pr-dismiss + .session-set-aside-toggle {
+  margin-inline-start: 0;
+}
+
 @media (hover: hover) {
   .session-set-aside-toggle[aria-pressed='false'],
   .snooze-menu.session-set-aside-toggle,

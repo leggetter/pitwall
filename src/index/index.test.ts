@@ -915,6 +915,9 @@ describe('createIndexer with the repos sessions worked in (W34, W39)', () => {
     const indexer = createIndexer({ roots: [ROOT] }, deps);
     await flush();
     expect(placement(indexer.latest())).toEqual({ 'alpha (git)': ['in-alpha', 'in-worktree'], 'beta (git)': ['in-beta'] });
+    // W200: each carries the repo it started in, a worktree its main repo's, for a mention's ownership.
+    const repoKeys = Object.fromEntries(indexer.latest()!.groups.flatMap((group) => group.sessions).map((session) => [session.sessionId, session.repoKey]));
+    expect(repoKeys).toEqual({ 'in-alpha': '/work/alpha', 'in-worktree': '/work/alpha', 'in-beta': '/work/beta' });
     indexer.stop();
   });
 
@@ -925,6 +928,8 @@ describe('createIndexer with the repos sessions worked in (W34, W39)', () => {
     const indexer = createIndexer({ roots: [ROOT] }, deps);
     await flush();
     expect(placement(indexer.latest())['work (directory)']).toEqual(['in-root', 'in-root-alone']);
+    // A folder that is no repo, such as a root holding several, gives no repoKey (W200).
+    expect(indexer.latest()!.groups.flatMap((group) => group.sessions).find((session) => session.sessionId === 'in-root')).not.toHaveProperty('repoKey');
     indexer.stop();
   });
 
@@ -1567,6 +1572,7 @@ describe('createIndexer with ended interactive sessions (W66)', () => {
       askedYou: { reason: 'question', excerpt: 'Push it?' },
       lastActivityAt: new Date(NOW - 5 * 60_000).toISOString(),
       transcript: 'ok',
+      repoKey: '/work/repo',
     });
     expect(groups[1]?.sessions[0]).toMatchObject({ name: 'named-by-flag', lastUserPrompt: 'Fix the flaky test', ended: true });
     // The transcript reader isn't asked about them: the scanner read them.

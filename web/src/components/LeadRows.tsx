@@ -49,6 +49,8 @@ export interface RowShared {
   onStar?: ((sessionId: string, on: boolean) => void) | undefined;
   onSnooze?: ((session: SessionSummary, until: Date | undefined | false) => void) | undefined;
   onFlag?: ((session: SessionSummary, on: boolean) => void) | undefined;
+  /** Not for me on the PR a row needs you for (W195, W188). */
+  onDismissPr?: ((pr: PullRequestSummary, on: boolean) => void) | undefined;
   owned?: ReadonlyMap<string, readonly PullRequestSummary[]> | undefined;
   offerResume?: boolean;
   leads?: LeadsOpen | undefined;
@@ -76,6 +78,7 @@ function plainRow(row: ArrangedListed, shared: RowShared, extra: { lead?: Parame
       onStar={shared.onStar}
       onSnooze={shared.onSnooze}
       onFlag={shared.onFlag}
+      onDismissPr={shared.onDismissPr}
       owned={shared.owned?.get(session.sessionId)}
       offerResume={shared.offerResume ?? false}
       lead={extra.lead}
