@@ -1304,6 +1304,45 @@ describe("resume a background session that isn't running (W107)", () => {
     });
   });
 
+  describe("L-a: a copy's id names no job in any listed row, nor the resumed session's own id prefix (re-review, 2026-12-12)", () => {
+    const keptUnsafe = async (started: Awaited<ReturnType<typeof start>>, diagnostics: { resumeCopy: ReturnType<typeof vi.fn> }, target: string) => {
+      const res = await postAsPage(started, resumePath(target));
+      expect(res.status).toBe(409);
+      expect(res.json).not.toHaveProperty('copyRemoved');
+      expect(res.json).not.toHaveProperty('copyShortId');
+      // The resume only: no stop, no remove.
+      expect(started.run.calls.map((call) => call.args[0])).toEqual(['--resume']);
+      expect(diagnostics.resumeCopy.mock.calls[0]?.[0]).toMatchObject({ outcome: 'kept-unsafe' });
+    };
+
+    it("stops nothing when the copy's id is a row's short id that parseAgentRows() skipped, such as an unknown kind", async () => {
+      const raw = { sessionId: '4d1f2c63-0000-4000-8000-000000000000', kind: 'future-kind', id: 'deadbeef', name: 'pitwall-test-future', cwd: '/tmp', startedAt: '2026-12-12T00:00:00.000Z' };
+      const listing = await createAgentsSource({ claudeBin: 'claude-test', run: async () => JSON.stringify([raw]), cwd: '/tmp', timeoutMs: 1000 }).list();
+      if (!listing.ok) throw new Error(listing.error);
+      expect(listing.rows).toEqual([]);
+      const agents = fakeAgents({ ...listing, rows: [ownRow()] });
+      const diagnostics = { resumeCopy: vi.fn() };
+      const started = await start(fakeRunner(copyOutput('deadbeef', '99999999'), exited(0), exited(0)), { agents, diagnostics }, fakeIndexer(snapshotWith(stopped())));
+      await keptUnsafe(started, diagnostics, STOPPED_ID);
+    });
+
+    it("stops nothing when the copy's id is the resumed session's own session id prefix, which an ended session's resumed job takes (spike 006, finding 2)", async () => {
+      const diagnostics = { resumeCopy: vi.fn() };
+      const started = await start(fakeRunner(copyOutput('66666666', '66666666'), exited(0), exited(0)), { diagnostics });
+      await keptUnsafe(started, diagnostics, ENDED_ID);
+    });
+
+    it("stops nothing when the copy's id is the prefix of the id Claude Code knows a /clear'ed job by (W245)", async () => {
+      // A stopped job must be listed under that id, so the listing refuses its prefix too; the resume adds it as well.
+      const LATEST = '77777777-7777-4777-8777-000000000002';
+      const agents = fakeAgents({ ok: true, rows: [ownRow({ shortId: 'abcdef12', name: 'pitwall-test-stopped' })] });
+      const diagnostics = { resumeCopy: vi.fn() };
+      const indexer = fakeIndexer(snapshotWith(stopped({ sessionId: LATEST, shortId: 'abcdef12', listedSessionId: STOPPED_ID })));
+      const started = await start(fakeRunner(copyOutput('99999999', '99999999'), exited(0), exited(0)), { agents, diagnostics }, indexer);
+      await keptUnsafe(started, diagnostics, LATEST);
+    });
+  });
+
   it('answers 409 without checking anything when the listed id is no UUID (W245)', async () => {
     const agents = fakeAgents({ ok: true, rows: [ownRow()] });
     const started = await start(fakeRunner(woken), { agents }, fakeIndexer(snapshotWith(stopped({ listedSessionId: 'deploy' }))));
@@ -1531,6 +1570,20 @@ describe('helpers', () => {
     for (const value of ['/tmp/new\nline', '/tmp/del\u007f', '/tmp/csi\u009b2J', '/tmp/rlm\u200f', '/tmp/rlo\u202eexe', '/tmp/iso\u2066']) {
       expect(shellQuote(value), JSON.stringify(value)).toBeUndefined();
     }
+  });
+
+  it("parseCopyNote and parseBackgrounded split on \\n only, so a lone \\r can't start a forged line (re-review's I-1)", () => {
+    // A lone \r is dropped, so the forged text stays inside the line before it, which doesn't start `note: `.
+    expect(parseCopyNote('warning: x\rnote: session 99999999 is open elsewhere, so this started a copy as 4d1f2c63.')).toBeUndefined();
+    expect(parseBackgrounded('woke fix\rbackgrounded · 4d1f2c63 (idle — send a prompt to start)')).toBeUndefined();
+    // \r\n still ends a line.
+    expect(parseCopyNote('warning: x\r\nnote: started a copy as 4d1f2c63.')).toMatchObject({ shortId: '4d1f2c63' });
+    expect(parseBackgrounded('woke\r\nbackgrounded · 4d1f2c63 (idle — send a prompt to start)')).toEqual({ shortId: '4d1f2c63' });
+  });
+
+  it("parseCopyNote takes the line's last `started … copy … as <id>`, not a session named before it (re-review's I-2)", () => {
+    const line = 'note: session fix started a copy as 11111111 is open in another Claude Code process, so this started a copy as 4d1f2c63. The original conversation is unchanged.';
+    expect(parseCopyNote(line)).toMatchObject({ found: true, shortId: '4d1f2c63' });
   });
 
   it('firstLine skips blank lines and strips escapes', () => {

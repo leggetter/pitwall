@@ -85,7 +85,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { createAgentsSource, listedSessionIds, sessionPids, type AgentsSource } from '../index/agents.js';
+import { createAgentsSource, listedIdsAndNames, listedSessionIds, sessionPids, type AgentsSource } from '../index/agents.js';
 import { hasUnsafeCharacters } from '../index/guards.js';
 import type { Indexer } from '../index/index.js';
 import { matchRoot } from '../index/roots.js';
@@ -426,7 +426,7 @@ export function spawnPrompt(spawn: Pick<ValidSpawn, 'prompt' | 'attachments' | '
  * such line, or the id isn't one that's safe to act on.
  */
 export function parseBackgrounded(stdout: string): { shortId: string; name?: string } | undefined {
-  for (const line of cleanText(stdout).split('\n')) {
+  for (const line of outputLines(stdout)) {
     // A resume prints a state in brackets instead of a name: `backgrounded · 5e66fcb3 (idle — send a prompt to start)`.
     const match = /^\s*backgrounded\s+·\s+(\S+)(?:\s+·\s+(.*?)|\s+\(.*\))?\s*$/.exec(line);
     if (!match) continue;
@@ -449,7 +449,7 @@ export const HEX_SHORT_ID_PATTERN = /^[0-9a-f]{8}$/;
  * Claude Code 2.1.346's notes for a resume that started a copy: `started a copy as <copy>`, `started a
  * restricted copy as <copy>` and `started a copy of that conversation as <copy>`.
  */
-const COPY_NOTE = /\bstarted a (?:restricted copy|copy(?: of that conversation)?) as ([^\s.,;:]+)/;
+const COPY_NOTE = /\bstarted a (?:restricted copy|copy(?: of that conversation)?) as ([^\s.,;:]+)/g;
 
 /**
  * The copy's short id from Claude Code's note when `claude --resume <id> --bg` started a copy instead
@@ -461,10 +461,12 @@ const COPY_NOTE = /\bstarted a (?:restricted copy|copy(?: of that conversation)?
  * digits. Undefined when there's no note.
  */
 export function parseCopyNote(stderr: string): { found: true; shortId?: string; note: string } | undefined {
-  for (const raw of cleanText(stderr).split('\n')) {
+  for (const raw of outputLines(stderr)) {
     const line = raw.trim();
     if (!line.startsWith('note: ')) continue;
-    const match = COPY_NOTE.exec(line);
+    // The last match: the id after a line's final "started … copy … as", not a name or id the note gave
+    // before it (the re-review's I-2).
+    const match = [...line.matchAll(COPY_NOTE)].at(-1);
     if (!match) continue;
     const shortId = match[1] as string;
     // Claude Code's own line, for the result's Details (W196), at most 500 characters.
@@ -573,6 +575,15 @@ export function namesFolderUnder(line: string, folder: string): boolean {
 export function untrustedResult(line: string, dir: string): { ok: false; error: string; hint?: string } {
   const hint = trustHint(dir);
   return hint === undefined ? { ok: false, error: line } : { ok: false, error: line, hint };
+}
+
+/**
+ * Claude Code's output as lines for the copy note and the `backgrounded` line: split on `\n` only, with
+ * every `\r` dropped rather than read as a break, so a lone carriage return in a job's name can't start
+ * a line that reads as Claude Code's own (the re-review's I-1). Escapes and other controls removed.
+ */
+function outputLines(text: string): string[] {
+  return text.replace(ESCAPES, '').replace(/\r/g, '').replace(CONTROLS_BUT_NEWLINES, '').trim().split('\n');
 }
 
 /** Claude Code's output as text: terminal escapes and controls other than tab and newline removed, trimmed. */
@@ -1138,13 +1149,13 @@ export function createResumeRunner(
       const copy = parseCopyNote(result.stderr);
       if (copy !== undefined) {
         indexer.pollSoon();
-        // Every id and name that existed before this resume, so a copy's id that names one is never stopped.
-        const listed = new Set<string>();
-        for (const row of listing.rows) {
-          if (row.shortId !== undefined) listed.add(row.shortId);
-          listed.add(row.name);
-        }
-        for (const each of listedSessionIds(listing)) listed.add(each.slice(0, 8));
+        // Every id and name that existed before this resume, in any row the listing had, valid or not, so a
+        // copy's id that names one is never stopped (H1; the re-review's L-a). And the resumed session's own
+        // id prefixes: an ended interactive session's resumed job takes its session id's first 8 (spike 006,
+        // finding 2), which a listing taken before it needn't show.
+        const listed = listedIdsAndNames(listing);
+        listed.add(sessionId.slice(0, 8));
+        listed.add(cliId.slice(0, 8));
         const seen = { backgrounded: parseBackgrounded(result.stdout)?.shortId, listed };
         return answer(...(await settleCopy(session, copy, stoppedJob, prompt !== undefined, seen)));
       }
