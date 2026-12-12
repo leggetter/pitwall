@@ -38,6 +38,7 @@ import { SNOOZE_BACK_TEXT, snoozeBackPrText, snoozedText } from '../snooze.js';
 import { prNeedOf } from '../work.js';
 import { FLAGGED_TEXT } from '../flags.js';
 import { FlagButton } from './FlagButton.js';
+import { PrDismissButton } from './PrRow.js';
 import { runningText } from '../subagents.js';
 import { ContextLimitContext, contextLevel } from '../context.js';
 import { Badge, StatusBadge } from './Badge.js';
@@ -228,6 +229,11 @@ export interface SessionRowProps {
   /** Flags it as not needing you, or takes the flag away (W153): its flag toggle, while it can be flagged or is, which there's none without. */
   onFlag?: ((session: SessionSummary, on: boolean) => void) | undefined;
   /**
+   * Not for me on the PR it owns that puts it in Needs you (W195, W188): while line 2 explains that PR's
+   * need and the session doesn't need you itself, line 2 ends with the PR row's toggle for it. None without.
+   */
+  onDismissPr?: ((pr: PullRequestSummary, on: boolean) => void) | undefined;
+  /**
    * The open pull requests it owns (W106, work.ts), most urgent first: a badge before its status
    * badge for the first, "#128 CI failing", with "+2" for more, in subtle danger while that PR needs
    * attention. One it's only linked to, or that another session has taken over, isn't here.
@@ -253,7 +259,7 @@ export interface SessionRowProps {
   onReported?: ((sessionId: string) => void) | undefined;
 }
 
-export function SessionRow({ session, group, showGroup = false, onOpen, onStep, isOpen = false, starred = false, onStar, onSnooze, onFlag, owned, offerResume = false, lead, under, onReported }: SessionRowProps) {
+export function SessionRow({ session, group, showGroup = false, onOpen, onStep, isOpen = false, starred = false, onStar, onSnooze, onFlag, onDismissPr, owned, offerResume = false, lead, under, onReported }: SessionRowProps) {
   // Snoozed (W154) or flagged as not needing you (W153): it still needs you, by the index, but has no
   // bar, its badge is outlined, and line 2 says so.
   const snoozed = isSnoozed(session);
@@ -467,7 +473,10 @@ export function SessionRow({ session, group, showGroup = false, onOpen, onStep, 
       className="session-set-aside-toggle"
     />
   );
-  const toggle =
+  // W195: Not for me on the PR that puts it in Needs you, when the session doesn't need you itself (the flag is for that).
+  // Once dismissed, that PR no longer needs you, so the row leaves Needs you and the toast's Undo brings it back.
+  const notForMe = onDismissPr && !own && prNeed !== undefined && <PrDismissButton pr={prNeed} onChange={onDismissPr} className="session-set-aside-toggle session-pr-dismiss" />;
+  const rest =
     flag || snooze ? (
       <>
         {flag}
@@ -477,6 +486,15 @@ export function SessionRow({ session, group, showGroup = false, onOpen, onStep, 
       // Its place, on a finished session that owns an open PR (W107): it never needs you itself.
       offerResume && (owned?.length ?? 0) > 0 && canResumeFromRow(session) && <RowResume session={session} className="session-set-aside-toggle session-row-resume" />
     );
+  // Not for me goes before the rest, so a finished session's Resume stays beside it (W195).
+  const toggle = notForMe ? (
+    <>
+      {notForMe}
+      {rest}
+    </>
+  ) : (
+    rest
+  );
 
   return (
     <li className={className} data-attention={attention || undefined} onClick={openFromRow}>

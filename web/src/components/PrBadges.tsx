@@ -3,6 +3,7 @@
 // state's colour, for the most urgent open PR the session owns (M4, W95, W106). Badges aren't focusable, so a badge's
 // tooltip is hover-only; what it says is in the DOM, or in the PR view, too.
 
+import type { ReactNode } from 'react';
 import type { PullRequestSummary } from '../../../src/shared/protocol.js';
 import { plainText } from '../format.js';
 import { NEEDS_YOU_FOR, prKey, prName, prNeedState, prRef, prStateBadges, type SessionPrBadge } from '../prs.js';
@@ -85,9 +86,10 @@ export function SessionPrLinks({ linked, onOpen }: { linked: readonly PullReques
 /**
  * The session view's line on why it needs you when that's a PR it owns, not the session itself
  * (W128): "Needs you for example/demo-app#42: conflicts", the PR a link button that opens its PR
- * view, as the line of PR links has it, and the PR badge's words for why (prNeedText()).
+ * view, as the line of PR links has it, and the PR badge's words for why (prNeedText()). `action`, at
+ * its end: the PR's Not for me toggle (W195), beside the PR's line.
  */
-export function PrNeedNote({ pr, onOpen }: { pr: PullRequestSummary; onOpen: (pr: PullRequestSummary) => void }) {
+export function PrNeedNote({ pr, onOpen, action }: { pr: PullRequestSummary; onOpen: (pr: PullRequestSummary) => void; action?: ReactNode }) {
   const state = prNeedState(pr);
   return (
     <p className="session-view-pr-need" data-pr-need={prKey(pr)}>
@@ -99,6 +101,7 @@ export function PrNeedNote({ pr, onOpen }: { pr: PullRequestSummary; onOpen: (pr
         </button>
       </Tooltip>
       {state !== undefined && `: ${state}`}
+      {action}
     </p>
   );
 }

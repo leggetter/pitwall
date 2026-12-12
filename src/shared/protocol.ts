@@ -514,6 +514,13 @@ export interface SessionSummary {
    */
   workedIn?: WorkedIn[];
   /**
+   * The top-level directory of the git repo the session started in: its group's SessionGroup.key, a
+   * worktree's main repo, when that group is a git repo (W200). Absent for a session in a directory
+   * that is no repo, such as a folder holding several. prOwner() compares it with
+   * PullRequestSummary.clones, so a mention owns a PR only inside the PR's repo.
+   */
+  repoKey?: string;
+  /**
    * The pull requests this session opened, pushed to, was linked to by Claude
    * Code (W105) or was given in a prompt, and the ones Claude named in its
    * replies, from its transcript and its sub-agents' (M4, W94). Newest first,
@@ -568,9 +575,10 @@ export interface JobPr {
  * - 'mentioned': its URL is in Claude's own text in a reply. Tool input and
  *   output never count.
  *
- * All but 'mentioned' are strong (prLinkIsStrong()): only those can make a
- * session a PR's owner (prOwner()). The PR view lists 'mentioned' ones apart,
- * as "Mentioned in".
+ * All but 'mentioned' are strong (prLinkIsStrong()). A 'mentioned' one makes a
+ * session a PR's owner (prOwner()) only when no session has a strong link to it
+ * and the session's folder is a clone or worktree of the PR's repo (W200). The PR
+ * view lists 'mentioned' ones apart, as "Mentioned in", unless the session owns it.
  */
 export type PrLinkKind = 'opened' | 'pushed' | 'linked' | 'prompted' | 'mentioned';
 
@@ -615,24 +623,45 @@ export function prLinkRank(link: PrLink): 0 | 1 | 2 {
   return link.kind === 'prompted' ? 1 : 2;
 }
 
+/** The most clones of one PR's repo the server sends and the page keeps (W200): far more than anyone has. */
+export const PR_CLONES_MAX = 64;
+
+/**
+ * Whether a 'mentioned' link can make `session` the owner of `pr` (W200): the session started in a
+ * git repo (SessionSummary.repoKey) that is one of the PR's repo's clones (PullRequestSummary.clones).
+ * A session in a folder above several repos has no repoKey, so it claims nothing by a mention.
+ */
+export function mentionInRepo(session: { repoKey?: string | undefined }, pr: Pick<PullRequestSummary, 'clones'>): boolean {
+  return session.repoKey !== undefined && pr.clones !== undefined && pr.clones.includes(session.repoKey);
+}
+
+/** The rank a mention inside the PR's repo owns by (W200): below 'prompted', so any strong link wins. */
+const MENTION_IN_REPO_RANK = 0.5;
+
 /**
  * The session that owns `pr` (M4 redesign, W104; Phil, 2026-10-29: "if a session has worked on a
  * pull request, the pull request should not be shown and should effectively be part of an agent
  * session"). Of the sessions with a link that matches it (prLinkMatches()), the one whose best
  * matching link has the highest prLinkRank(), then the newest `lastAt`, then the smallest
  * sessionId, so the answer is stable. So another session acting on the PR later takes it over.
- * Undefined when no session has a strong link to it. An ended session keeps its PR: the PR's work
+ * When no session has a strong link to it, a session that only mentioned it owns it, but only when
+ * that session's folder is a clone or worktree of the PR's repo (mentionInRepo(), W200): the newest
+ * mention, then the smallest sessionId. Undefined otherwise. An ended session keeps its PR: the PR's work
  * isn't finished while it's open, so that session stays out of Finished (Phil, 2026-10-29).
  */
-export function prOwner<T extends { sessionId: string; prLinks?: PrLink[] | undefined }>(
+export function prOwner<T extends { sessionId: string; prLinks?: PrLink[] | undefined; repoKey?: string | undefined }>(
   pr: PullRequestSummary,
   sessions: readonly T[],
 ): T | undefined {
   let best: { session: T; rank: number; at: number } | undefined;
   for (const session of sessions) {
     for (const link of session.prLinks ?? []) {
-      const rank = prLinkRank(link);
-      if (rank === 0 || !prLinkMatches(link, pr)) continue;
+      if (!prLinkMatches(link, pr)) continue;
+      let rank: number = prLinkRank(link);
+      if (rank === 0) {
+        if (!mentionInRepo(session, pr)) continue;
+        rank = MENTION_IN_REPO_RANK;
+      }
       const parsed = Date.parse(link.lastAt);
       const at = Number.isFinite(parsed) ? parsed : 0;
       const better =
@@ -2094,6 +2123,12 @@ export interface PullRequestSummary {
    * doesn't place PRs, which the web UI treats as 'unclaimed'.
    */
   place?: PullRequestPlace;
+  /**
+   * The top-level directories (SessionGroup.key) of every repo under the roots, or known to the
+   * snapshot, with a GitHub remote, any of its remotes, for this PR's repo (W200), from the server's
+   * placement. Absent when there is none, or from a server that doesn't place PRs.
+   */
+  clones?: string[];
   /**
    * A hash of the state that needs you (W188), PR_STATE_HASH_PATTERN: 16 hex digits, from the server,
    * which works it out from what a new review request, mention, review or red CI would change

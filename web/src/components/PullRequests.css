@@ -233,6 +233,12 @@
   overflow-wrap: anywhere;
 }
 
+/* W195's Not for me for that PR, at the line's end. */
+.session-view-pr-dismiss {
+  margin-inline-start: var(--pw-space-1);
+  vertical-align: middle;
+}
+
 .session-view-pr {
   display: inline-flex;
   align-items: center;

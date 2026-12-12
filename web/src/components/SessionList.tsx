@@ -167,7 +167,11 @@ function partOf(row: HTMLElement, part: RowPart): HTMLElement {
 function rowPart(target: HTMLElement | undefined): { part: RowPart; id: string } | undefined {
   if (target?.dataset.starSession !== undefined) return { part: 'star', id: target.dataset.starSession };
   if (target?.dataset.snoozeSession !== undefined) return { part: 'snooze', id: target.dataset.snoozeSession };
-  if (target?.dataset.dismissPr !== undefined) return { part: 'dismiss', id: `pr:${target.dataset.dismissPr}` };
+  if (target?.dataset.dismissPr !== undefined) {
+    // On a session row (W195) the toggle names its PR, but the row is the session's.
+    const session = target.closest('li')?.querySelector<HTMLElement>('[data-open-session]')?.dataset.openSession;
+    return { part: 'dismiss', id: session ?? `pr:${target.dataset.dismissPr}` };
+  }
   if (target?.dataset.openSession !== undefined || target?.dataset.openPr !== undefined) return { part: 'open', id: buttonRow(target) };
   return undefined;
 }
@@ -341,7 +345,7 @@ export function SessionList({
   onDismissPr,
   leads,
 }: SessionListProps) {
-  const shared: RowShared = { showGroup, onOpen, onStep, openSessionId, starred, onStar, onSnooze, onFlag, owned, offerResume, leads };
+  const shared: RowShared = { showGroup, onOpen, onStep, openSessionId, starred, onStar, onSnooze, onFlag, onDismissPr, owned, offerResume, leads };
   const headingId = useId();
   const main = useRef<HTMLElement>(null);
   const [pointerInside, setPointerInside] = useState(false);

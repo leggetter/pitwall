@@ -92,6 +92,30 @@ describe('which session owns a PR', () => {
   });
 });
 
+describe('a mention inside the PR’s repo (W200)', () => {
+  // A teammate's PR in demo-app that asks your review; the server lists demo-app's clones on it.
+  const theirs = pr({ number: 61, relation: 'review-requested', reviewRequest: { via: 'direct' }, place: cloned(DEMO, 'demo-app'), clones: [DEMO] }, 10);
+  const side = session({ name: 'side', ...ended, repoKey: DEMO, prLinks: [prLink('mentioned', theirs, 5)] });
+
+  it('owns it: the PR is on the session’s row and Needs you, with no row of its own', () => {
+    const work = composeWork([side], [theirs]);
+    expect(work.ownerOf.get(prKey(theirs))?.name).toBe('side');
+    expect(work.owned.get(side.sessionId)?.map((each) => each.number)).toEqual([61]);
+    expect(work.placed).toEqual([]);
+    expect(sessionNeedsYou(side, work)).toBe(true);
+  });
+
+  it('owns nothing from a folder above several repos, or another repo, and gives way to a strong link', () => {
+    const above = session({ name: 'above', prLinks: [prLink('mentioned', theirs, 1)] });
+    const other = session({ name: 'other', repoKey: RELAY, prLinks: [prLink('mentioned', theirs, 1)] });
+    const nobody = composeWork([above, other], [theirs]);
+    expect(nobody.ownerOf.size).toBe(0);
+    expect(nobody.placed.map(({ pr: each }) => each.number)).toEqual([61]);
+    const prompted = session({ name: 'prompted', prLinks: [prLink('prompted', theirs, 30)] });
+    expect(composeWork([side, prompted], [theirs]).ownerOf.get(prKey(theirs))?.name).toBe('prompted');
+  });
+});
+
 describe('a finished session that owns an open PR', () => {
   const open = pr({ number: 7 }, 10);
   const gone = session({ name: 'gone', ...ended, lastActivityAt: minutesAgo(20 * DAY), prLinks: [prLink('opened', open, 20 * DAY)] });

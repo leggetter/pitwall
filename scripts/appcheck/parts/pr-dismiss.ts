@@ -4,9 +4,11 @@
 // Undo, and moves its row to a muted, collapsed Dismissed section, where its toggle is pressed and
 // pressing it again brings it back; the PR view's Not for me and Undo; and a PR whose dismissal ended
 // because something new happened, back with a line that says so. The server keeps dismissals, so
-// this fake server does, as the real one would. Made-up PRs only (fixtures.ts, PRS).
+// this fake server does, as the real one would. W195: a session row its PR puts in Needs you ends
+// line 2 with that PR's Not for me, and the session view offers it beside the PR's line. Made-up PRs
+// only (fixtures.ts, PRS).
 
-import { PRS } from '../fixtures.js';
+import { NAMES, PRS } from '../fixtures.js';
 import type { Part } from '../runner.js';
 import { focused, openRepoList, repoItem, toasts } from './_dom.js';
 
@@ -23,6 +25,8 @@ const PR_VIEW = `document.getElementById('pr-view')`;
 const viewButton = (text: string) => `[...(${PR_VIEW}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === ${q(text)})`;
 const number = (key: string) => Number(key.split('/').pop());
 const DISMISSED_TOAST = (key: string) => `#${number(key)} is out of Needs you, under Dismissed, until something new happens.`;
+/** A session row in the list, by its session id (W195). */
+const sessionRow = (id: string) => `${MAIN}?.querySelector(${q(`[data-open-session="${id}"]`)})?.closest('li')`;
 const undoIn = (key: string) => `[...document.querySelectorAll('.toasts .toast:not(.leaving)')].find((toast) => toast.querySelector('.toast-message')?.textContent === ${q(DISMISSED_TOAST(key))})?.querySelector('.toast-action')`;
 
 const part: Part = {
@@ -131,6 +135,42 @@ const part: Part = {
       await page.click('Undo', viewButton('Undo'));
       await page.waitFor('Not for me again', `!!${viewButton('Not for me')}`);
       await page.waitFor('the toast', `${toasts}.includes(${q(`#${number(PRS.teamReview)} is back with your pull requests.`)})`);
+    });
+
+    await t.step('a finished session’s row its PR puts in Needs you ends line 2 with that PR’s Not for me, no flag; dismissing it takes the row out, Undo brings it back (W195)', async () => {
+      await t.fresh({ search: '?view=needs-you', ready: `!!${MAIN}?.querySelector('li.session')` });
+      const id = server.world.byName(NAMES.endedPr).sessionId;
+      // The ended session owns #31; its checks fail now, so its row needs you for the PR, not for itself.
+      server.world.checksAs(PRS.endedWork, 'failing');
+      server.broadcastPrs();
+      const toggle = `${sessionRow(id)}?.querySelector(${q(`[data-dismiss-pr="${PRS.endedWork}"]`)})`;
+      await page.waitFor('the row’s Not for me', `!!${toggle}`);
+      const state = await page.evaluate<Record<string, unknown>>(`(() => {
+        const b = ${toggle};
+        const li = b.closest('li');
+        return { pressed: b.getAttribute('aria-pressed'), inLine2: !!b.closest('.session-line-2'), flag: !!li.querySelector('[data-flag-session]'), attention: li.dataset.attention ?? null };
+      })()`);
+      t.expectEqual(state, { pressed: 'false', inLine2: true, flag: false, attention: 'true' }, 'the toggle on line 2, no flag, the row needing you');
+      await t.shot('session-row');
+      server.clearRecords();
+      await page.click(`Not for me on #${number(PRS.endedWork)}`, toggle);
+      await page.waitFor('the row to leave Needs you', `!${sessionRow(id)}`);
+      t.expectEqual(server.records.prDismissals, [{ action: 'dismiss', key: PRS.endedWork, status: 200 }], 'one dismissal, of that PR');
+      await page.waitFor('the toast', `${toasts}.includes(${q(DISMISSED_TOAST(PRS.endedWork))})`);
+      await page.click('Undo', undoIn(PRS.endedWork));
+      await page.waitFor('the row back', `!!${toggle}`);
+    });
+
+    await t.step('the session view offers that PR’s Not for me beside its line (W195)', async () => {
+      const id = server.world.byName(NAMES.endedPr).sessionId;
+      const note = `document.querySelector(${q(`[data-pr-need="${PRS.endedWork}"]`)})`;
+      await page.click('the row', `${sessionRow(id)}?.querySelector('[data-open-session]')`);
+      await page.waitFor('the PR’s line with Not for me', `!!${note}?.querySelector('[data-dismiss-pr]')`);
+      await t.shot('session-view');
+      server.clearRecords();
+      await page.click(`Not for me on #${number(PRS.endedWork)}`, `${note}.querySelector('[data-dismiss-pr]')`);
+      await page.waitFor('the toast', `${toasts}.includes(${q(DISMISSED_TOAST(PRS.endedWork))})`);
+      t.expectEqual(server.records.prDismissals, [{ action: 'dismiss', key: PRS.endedWork, status: 200 }], 'one dismissal, from the view');
     });
 
     await t.step('a dismissed PR comes back when something new happens, and its row says so', async () => {

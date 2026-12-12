@@ -108,8 +108,8 @@ export function composeWork(sessions: readonly SessionSummary[], prs: readonly P
   const placed: PlacedPr[] = [];
   const hidden: PullRequestSummary[] = [];
   const older: PlacedPr[] = [];
-  // Only sessions with a strong link can own one, and few have any: the rest are left out of each search.
-  const linked = sessions.filter((session) => session.prLinks !== undefined && session.prLinks.some((link) => link.kind !== 'mentioned'));
+  // Only sessions with a link can own one (a mention only inside the PR's repo, W200), and few have any: the rest are left out of each search.
+  const linked = sessions.filter((session) => session.prLinks !== undefined && session.prLinks.length > 0);
   for (const pr of [...prs].sort(comparePrs)) {
     const owner = prOwner(pr, linked);
     if (owner) {
