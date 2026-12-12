@@ -25,7 +25,8 @@
   "files": [
     "dist/",
     "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "npm-shrinkwrap.json"
   ],
   "engines": {
     "node": ">=22"
