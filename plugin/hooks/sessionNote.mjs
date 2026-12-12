@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // pitwall's SessionStart hook (W176, the pitwall plugin). Claude Code runs it at a session's start,
 // /clear, compact, resume and fork. While pitwall is running, it adds a few lines of context: pitwall
-// watches this session, at which URL; how to link a session in pitwall; and that the pitwall skill
-// proposes a new session. With no pitwall running it prints nothing.
+// watches this session, at which URL; how to link a session in pitwall; that the pitwall skill
+// proposes a new session; fresh sub-agents (W197); and editing a repo in a worktree, not EnterWorktree
+// (W238). With no pitwall running it prints nothing.
 //
 // It runs in every session on the machine, so it trusts nothing and fails soft and quiet: any problem
 // means no output and exit 0, never a message on stderr.
@@ -194,6 +195,7 @@ export function noteFor(url, sessionId, subagentLimit = CONTEXT_LIMIT_DEFAULT) {
     'To propose a new, separate session, use the pitwall skill; the user starts it from pitwall.',
     `Give each piece of work to a fresh sub-agent (a new Agent call with a brief from the repo and the last agent's report), not another message to a finished one: pitwall refuses that past ${short(subagentLimit)} tokens of its context.`,
     'If a hook tells you your context is large, finish the piece to a safe point, then hand off (this conversation continues with fresh context) or report.',
+    "Background session: don't call EnterWorktree (it pins the job across /clear); edit a repo in a git worktree add worktree by absolute path.",
     'This replaces any earlier pitwall note in this conversation.',
   ].join('\n');
 }
