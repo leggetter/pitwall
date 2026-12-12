@@ -170,8 +170,26 @@
 /* The New session dialog's failure: the trust sentence, then the command chip and its copy button, each on a line of their own. */
 .spawn-trust,
 .spawn-failure .copy-command,
-.resume-failure .copy-command {
+.resume-failure .copy-command,
+.attach-untrusted .copy-command,
+.resume-copy-details {
   margin-top: var(--pw-space-2);
+}
+
+/* A copy's Details (W196): Claude Code's own note, which wraps however long its id or path. */
+.resume-copy-details summary {
+  cursor: pointer;
+}
+
+.resume-copy-details .alert-detail,
+.resume-copy-details code {
+  overflow-wrap: anywhere;
+}
+
+/* The attachments folder's trust notice (W198), under Attach files. */
+.attach-untrusted {
+  margin-top: var(--pw-space-2);
+  overflow-wrap: anywhere;
 }
 
 /*

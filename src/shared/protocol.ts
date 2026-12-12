@@ -1580,8 +1580,12 @@ export type SpawnResult =
    * workspace. None for a directory whose path has a `'` or `\`, which shells
    * don't all read the same way inside single quotes; `error` is then Claude
    * Code's line alone, and the page says why there's no command (W87).
+   * `folder` is set when the folder Claude Code doesn't trust isn't the
+   * session's directory but pitwall's attachments folder, which an
+   * attachment's `--add-dir` names (W198): `hint` then trusts that folder,
+   * once, for every later upload.
    */
-  | { ok: false; error: string; hint?: string };
+  | { ok: false; error: string; hint?: string; folder?: string };
 
 /** Start a new background session with `claude --bg`. */
 export const SPAWN_PATH = '/api/sessions';
@@ -1667,7 +1671,14 @@ export interface Attachment {
   size: number;
 }
 
-export type AttachmentResult = { ok: true; attachment: Attachment } | { ok: false; error: string };
+/**
+ * An upload's answer. `untrusted` is set when Claude Code's config doesn't
+ * show pitwall's attachments folder, or a folder above it, as trusted (W198),
+ * so a session given the file would fail with "Added folder not trusted":
+ * `folder` is that attachments folder, and `hint` the command that trusts it,
+ * once, when there is one. Unknown says nothing.
+ */
+export type AttachmentResult = { ok: true; attachment: Attachment; untrusted?: { folder: string; hint?: string } } | { ok: false; error: string };
 
 /**
  * The directories under the roots, for the New session dialog's "Another
@@ -1747,11 +1758,15 @@ export const ENDED_SHOWN_DAYS = 7;
  *   (W87). `copyShortId` is set when Claude Code started a copy
  *   under a new id instead, because the session was open in another Claude
  *   Code process after all (spike 006, finding 5); the copy is a background
- *   session with no name.
+ *   session with no name. When the resume carried no message, pitwall
+ *   stops and removes that copy at once (W196): then `copyRemoved` is true
+ *   and `copyShortId` isn't set, since there's nothing left to act on.
+ *   `details` is Claude Code's own note about the copy, for the result's
+ *   Details.
  */
 export type ResumeResult =
   | { ok: true; shortId: string }
-  | { ok: false; error: string; hint?: string; copyShortId?: string };
+  | { ok: false; error: string; hint?: string; copyShortId?: string; copyRemoved?: true; details?: string };
 
 /**
  * Resume an ended interactive session (SessionSummary.ended) in the

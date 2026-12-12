@@ -44,7 +44,7 @@ export type SpawnOutcome =
    * trusts a workspace. `status` is the HTTP status: a 422 with no `hint` is a workspace Claude Code
    * doesn't trust whose path has a `'` or `\`, for which there's no command to copy (W87).
    */
-  | { kind: 'refused'; error: string; hint?: string; status?: number }
+  | { kind: 'refused'; error: string; hint?: string; status?: number; folder?: string }
   /** The connection was refused (WebSocket 4401). The app is already showing that the token was rejected. */
   | { kind: 'unauthorized' }
   /** No answer pitwall understands: a network error, or a response that isn't a SpawnResult. */
@@ -63,6 +63,8 @@ export async function spawnSession(api: ApiClient, request: SpawnRequest): Promi
   }
   if (body?.ok === false && typeof body.error === 'string') {
     const refused: SpawnOutcome = typeof body.hint === 'string' && body.hint !== '' ? { kind: 'refused', error: body.error, hint: body.hint } : { kind: 'refused', error: body.error };
+    // The folder Claude Code doesn't trust is pitwall's attachments folder, not the session's directory (W198).
+    if (typeof body.folder === 'string' && body.folder !== '') refused.folder = body.folder;
     return result.status === undefined ? refused : { ...refused, status: result.status };
   }
   return { kind: 'failed', error: couldNot('start the session', result.status) };
@@ -93,10 +95,12 @@ export type ResumeOutcome =
   /** Claude Code resumed it in the background, under its own session id (spike 006). */
   | { kind: 'resumed' }
   /**
-   * Claude Code started a copy under a new id instead, `copyShortId`, because the session was open in
-   * another Claude Code process after all (spike 006, finding 5). The copy is a background session.
+   * Claude Code started a copy under a new id instead, because the session was open in another Claude
+   * Code process after all (spike 006, finding 5). `copyShortId` names a copy that's still there, a
+   * background session; `removed` says pitwall stopped and removed it at once (W196). `details` is
+   * Claude Code's own note about it.
    */
-  | { kind: 'copied'; error: string; copyShortId: string }
+  | { kind: 'copied'; error: string; copyShortId?: string; removed?: true; details?: string }
   /** The server or Claude Code refused, with why. `hint` is a command for the user to run, such as the one that trusts a workspace. */
   | { kind: 'refused'; error: string; hint?: string }
   | { kind: 'unauthorized' }
@@ -114,7 +118,14 @@ export async function resumeSession(api: ApiClient, sessionId: string): Promise<
   // Its short id isn't needed: the snapshot lists the session under its own id once it's running.
   if (result.kind === 'ok' && body?.ok === true) return { kind: 'resumed' };
   if (result.kind === 'failed' && body?.ok === false && typeof body.error === 'string') {
-    if (typeof body.copyShortId === 'string' && body.copyShortId !== '') return { kind: 'copied', error: body.error, copyShortId: body.copyShortId };
+    const hasCopy = typeof body.copyShortId === 'string' && body.copyShortId !== '';
+    if (hasCopy || body.copyRemoved === true) {
+      const copied: ResumeOutcome & { kind: 'copied' } = { kind: 'copied', error: body.error };
+      if (hasCopy) copied.copyShortId = body.copyShortId as string;
+      else copied.removed = true;
+      if (typeof body.details === 'string' && body.details !== '') copied.details = body.details;
+      return copied;
+    }
     return typeof body.hint === 'string' && body.hint !== '' ? { kind: 'refused', error: body.error, hint: body.hint } : { kind: 'refused', error: body.error };
   }
   // A 429 with no reason of its own still says when to try again.

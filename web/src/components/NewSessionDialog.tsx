@@ -122,13 +122,27 @@ const CUSTOM = '\u0000custom';
 /** The sentence before the trust command (4: Dialogs, New session dialog). */
 export const TRUST_TEXT = "pitwall never trusts a directory for you. Run this in a terminal, accept Claude Code's trust prompt, then start the session again:";
 /**
+ * For Claude Code's "Added folder not trusted" (W198): the folder is pitwall's attachments folder, which
+ * every attachment's folder is in, so trusting it once covers them all. pitwall's trust prompt in the page
+ * (W214) runs only in a folder under a root, so it's the command alone.
+ */
+export const ADDED_TRUST_TEXT =
+  "Claude Code doesn't trust pitwall's attachments folder, which this session's files are in. pitwall never trusts a folder for you. Run this in a terminal once, accept Claude Code's trust prompt, then start the session again:";
+/** The notice beside the files, before Start session, when Claude Code's config doesn't show the attachments folder as trusted (W198). */
+export const ATTACH_UNTRUSTED_TEXT = {
+  title: 'Claude Code may refuse these files',
+  body: (folder: string) =>
+    `Its config doesn't show pitwall's attachments folder, ${folder}, as trusted, so a session started with files would fail. Trust it once and every later upload is covered: start claude in that folder and accept its trust prompt.`,
+  command: 'Run this in a terminal:',
+} as const;
+/**
  * In its place for a 422 with no command, a directory whose path has a `'` or `\`, which zsh and bash
  * read one way inside single quotes and fish another (W87). pitwall's own words, after Claude Code's
  * line, so as text, with the `'` and `\` in code style.
  */
 export const NO_TRUST_COMMAND_TEXT = "pitwall never trusts a directory for you, and there's no command to copy for this one: its path has a ' or \\, which shells don't all read the same way.";
 
-type Failure = { kind: 'refused'; error: string; hint?: string; status?: number } | { kind: 'failed'; error: string };
+type Failure = { kind: 'refused'; error: string; hint?: string; status?: number; folder?: string } | { kind: 'failed'; error: string };
 
 /** NO_TRUST_COMMAND_TEXT, with its `'` and `\` in code style: the same text. */
 function NoTrustCommand() {
@@ -890,6 +904,17 @@ export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, n
             {shown.attachments}
           </p>
         )}
+        {attachments.items.length > 0 && attachments.untrusted !== undefined && (
+          <Alert tone="warning" title={ATTACH_UNTRUSTED_TEXT.title} className="attach-untrusted">
+            {ATTACH_UNTRUSTED_TEXT.body(plainText(attachments.untrusted.folder))}
+            {attachments.untrusted.hint !== undefined && (
+              <>
+                <p className="spawn-trust">{ATTACH_UNTRUSTED_TEXT.command}</p>
+                <CopyCommand command={attachments.untrusted.hint} />
+              </>
+            )}
+          </Alert>
+        )}
         {/* There from the start, empty, so what each file comes to is announced; two taking turns, so a sentence said twice is read twice. */}
         {attachments.announcements.map((text, region) => (
           <p key={region} className="visually-hidden" role="status">
@@ -907,7 +932,13 @@ export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, n
           ) : (
             plainText(failure.error)
           )}
-          {failure.kind === 'refused' && failure.hint !== undefined && (
+          {failure.kind === 'refused' && failure.hint !== undefined && failure.folder !== undefined && (
+            <>
+              <p className="spawn-trust">{ADDED_TRUST_TEXT}</p>
+              <CopyCommand command={failure.hint} />
+            </>
+          )}
+          {failure.kind === 'refused' && failure.hint !== undefined && failure.folder === undefined && (
             <>
               <p className="spawn-trust">{TRUST_TEXT}</p>
               <CopyCommand command={failure.hint} />

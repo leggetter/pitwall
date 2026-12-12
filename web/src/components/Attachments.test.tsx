@@ -8,7 +8,8 @@ import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PATH, attachmentPath, SPAWN_PATH, typ
 import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { ATTACH_TEXT } from '../attachments.js';
 import { group, session, snapshot } from '../test/fixtures.js';
-import { NewSessionDialog } from './NewSessionDialog.js';
+import { ADDED_TRUST_TEXT, ATTACH_UNTRUSTED_TEXT, NewSessionDialog, TRUST_TEXT } from './NewSessionDialog.js';
+import { TRUST_BUTTON } from './TrustFolder.js';
 
 const API_KEY = 'k'.repeat(43);
 const REPO = '/Users/example/code/demo-app';
@@ -206,6 +207,46 @@ describe('New session: Attach files', () => {
     expect(thumbnail?.getAttribute('alt')).toBe('');
     expect(drawImage).toHaveBeenCalledWith(expect.anything(), 28, 0, 72, 72, 0, 0, 64, 64);
     expect(close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("New session: an attachments folder Claude Code doesn't trust (W198)", () => {
+  const FOLDER = '/Users/example/.pitwall/attachments';
+  it('says so beside the files, with the command that trusts the folder once, until an upload says nothing', async () => {
+    let untrusted = true;
+    const server = fakeServer({
+      auto: (upload, index) =>
+        json(201, { ok: true, attachment: { id: `id-${index}`, name: upload.name, type: upload.type, size: upload.size }, ...(untrusted ? { untrusted: { folder: FOLDER, hint: `cd ${FOLDER} && claude` } } : {}) }),
+    });
+    const { dialog } = renderDialog(server.fetch);
+    expect(dialog.querySelector('.attach-untrusted')).toBeNull();
+    await choose(dialog, [file('notes.md', 'text/markdown')]);
+    await settle();
+    const notice = dialog.querySelector<HTMLElement>('.attach-untrusted')!;
+    expect(notice.classList.contains('warning')).toBe(true);
+    expect(notice.querySelector('.inline-alert-title')?.textContent).toBe(ATTACH_UNTRUSTED_TEXT.title);
+    expect(notice.textContent).toContain(ATTACH_UNTRUSTED_TEXT.body(FOLDER));
+    expect(notice.querySelector('code.command-chip')?.textContent).toBe(`cd ${FOLDER} && claude`);
+    // Advisory: Start session stays on, and Claude Code's answer to the start is the check.
+    expect(start(dialog).getAttribute('aria-disabled')).not.toBe('true');
+    untrusted = false;
+    await choose(dialog, [file('more.md', 'text/markdown')]);
+    await settle();
+    expect(dialog.querySelector('.attach-untrusted')).toBeNull();
+  });
+
+  it("says the attachments folder isn't trusted when a start is refused for it, with its command and no Trust this folder…", async () => {
+    const error = `Added folder not trusted: ${FOLDER}/0123abcd. Leave out its --add-dir or, if you trust it, run \`claude\` there once.`;
+    const fetch = vi.fn<FetchLike>(async () => json(422, { ok: false, error, hint: `cd ${FOLDER} && claude`, folder: FOLDER }));
+    const { dialog } = renderDialog(fetch);
+    fireEvent.change(prompt(dialog), { target: { value: 'go' } });
+    await act(async () => fireEvent.click(start(dialog)));
+    await settle();
+    const alert = within(dialog).getByRole('alert');
+    expect(alert.textContent).toContain(ADDED_TRUST_TEXT);
+    expect(alert.textContent).not.toContain(TRUST_TEXT);
+    expect(alert.querySelector('code.command-chip')?.textContent).toBe(`cd ${FOLDER} && claude`);
+    expect(within(alert).queryByRole('button', { name: TRUST_BUTTON })).toBeNull();
   });
 });
 

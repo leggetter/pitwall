@@ -363,6 +363,8 @@ function installGhStandIn(): void {
   );
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH ?? ''}`;
   process.env.GH_CONFIG_DIR = config;
+  // Claude Code's config, which claudeTrust.ts reads (W198): an empty folder, so no test reads the real ~/.claude.json.
+  process.env.CLAUDE_CONFIG_DIR = config;
   for (const name of GH_TOKEN_VARIABLES) delete process.env[name];
   // Not only removed: without one, gh would use a login from the macOS keychain.
   process.env.GH_TOKEN = GH_NO_LOGIN;
