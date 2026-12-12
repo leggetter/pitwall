@@ -15,10 +15,24 @@ When you split work, choose one, in this order:
 
 1. **Inline:** a handful of tool calls, or a lookup whose target you know. Just do it.
 2. **A sub-agent** (the Agent tool): you need the result back in this session's context to carry on, it is one piece you can check, nobody will steer it, and it finishes within this turn.
-3. **A worker** (a spin-off with `reports-back: yes`): the work outlives this turn, a `/clear` or a hand-off; it needs its own context, repo or worktree; the user will steer or try it out themselves; or it waits on something slow (CI, a review, a person). It reports back to you with a short message when it finishes. Only a session the user has made a lead in pitwall can have workers. If this one isn't, the card says so, and the user starts a plain session.
-4. **A spin-off** (no `reports-back:` line): separate work whose result you don't need at all, such as a fix in another repo or a follow-up. No link back, no report.
+3. **A worker** (a spin-off with `reports-back: yes`): the work outlives this turn, a `/clear` or a hand-off; it needs its own context; the user will steer or try it out themselves; or it waits on something slow (CI, a review, a person). It reports back to you with a short message when it finishes. Only a session the user has made a lead in pitwall can have workers. If this one isn't, the card says so, and the user starts a plain session.
+4. **A spin-off** (no `reports-back:` line): separate work whose result you don't need at all, such as an unrelated fix in another repo or a follow-up. No link back, no report.
 
 If you aren't sure between a sub-agent and a worker, ask whether the result must be in your own context to carry on: yes is a sub-agent, no is a worker.
+
+An edit in another repo isn't by itself a reason for a worker or a spin-off: do it yourself, in a worktree (next).
+
+## Edit a repo in a worktree, not with EnterWorktree (W238)
+
+A background session doesn't call `EnterWorktree`. It moves the whole job into that worktree for good: every `/clear` afterwards starts there too, and Claude Code then limits your edits to that folder. To edit a repo, this one or another, make a worktree in it and edit there by absolute path:
+
+```
+git -C <repo> worktree add <repo>/.worktrees/<name> -b <branch>
+```
+
+Use the repo's own worktree convention if its `AGENTS.md` or `CLAUDE.md` names one. Write and Edit files under that folder, and run git there with `git -C <worktree>`. Claude Code accepts edits inside a linked git worktree with no setting; its refusal of an edit in the shared checkout asks for `EnterWorktree`, but a worktree you made this way is enough. Use one even where nothing refuses the edit, such as a session started in a folder that isn't a repo. The job stays in the folder it started in.
+
+A worker or a spin-off is for work that will become a lead or needs a session of its own, not for every edit in another repo.
 
 ## How
 
