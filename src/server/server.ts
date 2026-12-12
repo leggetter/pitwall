@@ -657,7 +657,7 @@ export async function startServerWithInternals(
     void attachmentsTrust(attachmentsFolder).then((notice) => {
       if (notice === undefined) return;
       console.warn(
-        `pitwall: Claude Code doesn't trust ${notice.folder}, so a new session with an attachment would fail. Once, ${notice.hint === undefined ? 'start claude in that folder' : `run \`${notice.hint}\``} and accept its trust prompt.`,
+        `pitwall: Claude Code doesn't trust ${notice.folder}, so a new session with an attachment would fail. ${notice.repo !== undefined ? `It's inside the git repository ${notice.repo}, so Claude Code's trust prompt there would trust that whole repository: pitwall gives no command for it. Set PITWALL_HOME outside a repository, or trust the repository yourself if you mean to.` : `Once, ${notice.hint === undefined ? 'start claude in that folder' : `run \`${notice.hint}\``} and accept its trust prompt.`}`,
       );
     });
   }

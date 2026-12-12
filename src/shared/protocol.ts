@@ -1612,9 +1612,11 @@ export type SpawnResult =
    * `folder` is set when the folder Claude Code doesn't trust isn't the
    * session's directory but pitwall's attachments folder, which an
    * attachment's `--add-dir` names (W198): `hint` then trusts that folder,
-   * once, for every later upload.
+   * once, for every later upload. `repo` is set instead of `hint` when that
+   * folder is inside a git repository, whose root Claude Code's trust prompt
+   * there would trust (spike 020, finding 4).
    */
-  | { ok: false; error: string; hint?: string; folder?: string };
+  | { ok: false; error: string; hint?: string; folder?: string; repo?: string };
 
 /** Start a new background session with `claude --bg`. */
 export const SPAWN_PATH = '/api/sessions';
@@ -1705,9 +1707,10 @@ export interface Attachment {
  * show pitwall's attachments folder, or a folder above it, as trusted (W198),
  * so a session given the file would fail with "Added folder not trusted":
  * `folder` is that attachments folder, and `hint` the command that trusts it,
- * once, when there is one. Unknown says nothing.
+ * once, when there is one, or `repo` instead, the git repository it's in,
+ * whose root a trust prompt there would trust. Unknown says nothing.
  */
-export type AttachmentResult = { ok: true; attachment: Attachment; untrusted?: { folder: string; hint?: string } } | { ok: false; error: string };
+export type AttachmentResult = { ok: true; attachment: Attachment; untrusted?: { folder: string; hint?: string; repo?: string } } | { ok: false; error: string };
 
 /**
  * The directories under the roots, for the New session dialog's "Another

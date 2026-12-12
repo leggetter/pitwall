@@ -1100,7 +1100,7 @@ export function registerAttachments(
   app: Hono,
   store: AttachmentStore,
   /** The notice for an attachments folder Claude Code's config doesn't show as trusted (W198), or undefined. The server passes untrustedAttachments(). */
-  untrusted?: (folder: string) => Promise<{ folder: string; hint?: string } | undefined>,
+  untrusted?: (folder: string) => Promise<{ folder: string; hint?: string; repo?: string } | undefined>,
 ): void {
   app.post(ATTACHMENTS_PATH, async (c) => {
     c.header('Cache-Control', 'no-store');

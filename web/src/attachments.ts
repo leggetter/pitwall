@@ -232,12 +232,17 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 export interface AttachmentsUntrusted {
   folder: string;
   hint?: string;
+  /** The git repository the folder is in: a trust prompt there trusts the whole repository, so there's no `hint`. */
+  repo?: string;
 }
 
 function asUntrusted(value: unknown): AttachmentsUntrusted | undefined {
   const body = asRecord(value);
   if (!body || typeof body.folder !== 'string' || body.folder === '') return undefined;
-  return typeof body.hint === 'string' && body.hint !== '' ? { folder: body.folder, hint: body.hint } : { folder: body.folder };
+  const out: AttachmentsUntrusted = { folder: body.folder };
+  if (typeof body.repo === 'string' && body.repo !== '') out.repo = body.repo;
+  else if (typeof body.hint === 'string' && body.hint !== '') out.hint = body.hint;
+  return out;
 }
 
 function asAttachment(value: unknown): Attachment | undefined {

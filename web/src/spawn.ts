@@ -44,7 +44,7 @@ export type SpawnOutcome =
    * trusts a workspace. `status` is the HTTP status: a 422 with no `hint` is a workspace Claude Code
    * doesn't trust whose path has a `'` or `\`, for which there's no command to copy (W87).
    */
-  | { kind: 'refused'; error: string; hint?: string; status?: number; folder?: string }
+  | { kind: 'refused'; error: string; hint?: string; status?: number; folder?: string; repo?: string }
   /** The connection was refused (WebSocket 4401). The app is already showing that the token was rejected. */
   | { kind: 'unauthorized' }
   /** No answer pitwall understands: a network error, or a response that isn't a SpawnResult. */
@@ -65,6 +65,8 @@ export async function spawnSession(api: ApiClient, request: SpawnRequest): Promi
     const refused: SpawnOutcome = typeof body.hint === 'string' && body.hint !== '' ? { kind: 'refused', error: body.error, hint: body.hint } : { kind: 'refused', error: body.error };
     // The folder Claude Code doesn't trust is pitwall's attachments folder, not the session's directory (W198).
     if (typeof body.folder === 'string' && body.folder !== '') refused.folder = body.folder;
+    // That folder is inside a git repository, whose root a trust prompt there would trust: no command (W198's review, L1).
+    if (refused.folder !== undefined && typeof body.repo === 'string' && body.repo !== '') refused.repo = body.repo;
     return result.status === undefined ? refused : { ...refused, status: result.status };
   }
   return { kind: 'failed', error: couldNot('start the session', result.status) };

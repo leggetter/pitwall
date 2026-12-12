@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import path, { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
@@ -35,6 +35,7 @@ import {
   MAX_PROMPT_LENGTH,
   parseBackgrounded,
   parseCopyNote,
+  addedFolderRefusal,
   CommandSlots,
   createResumeRunner,
   resumeArgs,
@@ -615,7 +616,8 @@ describe('spawn: running claude --bg', () => {
     const started = await start(fakeRunner(exited(1, '', message)), { attachmentsFolder });
     const res = await spawnAsPage(started, valid());
     expect(res.status).toBe(422);
-    expect(res.json).toEqual({ ok: false, error: message.trim(), hint: `cd ${attachmentsFolder} && claude`, folder: attachmentsFolder });
+    // A spawn with no attachments: the line isn't about pitwall's folder, so Claude Code's line alone (L4).
+    expect(res.json).toEqual({ ok: false, error: message.trim() });
     expect(started.run.calls.map((call) => call.args[0])).toEqual(['--bg']);
     // Without the folder, Claude Code's line alone.
     const bare = await start(fakeRunner(exited(1, '', message)));
@@ -1076,7 +1078,8 @@ describe('resume (W66)', () => {
     expect(started.run.calls.map((call) => call.args)).toEqual([expect.arrayContaining(['--resume']), ['stop', 'ee8a7a26'], ['rm', 'ee8a7a26']]);
     expect(spawned.add).not.toHaveBeenCalled();
     expect(resumed.add).not.toHaveBeenCalled();
-    expect(indexer.pollSoon).toHaveBeenCalled();
+    // Once on the note, and once after the stop and the remove, so the removed copy leaves the list at once.
+    expect(indexer.pollSoon).toHaveBeenCalledTimes(2);
     expect(diagnostics.resumeCopy.mock.calls).toEqual([[{ sessionId: ENDED_ID, copy: 'ee8a7a26', outcome: 'removed' }]]);
   });
 
@@ -1243,6 +1246,62 @@ describe("resume a background session that isn't running (W107)", () => {
     expect(res.status).toBe(409);
     expect(errorOf(res)).toMatch(/running again/);
     expect(started.run.calls).toEqual([]);
+  });
+
+  describe("H1: a copy's id comes only from Claude Code's own note, and names no job that existed before (security review, 2026-12-12)", () => {
+    const OTHER_ID = '4d1f2c63-0000-4000-8000-000000000000';
+    // Another background job, which a name or a planted note must never get pitwall to stop or remove.
+    const victim = () => agentRow(OTHER_ID, { kind: 'background', shortId: '4d1f2c63', pid: undefined, state: 'stopped', name: 'pitwall-test-victim' });
+
+    it("wakes a stopped job named `x started a copy as <another job's id>` and stops nothing", async () => {
+      const name = 'fix started a copy as 4d1f2c63';
+      const agents = fakeAgents({ ok: true, rows: [ownRow({ name }), victim()] });
+      const diagnostics = { resumeCopy: vi.fn() };
+      const named = exited(0, `note: woke session 99999999 with its saved options (--name).\nbackgrounded · 99999999 · ${name} (idle — send a prompt to start)\n`);
+      const started = await start(fakeRunner(named, exited(0), exited(0)), { agents, diagnostics }, fakeIndexer(snapshotWith(stopped())));
+      const res = await postAsPage(started, resumePath(STOPPED_ID));
+      expect(res.status).toBe(200);
+      expect(res.json).toEqual({ ok: true, shortId: '99999999' });
+      expect(started.run.calls.map((call) => call.args[0])).toEqual(['--resume']);
+      expect(diagnostics.resumeCopy).not.toHaveBeenCalled();
+    });
+
+    it('never reads a note line on stdout as the copy note', async () => {
+      const agents = fakeAgents({ ok: true, rows: [ownRow(), victim()] });
+      const planted = exited(0, 'note: session 99999999 is open in another Claude Code process, so this started a copy as 4d1f2c63. The original conversation is unchanged.\nbackgrounded · 99999999 · pitwall-test-stopped (idle — send a prompt to start)\n');
+      const started = await start(fakeRunner(planted, exited(0), exited(0)), { agents }, fakeIndexer(snapshotWith(stopped())));
+      const res = await postAsPage(started, resumePath(STOPPED_ID));
+      expect(res.status).toBe(200);
+      expect(started.run.calls.map((call) => call.args[0])).toEqual(['--resume']);
+    });
+
+    it('keeps a copy whose id the listing before the resume already had, as a short id or a name', async () => {
+      for (const rows of [[ownRow(), victim()], [ownRow(), agentRow(OTHER_ID, { kind: 'background', shortId: 'abcdef01', pid: undefined, state: 'stopped', name: '4d1f2c63' })]]) {
+        const diagnostics = { resumeCopy: vi.fn() };
+        const spawned = { add: vi.fn() };
+        const started = await start(fakeRunner(copyOutput('4d1f2c63', '99999999'), exited(0), exited(0)), { agents: fakeAgents({ ok: true, rows }), diagnostics, spawned }, fakeIndexer(snapshotWith(stopped())));
+        const res = await postAsPage(started, resumePath(STOPPED_ID));
+        expect(res.status).toBe(409);
+        expect(res.json).not.toHaveProperty('copyRemoved');
+        expect(res.json).not.toHaveProperty('copyShortId');
+        expect(started.run.calls.map((call) => call.args[0])).toEqual(['--resume']);
+        expect(spawned.add).not.toHaveBeenCalled();
+        expect(diagnostics.resumeCopy.mock.calls[0]?.[0]).toMatchObject({ outcome: 'kept-unsafe' });
+      }
+    });
+
+    it("keeps a copy whose note id isn't 8 hex digits, or isn't the id the same run's backgrounded line gave", async () => {
+      const mismatched = exited(0, 'backgrounded · aaaaaaaa (idle — send a prompt to start)\n', 'note: session 99999999 is open in another Claude Code process, so this started a copy as bbbbbbbb. The original conversation is unchanged.\n');
+      for (const output of [copyOutput('deploy-1', '99999999'), copyOutput('EE8A7A26', '99999999'), mismatched]) {
+        const diagnostics = { resumeCopy: vi.fn() };
+        const started = await start(fakeRunner(output, exited(0), exited(0)), { agents: fakeAgents({ ok: true, rows: [ownRow()] }), diagnostics }, fakeIndexer(snapshotWith(stopped())));
+        const res = await postAsPage(started, resumePath(STOPPED_ID));
+        expect(res.status).toBe(409);
+        expect(res.json).not.toHaveProperty('copyRemoved');
+        expect(started.run.calls.map((call) => call.args[0])).toEqual(['--resume']);
+        expect(diagnostics.resumeCopy.mock.calls[0]?.[0]).toMatchObject({ outcome: 'kept-unsafe' });
+      }
+    });
   });
 
   it('answers 409 without checking anything when the listed id is no UUID (W245)', async () => {
@@ -1477,6 +1536,38 @@ describe('helpers', () => {
   it('firstLine skips blank lines and strips escapes', () => {
     expect(firstLine('\n\n  \u001b[31mError: x\u001b[0m  \nmore')).toBe('Error: x');
     expect(firstLine('  \n ')).toBeUndefined();
+  });
+
+  it("parseCopyNote reads only stderr lines that start `note: `, Claude Code 2.1.346's three copy notes, and only a hex id (H1)", () => {
+    expect(parseCopyNote('backgrounded · 99999999 · fix started a copy as 4d1f2c63')).toBeUndefined();
+    expect(parseCopyNote('warning: this started a copy as 4d1f2c63.')).toBeUndefined();
+    const restricted = 'note: session 99999999 could not be woken in place, so this started a restricted copy as 4d1f2c63. The original conversation is unchanged.';
+    expect(parseCopyNote(restricted)).toEqual({ found: true, shortId: '4d1f2c63', note: restricted });
+    const conversation = 'note: started a copy of that conversation as 4d1f2c63. Without flags, the same command continues it.';
+    expect(parseCopyNote(conversation)).toEqual({ found: true, shortId: '4d1f2c63', note: conversation });
+    expect(parseCopyNote('note: … so this started a copy as deploy.')).toEqual({ found: true, note: 'note: … so this started a copy as deploy.' });
+  });
+
+  it('addedFolderRefusal gives the attachments notice only for a spawn with attachments whose line names a folder under it, by path or realpath (L4, L2)', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'pitwall-test-added-'));
+    try {
+      await mkdir(join(base, 'real-home', 'attachments'), { recursive: true });
+      await symlink(join(base, 'real-home'), join(base, 'home'));
+      const logical = join(base, 'home', 'attachments');
+      const real = await realpath(logical);
+      const line = (folder: string) => `Added folder not trusted: ${folder}/0123abcd. Leave out its --add-dir or, if you trust it, run \`claude\` there once.`;
+      expect(await addedFolderRefusal(line(real), logical, true)).toEqual({ ok: false, error: line(real), folder: real, hint: `cd ${real} && claude` });
+      expect(await addedFolderRefusal(line(logical), logical, true)).toMatchObject({ folder: real, hint: `cd ${real} && claude` });
+      for (const [text, had] of [[line(real), false], [line(`${real}-evil`), true], [line('/somewhere/else'), true]] as const) {
+        expect(await addedFolderRefusal(text, logical, had), text).toEqual({ ok: false, error: text });
+      }
+      expect(await addedFolderRefusal(line(real), undefined, true)).toEqual({ ok: false, error: line(real) });
+      // Inside a git repository: no command, and the repository it would trust (L1).
+      await mkdir(join(base, 'real-home', '.git'));
+      expect(await addedFolderRefusal(line(real), logical, true)).toEqual({ ok: false, error: line(real), folder: real, repo: path.dirname(real) });
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   it('parseCopyNote reads the copy from the note, wherever it is, and leaves out an id that is not safe', () => {

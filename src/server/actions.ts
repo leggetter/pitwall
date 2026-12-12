@@ -115,7 +115,7 @@ import { UNKNOWN_ATTACHMENT_ERROR, type AttachmentFile, type AttachmentStore } f
 import type { DiagnosticsLog, ResumeCopyOutcome } from './diagnostics.js';
 import { OWN_NAMES } from '../supervisor/supervisorGateHook.mjs';
 import { isClaudeCommand } from './claudeCommands.js';
-import { readFolderTrust, type FolderTrust } from './claudeTrust.js';
+import { readFolderTrust, realFolder, repoRootOf, type FolderTrust } from './claudeTrust.js';
 import { childEnvironment, runCommand, type CommandResult, type RunCommand } from './command.js';
 import type { RecentSpawns } from './recentSpawns.js';
 import { resolveSession } from './sessions.js';
@@ -439,21 +439,39 @@ export function parseBackgrounded(stdout: string): { shortId: string; name?: str
 }
 
 /**
- * The copy's short id from Claude Code's note when `claude --resume <id> --bg`
- * found the session open in another Claude Code process (spike 006, finding
- * 5): `note: session <id> is open in another Claude Code process, so this
- * started a copy as <copy>. The original conversation is unchanged.` It still
- * exits 0. `found` without `shortId` when there's a note but its id isn't one
- * that's safe to act on. Undefined when there's no note.
+ * A background job's short id as Claude Code prints it: 8 lowercase hex digits. The copy's id must be
+ * one before pitwall stops or removes it, since `claude stop` and `claude rm` take a name as well as an
+ * id, and SHORT_ID_PATTERN admits names (the security review's H1, 2026-12-12).
  */
-export function parseCopyNote(output: string): { found: true; shortId?: string; note: string } | undefined {
-  const text = cleanText(output);
-  const match = /\bstarted a copy as ([^\s.,;:]+)/.exec(text);
-  if (!match) return undefined;
-  const shortId = match[1] as string;
-  // Claude Code's own line, for the result's Details (W196), at most 500 characters.
-  const note = (text.split('\n').find((line) => line.includes('started a copy as')) ?? match[0]).trim().slice(0, 500);
-  return SHORT_ID_PATTERN.test(shortId) ? { found: true, shortId, note } : { found: true, note };
+export const HEX_SHORT_ID_PATTERN = /^[0-9a-f]{8}$/;
+
+/**
+ * Claude Code 2.1.346's notes for a resume that started a copy: `started a copy as <copy>`, `started a
+ * restricted copy as <copy>` and `started a copy of that conversation as <copy>`.
+ */
+const COPY_NOTE = /\bstarted a (?:restricted copy|copy(?: of that conversation)?) as ([^\s.,;:]+)/;
+
+/**
+ * The copy's short id from Claude Code's note when `claude --resume <id> --bg` started a copy instead
+ * of resuming (spike 006, finding 5): for one, `note: session <id> is open in another Claude Code
+ * process, so this started a copy as <copy>. The original conversation is unchanged.` It still exits
+ * 0. Read from stderr only, and only from a line that starts `note: `: stdout carries a woken job's
+ * name, which anyone who named the job chose, so a name such as `fix started a copy as 4d1f2c63` must
+ * never be read as a note (H1). `found` without `shortId` when there's a note but its id isn't 8 hex
+ * digits. Undefined when there's no note.
+ */
+export function parseCopyNote(stderr: string): { found: true; shortId?: string; note: string } | undefined {
+  for (const raw of cleanText(stderr).split('\n')) {
+    const line = raw.trim();
+    if (!line.startsWith('note: ')) continue;
+    const match = COPY_NOTE.exec(line);
+    if (!match) continue;
+    const shortId = match[1] as string;
+    // Claude Code's own line, for the result's Details (W196), at most 500 characters.
+    const note = line.slice(0, 500);
+    return HEX_SHORT_ID_PATTERN.test(shortId) ? { found: true, shortId, note } : { found: true, note };
+  }
+  return undefined;
 }
 
 /**
@@ -491,15 +509,60 @@ export function trustHint(dir: string): string | undefined {
   return word === undefined ? undefined : `cd ${word} && claude`;
 }
 
+/** pitwall's attachments folder as a trust notice names it (W198). */
+export interface AttachmentsTrust {
+  /** Its realpath. */
+  folder: string;
+  /** The command that trusts it, when there's one. */
+  hint?: string;
+  /** The git repository it's in, whose root a trust prompt in it would trust instead; then there's no `hint`. */
+  repo?: string;
+}
+
+/**
+ * The notice for the attachments folder at realpath `real`: the command that trusts it, or, when it's
+ * inside a git repository, no command and the repository, since Claude Code's trust prompt there trusts
+ * the whole repository (spike 020, finding 4; the security review's L1).
+ */
+export async function attachmentsTrust(real: string, repoOf: (folder: string) => Promise<string | undefined> = repoRootOf): Promise<AttachmentsTrust> {
+  const repo = await repoOf(real);
+  if (repo !== undefined) return { folder: real, repo };
+  const hint = trustHint(real);
+  return hint === undefined ? { folder: real } : { folder: real, hint };
+}
+
 /**
  * The upload's notice for pitwall's attachments folder when Claude Code's config doesn't show it, or a
- * folder above it, as trusted (W198): the folder, with the command that trusts it when there is one.
- * Undefined when it's trusted or that can't be told. `trust` is claudeTrust.ts' reader.
+ * folder above it, as trusted (W198), or undefined when it's trusted or that can't be told. Read at the
+ * folder's realpath, the path Claude Code is given (the review's L2). `trust` is claudeTrust.ts' reader.
  */
-export async function untrustedAttachments(folder: string, trust: (folder: string) => Promise<FolderTrust> = readFolderTrust): Promise<{ folder: string; hint?: string } | undefined> {
-  if ((await trust(folder)) !== 'untrusted') return undefined;
-  const hint = trustHint(folder);
-  return hint === undefined ? { folder } : { folder, hint };
+export async function untrustedAttachments(folder: string, trust: (folder: string) => Promise<FolderTrust> = readFolderTrust): Promise<AttachmentsTrust | undefined> {
+  const real = await realFolder(folder);
+  if ((await trust(real)) !== 'untrusted') return undefined;
+  return attachmentsTrust(real);
+}
+
+/**
+ * Spawn's 422 for Claude Code's `Added folder not trusted` line (W198): with the attachments folder's
+ * notice only when the spawn had attachments and the line names a folder under the attachments folder,
+ * `logical`, by that path or its realpath (the review's L4); otherwise Claude Code's line alone.
+ */
+export async function addedFolderRefusal(line: string, logical: string | undefined, hadAttachments: boolean): Promise<{ ok: false; error: string } & Partial<AttachmentsTrust>> {
+  if (logical === undefined || !hadAttachments) return { ok: false, error: line };
+  const real = await realFolder(logical);
+  if (!namesFolderUnder(line, logical) && !namesFolderUnder(line, real)) return { ok: false, error: line };
+  return { ok: false, error: line, ...(await attachmentsTrust(real)) };
+}
+
+/**
+ * Whether Claude Code's `Added folder not trusted: <folder>. ...` line names a folder under `folder`
+ * (the review's L4): the path right after the colon must start with it and a `/`.
+ */
+export function namesFolderUnder(line: string, folder: string): boolean {
+  const at = line.indexOf('Added folder not trusted: ');
+  if (at < 0) return false;
+  const named = line.slice(at + 'Added folder not trusted: '.length);
+  return named.startsWith(folder.endsWith(path.sep) ? folder : `${folder}${path.sep}`);
 }
 
 /**
@@ -775,9 +838,10 @@ export function createSpawnRunner(options: Omit<ActionOptions, 'spawner'> = {}):
         if (untrusted !== undefined) {
           if (!untrusted.added) return { status: 422, result: untrustedResult(untrusted.line, spawn.cwd) };
           // An attachment's folder (W198): the hint trusts their parent, pitwall's attachments folder, once,
-          // which covers every later upload's <id>/ folder; never the session's directory.
-          const folder = options.attachmentsFolder;
-          return { status: 422, result: folder === undefined ? { ok: false, error: untrusted.line } : { ...untrustedResult(untrusted.line, folder), folder } };
+          // which covers every later upload's <id>/ folder; never the session's directory. Only when this
+          // spawn had attachments and Claude Code's line names a folder under the attachments folder, by its
+          // path or its realpath (the review's L4): any other added folder gets Claude Code's line alone.
+          return { status: 422, result: await addedFolderRefusal(untrusted.line, options.attachmentsFolder, ids.length > 0) };
         }
         return { status: 502, result: { ok: false, error: firstLine(message) ?? `claude --bg exited with code ${result.code}.` } };
       }
@@ -893,7 +957,10 @@ export function createResumeRunner(
   /**
    * A copy Claude Code started in place of the resume (spike 006, finding 5; W196). With no message,
    * pitwall caused it and nothing went to it, so it's stopped and then removed at once, by the short id
-   * Claude Code's note named, and only when that id passes SHORT_ID_PATTERN and isn't the session's own.
+   * Claude Code's note named, and only when that id is 8 hex digits, isn't the session's own, is the id
+   * the same run's `backgrounded · <id>` line gave, and is no row's short id, name or session id's prefix
+   * in the listing taken before the resume: so only a job that didn't exist before this resume can be
+   * stopped (the security review's H1). Any other is kept, logged `kept-unsafe`.
    * With a message, the copy keeps it, so it stays. Either way, Claude Code's note is the result's Details,
    * and what pitwall did goes to the diagnostics log. `idle`: the fresh listing showed the job with no
    * process, so nothing was known to hold the session, and the warning doesn't blame another process.
@@ -903,13 +970,16 @@ export function createResumeRunner(
     copy: { shortId?: string; note: string },
     idle: boolean,
     withMessage: boolean,
+    /** The `backgrounded · <id>` line's id from the same run, and every short id, name and session id prefix listed before it. */
+    seen: { backgrounded: string | undefined; listed: ReadonlySet<string> },
   ): Promise<[ResumeResult, ResumeOutcome['status'], Partial<ResumeOutcome>]> {
     const why = idle
       ? 'Claude Code started a copy instead of waking it, though nothing else had it open'
       : "it's open in another Claude Code process, so Claude Code started a copy";
     const log = (outcome: ResumeCopyOutcome) =>
       options.diagnostics?.resumeCopy({ sessionId: session.sessionId, ...(copy.shortId === undefined ? {} : { copy: copy.shortId }), outcome, ...(idle ? { idle: true as const } : {}) });
-    const safe = copy.shortId !== undefined && copy.shortId !== session.shortId ? copy.shortId : undefined;
+    const id = copy.shortId;
+    const safe = id !== undefined && id !== session.shortId && id === seen.backgrounded && !seen.listed.has(id) ? id : undefined;
     if (withMessage || safe === undefined) {
       log(withMessage ? 'kept-message' : 'kept-unsafe');
       const named = safe === undefined ? '' : ` as ${safe}`;
@@ -931,6 +1001,8 @@ export function createResumeRunner(
     const stopped = await act('stop', safe);
     const removed = stopped && (await act('rm', safe));
     log(removed ? 'removed' : 'remove-failed');
+    // So a removed copy leaves the list at once, and one that's left shows as it is.
+    indexer.pollSoon();
     const after = idle ? 'Resume it again, or start a new session.' : 'Close it there, then resume it here.';
     if (removed) {
       return [{ ok: false, error: `Not resumed: ${why}, which pitwall stopped and removed, so nothing changed. ${after}`, copyRemoved: true, details: copy.note }, 409, {}];
@@ -1062,10 +1134,19 @@ export function createResumeRunner(
       }
 
       // Exit 0 either way: the copy's note says it wasn't this session that resumed.
-      const copy = parseCopyNote(`${result.stdout}\n${result.stderr}`);
+      // From stderr's `note: ` lines only, never stdout, which carries a woken job's name (H1).
+      const copy = parseCopyNote(result.stderr);
       if (copy !== undefined) {
         indexer.pollSoon();
-        return answer(...(await settleCopy(session, copy, stoppedJob, prompt !== undefined)));
+        // Every id and name that existed before this resume, so a copy's id that names one is never stopped.
+        const listed = new Set<string>();
+        for (const row of listing.rows) {
+          if (row.shortId !== undefined) listed.add(row.shortId);
+          listed.add(row.name);
+        }
+        for (const each of listedSessionIds(listing)) listed.add(each.slice(0, 8));
+        const seen = { backgrounded: parseBackgrounded(result.stdout)?.shortId, listed };
+        return answer(...(await settleCopy(session, copy, stoppedJob, prompt !== undefined, seen)));
       }
       const resumed = parseBackgrounded(result.stdout);
       if (!resumed) {

@@ -134,6 +134,9 @@ export const ATTACH_UNTRUSTED_TEXT = {
   body: (folder: string) =>
     `Its config doesn't show pitwall's attachments folder, ${folder}, as trusted, so a session started with files would fail. Trust it once and every later upload is covered: start claude in that folder and accept its trust prompt.`,
   command: 'Run this in a terminal:',
+  /** When the folder is inside a git repository (W198's review, L1): no command, since Claude Code's trust prompt there trusts the whole repository. */
+  repo: (repo: string) =>
+    `It's inside the git repository ${repo}, so Claude Code's trust prompt there would trust that whole repository, and pitwall gives no command for it. Set PITWALL_HOME outside a repository, or trust the repository yourself if you mean to.`,
 } as const;
 /**
  * In its place for a 422 with no command, a directory whose path has a `'` or `\`, which zsh and bash
@@ -142,7 +145,7 @@ export const ATTACH_UNTRUSTED_TEXT = {
  */
 export const NO_TRUST_COMMAND_TEXT = "pitwall never trusts a directory for you, and there's no command to copy for this one: its path has a ' or \\, which shells don't all read the same way.";
 
-type Failure = { kind: 'refused'; error: string; hint?: string; status?: number; folder?: string } | { kind: 'failed'; error: string };
+type Failure = { kind: 'refused'; error: string; hint?: string; status?: number; folder?: string; repo?: string } | { kind: 'failed'; error: string };
 
 /** NO_TRUST_COMMAND_TEXT, with its `'` and `\` in code style: the same text. */
 function NoTrustCommand() {
@@ -907,6 +910,7 @@ export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, n
         {attachments.items.length > 0 && attachments.untrusted !== undefined && (
           <Alert tone="warning" title={ATTACH_UNTRUSTED_TEXT.title} className="attach-untrusted">
             {ATTACH_UNTRUSTED_TEXT.body(plainText(attachments.untrusted.folder))}
+            {attachments.untrusted.repo !== undefined && <p className="spawn-trust">{ATTACH_UNTRUSTED_TEXT.repo(plainText(attachments.untrusted.repo))}</p>}
             {attachments.untrusted.hint !== undefined && (
               <>
                 <p className="spawn-trust">{ATTACH_UNTRUSTED_TEXT.command}</p>
@@ -953,7 +957,8 @@ export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, n
               )}
             </>
           )}
-          {failure.kind === 'refused' && failure.hint === undefined && failure.status === 422 && <NoTrustCommand />}
+          {failure.kind === 'refused' && failure.hint === undefined && failure.repo !== undefined && <p className="spawn-trust">{ATTACH_UNTRUSTED_TEXT.repo(plainText(failure.repo))}</p>}
+          {failure.kind === 'refused' && failure.hint === undefined && failure.repo === undefined && failure.status === 422 && <NoTrustCommand />}
         </Alert>
       )}
     </Dialog>

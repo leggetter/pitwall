@@ -37,7 +37,7 @@ Still to do:
 | --- | --- |
 | W194 (a resumed job's recap and conversation read its latest transcript; a security review with W167's) | Planned (Phil, 2026-11-16) |
 | W195 (Not for me on a session row its PR puts in Needs you) | Merged in [#439](https://github.com/leggetter/pitwall/pull/439) |
-| W196 (a resume that finds the session open elsewhere stops and removes the copy it caused, and says "Not resumed") | Built on `w196-w198-resume-trust`, [PR #440](https://github.com/leggetter/pitwall/pull/440) open into `main`; the security review's findings (xhigh, 2026-12-12) are fixed, see `PLAN.md`, W196 |
+| W196 (a resume that finds the session open elsewhere stops and removes the copy it caused, and says "Not resumed") | Built on `w196-w198-resume-trust`, [PR #440](https://github.com/leggetter/pitwall/pull/440) open into `main`; the security review's findings (xhigh, 2026-12-12) are fixed, see `PLAN.md`, W196; still owed: the app check's `ended` part for the removed-copy warning and `new-session` part for the untrusted-attachments notice |
 | W198 ("Added folder not trusted" says how to fix it: the hint, and a startup check that the attachments folder is trusted) | Built on `w196-w198-resume-trust`, with W196, in [PR #440](https://github.com/leggetter/pitwall/pull/440); review findings fixed. The failure itself was fixed on this machine: `~/.pitwall/attachments` is trusted |
 | W200 (a mention owns a PR inside the PR's repo: no "New session for #N" row while a session in that repo works on the PR) | Merged with W195 in [#439](https://github.com/leggetter/pitwall/pull/439) |
 | W205 (npm's allowScripts covers node-pty and esbuild, so `npm ci` doesn't depend on pitwall's own execute-bit fix) | Planned (Phil, 2026-11-20) |
