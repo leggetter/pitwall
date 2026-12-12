@@ -260,7 +260,8 @@ describe("New session: an attachments folder Claude Code doesn't trust (W198)", 
     await choose(dialog, [file('notes.md', 'text/markdown')]);
     await settle();
     const notice = dialog.querySelector<HTMLElement>('.attach-untrusted')!;
-    expect(notice.textContent).toContain(ATTACH_UNTRUSTED_TEXT.body(FOLDER));
+    expect(notice.textContent).toContain(ATTACH_UNTRUSTED_TEXT.body(FOLDER, true));
+    expect(notice.textContent).not.toContain('Trust it once');
     expect(notice.querySelector('.spawn-trust')?.textContent).toBe(ATTACH_UNTRUSTED_TEXT.repo(REPO));
     expect(notice.querySelector('code.command-chip')).toBeNull();
   });

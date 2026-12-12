@@ -131,8 +131,9 @@ export const ADDED_TRUST_TEXT =
 /** The notice beside the files, before Start session, when Claude Code's config doesn't show the attachments folder as trusted (W198). */
 export const ATTACH_UNTRUSTED_TEXT = {
   title: 'Claude Code may refuse these files',
-  body: (folder: string) =>
-    `Its config doesn't show pitwall's attachments folder, ${folder}, as trusted, so a session started with files would fail. Trust it once and every later upload is covered: start claude in that folder and accept its trust prompt.`,
+  /** In a repository (`inRepo`) the second sentence goes: the repo text says why there's no command. */
+  body: (folder: string, inRepo = false) =>
+    `Its config doesn't show pitwall's attachments folder, ${folder}, as trusted, so a session started with files would fail.${inRepo ? '' : ' Trust it once and every later upload is covered: start claude in that folder and accept its trust prompt.'}`,
   command: 'Run this in a terminal:',
   /** When the folder is inside a git repository (W198's review, L1): no command, since Claude Code's trust prompt there trusts the whole repository. */
   repo: (repo: string) =>
@@ -909,7 +910,7 @@ export function NewSessionDialog({ snapshot, onClose, onStarted, tab, prefill, n
         )}
         {attachments.items.length > 0 && attachments.untrusted !== undefined && (
           <Alert tone="warning" title={ATTACH_UNTRUSTED_TEXT.title} className="attach-untrusted">
-            {ATTACH_UNTRUSTED_TEXT.body(plainText(attachments.untrusted.folder))}
+            {ATTACH_UNTRUSTED_TEXT.body(plainText(attachments.untrusted.folder), attachments.untrusted.repo !== undefined)}
             {attachments.untrusted.repo !== undefined && <p className="spawn-trust">{ATTACH_UNTRUSTED_TEXT.repo(plainText(attachments.untrusted.repo))}</p>}
             {attachments.untrusted.hint !== undefined && (
               <>
