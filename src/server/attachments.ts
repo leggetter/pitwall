@@ -426,6 +426,11 @@ export class AttachmentStore {
     this.#log = options.log ?? ((message: string) => console.error(`pitwall: attachments: ${message}`));
   }
 
+  /** The attachments folder, the parent of every upload's `<id>/`, or undefined with no home (W198). */
+  get folder(): string | undefined {
+    return this.#root;
+  }
+
   /** Sweeps now, then every sweepIntervalMs, until close(). */
   start(): void {
     if (this.#root === undefined || this.#timer !== undefined) return;
@@ -1091,11 +1096,21 @@ async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, 
 const ATTACHMENT_ROUTE = decodeURIComponent(attachmentPath(':id'));
 
 /** Adds ATTACHMENTS_PATH, and DELETE attachmentPath(). Call it after the /api/* checks and before the /api/* catch-all, as server.ts does. */
-export function registerAttachments(app: Hono, store: AttachmentStore): void {
+export function registerAttachments(
+  app: Hono,
+  store: AttachmentStore,
+  /** The notice for an attachments folder Claude Code's config doesn't show as trusted (W198), or undefined. The server passes untrustedAttachments(). */
+  untrusted?: (folder: string) => Promise<{ folder: string; hint?: string; repo?: string } | undefined>,
+): void {
   app.post(ATTACHMENTS_PATH, async (c) => {
     c.header('Cache-Control', 'no-store');
-    const answer = (outcome: UploadOutcome) => {
+    const answer = async (outcome: UploadOutcome) => {
       if (outcome.retryAfterSeconds !== undefined) c.header('Retry-After', String(outcome.retryAfterSeconds));
+      // An upload a session would fail on (W198): Claude Code's config doesn't show the attachments folder as
+      // trusted. Read afresh each upload, so a folder trusted since says nothing; unknown says nothing either.
+      const folder = store.folder;
+      const notice = outcome.result.ok && folder !== undefined && untrusted !== undefined ? await untrusted(folder) : undefined;
+      if (outcome.result.ok && notice !== undefined) return c.json({ ...outcome.result, untrusted: notice }, outcome.status);
       return c.json(outcome.result, outcome.status);
     };
     // The file's own type, never JSON: this route alone takes a body that isn't.

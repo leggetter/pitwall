@@ -62,6 +62,8 @@ export const RESUME_HINT_TEXT = "pitwall never trusts a directory for you. Run t
  * which is pitwall's own sentence and already names the copy and what to do about it (W66).
  */
 export const COPY_STARTED = 'Claude Code started a copy instead';
+/** How the server's sentence for a copy starts (W196). */
+const NOT_RESUMED = 'Not resumed: ';
 
 /**
  * How long a resumed session's button stays busy while the snapshot still lists it as ended: three of
@@ -105,6 +107,9 @@ export function resumeToast(name: string, outcome: ResumeOutcome): ToastInput | 
     case 'resumed':
       return { tone: 'success', message: resumedText(name) };
     case 'copied':
+      // The server's sentence starts "Not resumed:" (W196), which the toast's own start already says.
+      if (outcome.error.startsWith(NOT_RESUMED)) return { tone: 'error', message: `${couldNot(named, undefined).replace(/\.$/, ':')} ${plainText(outcome.error.slice(NOT_RESUMED.length))}` };
+      return { tone: 'error', message: `${couldNot(named, undefined)} ${plainText(outcome.error)}` };
     case 'refused':
       return { tone: 'error', message: `${couldNot(named, undefined)} ${plainText(outcome.error)}` };
     case 'failed':
@@ -199,7 +204,7 @@ export function useResume(session: SessionSummary, onPressChange?: (pressed: boo
       // A copy keeps running whatever the footer does, so it's a toast too, which stays until it's
       // dismissed: the snapshot that lists the session as running takes the footer and its warning
       // away, and may have already. The toast is what announces it (ResumeAlert).
-      if (outcome.kind === 'copied') {
+      if (outcome.kind === 'copied' && outcome.removed !== true) {
         const copied = resumeToast(name, outcome);
         if (copied) toast(copied);
       }
@@ -280,10 +285,27 @@ function NoCommandNote() {
  */
 function ResumeAlert({ failure, cwd, onTrusted }: { failure: ResumeFailure; cwd: string; onTrusted: () => void }) {
   if (failure.kind === 'copied') {
-    return (
+    const body = (
+      <>
+        {plainText(failure.error)}
+        {/* Claude Code's own note, under Details (W196): its words, so in code style. */}
+        {failure.details !== undefined && (
+          <details className="resume-copy-details">
+            <summary>Details</summary>
+            <Detail>{plainText(failure.details)}</Detail>
+          </details>
+        )}
+      </>
+    );
+    // A removed copy has no toast (nothing is left running), so the alert announces it.
+    return failure.removed === true ? (
+      <Alert tone="warning" role="alert" title={COPY_STARTED} className="resume-failure">
+        {body}
+      </Alert>
+    ) : (
       // The server's sentence names the copy, so it's the body alone: pitwall's words, not Claude Code's, so not in code style.
       <Alert tone="warning" title={COPY_STARTED} className="resume-failure">
-        {plainText(failure.error)}
+        {body}
       </Alert>
     );
   }

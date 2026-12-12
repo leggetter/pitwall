@@ -109,7 +109,8 @@ import {
   WS_PATH,
   type ConversationPage,
 } from '../shared/protocol.js';
-import { checkDirectory, CommandSlots, createResumeRunner, createSpawnRunner, DEFAULT_MAX_CONCURRENT_COMMANDS, registerActions, type ActionOptions } from './actions.js';
+import { checkDirectory, CommandSlots, createResumeRunner, createSpawnRunner, DEFAULT_MAX_CONCURRENT_COMMANDS, registerActions, untrustedAttachments, type ActionOptions } from './actions.js';
+import { readFolderTrust, type FolderTrust } from './claudeTrust.js';
 import { createAttachServer, REREAD_TIMEOUT_MS, type AttachOptions } from './attach.js';
 import { AttachmentStore, registerAttachments, type AttachmentStoreOptions } from './attachments.js';
 import { createCloneRoute, type CloneOptions } from './clone.js';
@@ -266,6 +267,8 @@ export interface ServerInternals {
    * clean-up's bounds and its log (W84). The folder is ServerOptions.pitwallHome's.
    */
   attachments?: Omit<AttachmentStoreOptions, 'home'>;
+  /** Whether Claude Code trusts a folder (W198). Default: claudeTrust.ts' readFolderTrust(), from Claude Code's config. */
+  folderTrust?: (folder: string) => Promise<FolderTrust>;
   /** Clone and start (W107, clone.ts): tests pass a fake runFile and file system calls, so no test runs gh or touches a real root. */
   clone?: CloneOptions;
   /**
@@ -392,8 +395,33 @@ export async function startServerWithInternals(
   // Every session this pitwall started or resumed, for its run: only those resume with the defaults for sessions (W119's review).
   const started = new Set<string>();
   // New sessions, from the spawn route and the supervisor's spawn_session (W115): one set of limits.
-  const actionOptions: ActionOptions = { token, spawned, resumed, work, started, launches, ...internals.actions, slots: commandSlots, attachments };
+  const actionOptions: ActionOptions = {
+    token,
+    spawned,
+    resumed,
+    work,
+    started,
+    launches,
+    diagnostics,
+    ...(attachments.folder === undefined ? {} : { attachmentsFolder: attachments.folder }),
+    ...internals.actions,
+    slots: commandSlots,
+    attachments,
+  };
   const spawner = internals.actions?.spawner ?? createSpawnRunner(actionOptions);
+  // The attachments folder's trust notice (W198), read afresh on each upload until Claude Code's config
+  // shows it trusted, then not again for this run: Claude Code has no step that takes trust back.
+  const folderTrust = internals.folderTrust ?? readFolderTrust;
+  let attachmentsTrusted = false;
+  const attachmentsTrust = async (folder: string) => {
+    if (attachmentsTrusted) return undefined;
+    const notice = await untrustedAttachments(folder, async (each) => {
+      const trust = await folderTrust(each);
+      if (trust === 'trusted') attachmentsTrusted = true;
+      return trust;
+    });
+    return notice;
+  };
   // Resuming, from the Resume route and the supervisor's resume_session (W127): one set of checks and limits.
   const resumer = internals.actions?.resumer ?? createResumeRunner(indexer, { ...actionOptions, slots: commandSlots, limiter: spawner.limiter });
   // What the supervisor can do behind your click (W115): its approvals, checked against this snapshot.
@@ -507,7 +535,7 @@ export async function startServerWithInternals(
     registerPrs(app, prs);
     registerPrDismissals(app, { prs, store: prDismissals });
     clone.register(app);
-    registerAttachments(app, attachments);
+    registerAttachments(app, attachments, attachmentsTrust);
     registerActions(app, indexer, { ...actionOptions, spawner, resumer, workerBrief: actionOptions.workerBrief ?? ((leadId) => leadBrief(leads, snapshots.latest(), leadId, liveNames())), leadStarted: actionOptions.leadStarted ?? ((shortId) => leads.expectLead(shortId)) });
     registerEditors(app, indexer, { token, ...(options.defaultEditor === undefined ? {} : { defaultEditor: options.defaultEditor }), ...internals.editors, slots: commandSlots });
     registerEndSession(app, indexer, {
@@ -625,6 +653,16 @@ export async function startServerWithInternals(
   headers = Object.entries(securityHeaders(port));
   // At startup, for anything an earlier run left, then on a timer.
   attachments.start();
+  // Said once, before a session with an attachment fails on it (W198): the notice in New session says it again on each upload.
+  const attachmentsFolder = attachments.folder;
+  if (attachmentsFolder !== undefined) {
+    void attachmentsTrust(attachmentsFolder).then((notice) => {
+      if (notice === undefined) return;
+      console.warn(
+        `pitwall: Claude Code doesn't trust ${notice.folder}, so a new session with an attachment would fail. ${notice.repo !== undefined ? `It's inside the git repository ${notice.repo}, so Claude Code's trust prompt there would trust that whole repository: pitwall gives no command for it. Set PITWALL_HOME outside a repository, or trust the repository yourself if you mean to.` : `Once, ${notice.hint === undefined ? 'start claude in that folder' : `run \`${notice.hint}\``} and accept its trust prompt.`}`,
+      );
+    });
+  }
   // The first fetch of your open PRs, now that there's a server to show them.
   prs.start();
   // Recaps from the index's snapshots, now that there's a server to show them, and from the PR list,

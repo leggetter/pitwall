@@ -145,7 +145,27 @@ export interface AutoLockLine {
   holder: number;
 }
 
-export type DiagnosticsLine = SessionStateLine | PollLine | StartLine | AutoLine | AutoLockLine;
+/** What pitwall did with a copy Claude Code started in place of a resume (W196). */
+export const RESUME_COPY_OUTCOMES = ['removed', 'remove-failed', 'kept-message', 'kept-unsafe'] as const;
+export type ResumeCopyOutcome = (typeof RESUME_COPY_OUTCOMES)[number];
+
+/**
+ * A resume that Claude Code answered with a copy (W196): the session, the copy's short id when it was
+ * safe to act on, what pitwall did with it, and whether the listing had shown the job with no process.
+ * Ids and fixed words only: Claude Code's note itself goes to the page, never here.
+ */
+export interface ResumeCopyLine {
+  v: 1;
+  kind: 'resume-copy';
+  at: string;
+  sessionId: string;
+  copy?: string;
+  outcome: ResumeCopyOutcome;
+  /** The fresh listing showed the job with no process, so nothing was known to hold the session. */
+  idle?: true;
+}
+
+export type DiagnosticsLine = SessionStateLine | PollLine | StartLine | AutoLine | AutoLockLine | ResumeCopyLine;
 
 export interface DiagnosticsLogOptions {
   /** pitwall's home. Without one nothing is written. */
@@ -184,6 +204,11 @@ export class DiagnosticsLog {
   /** Writes that the automatic continue's lock is held by a process that may not be a pitwall. */
   autoLock(line: Omit<AutoLockLine, 'v' | 'at' | 'kind'>): void {
     this.#append({ v: 1, kind: 'auto-lock', at: this.#now().toISOString(), ...line });
+  }
+
+  /** Writes what a resume that started a copy came to (W196). */
+  resumeCopy(line: Omit<ResumeCopyLine, 'v' | 'at' | 'kind'>): void {
+    this.#append({ v: 1, kind: 'resume-copy', at: this.#now().toISOString(), ...line });
   }
 
   /** Writes the PR poller's outcome, unless its counts are those of the poll before. */
@@ -395,6 +420,14 @@ export function parseDiagnosticsLine(raw: string): DiagnosticsLine | undefined {
     const holder = value.holder;
     if (typeof holder !== 'number' || !Number.isSafeInteger(holder) || holder <= 0 || holder > 0xffffffff) return undefined;
     return { v: 1, kind: 'auto-lock', at: value.at, holder };
+  }
+  if (value.kind === 'resume-copy') {
+    const safeId = (id: unknown): id is string => typeof id === 'string' && id.length <= SESSION_ID_MAX && isSafeSessionId(id);
+    if (!safeId(value.sessionId) || !oneOf(RESUME_COPY_OUTCOMES, value.outcome)) return undefined;
+    const line: ResumeCopyLine = { v: 1, kind: 'resume-copy', at: value.at, sessionId: value.sessionId, outcome: value.outcome };
+    if (safeId(value.copy)) line.copy = value.copy;
+    if (value.idle === true) line.idle = true;
+    return line;
   }
   if (value.kind === 'auto') {
     const safeId = (id: unknown): id is string => typeof id === 'string' && id.length <= SESSION_ID_MAX && isSafeSessionId(id);

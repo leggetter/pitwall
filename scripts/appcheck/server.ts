@@ -273,6 +273,15 @@ export const FAIL_UPLOAD = 'pitwall-test-fail';
 export const UNAVAILABLE_UPLOAD = 'pitwall-test-unavailable';
 /** A name the fake server answers 408, as W79's route does an upload that stalls, keeping nothing. */
 export const STALLED_UPLOAD = 'pitwall-test-stalled';
+/**
+ * Names the fake server keeps, answering with `untrusted` as W198's route does when Claude Code doesn't
+ * trust the attachments folder: one starting UNTRUSTED_REPO_UPLOAD with the git repository it's in and
+ * no command (its review's L1), one starting UNTRUSTED_UPLOAD with the command. The paths are made up.
+ */
+export const UNTRUSTED_UPLOAD = 'pitwall-test-untrusted';
+export const UNTRUSTED_REPO_UPLOAD = 'pitwall-test-in-repo';
+export const UNTRUSTED_FOLDER = '/Users/example/.pitwall/attachments';
+export const UNTRUSTED_REPO = '/Users/example/dotfiles';
 
 /** Text that's UTF-8 with no NUL, as W79's route wants of a text or JSON file. */
 function isText(body: Buffer): boolean {
@@ -1031,10 +1040,13 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
         if (trusted.has(session.cwd)) break;
         return json(res, 422, untrusted(session.cwd) satisfies ResumeResult);
       case NAMES.endedCopy:
+        // A copy pitwall stopped and removed (W196), in settleCopy()'s words, with Claude Code's note as Details.
         json(res, 409, {
           ok: false,
-          error: `It was open in another Claude Code process after all, so Claude Code started a copy as ${COPY_SHORT_ID} instead. The copy is listed as a background session with no name, which you can stop and remove.`,
-          copyShortId: COPY_SHORT_ID,
+          error:
+            "Not resumed: it's open in another Claude Code process, so Claude Code started a copy, which pitwall stopped and removed, so nothing changed. Close it there, then resume it here.",
+          copyRemoved: true,
+          details: `note: session ${session.sessionId.slice(0, 8)} is open in another Claude Code process, so this started a copy as ${COPY_SHORT_ID}. The original conversation is unchanged.`,
         } satisfies ResumeResult);
         if (resumeOrder.copyReopens) {
           later(options.listDelayMs ?? 800, () => {
@@ -1117,7 +1129,12 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     const keep = () => {
       const id = randomUUID();
       uploaded.set(id, { used: false });
-      answer(201, { ok: true, attachment: { id, name: clean, type: known, size } });
+      const untrusted = name.startsWith(UNTRUSTED_REPO_UPLOAD)
+        ? { folder: UNTRUSTED_FOLDER, repo: UNTRUSTED_REPO }
+        : name.startsWith(UNTRUSTED_UPLOAD)
+          ? { folder: UNTRUSTED_FOLDER, hint: `cd ${UNTRUSTED_FOLDER} && claude` }
+          : undefined;
+      answer(201, { ok: true, attachment: { id, name: clean, type: known, size }, ...(untrusted ? { untrusted } : {}) });
     };
     if (!name.startsWith(SLOW_UPLOAD)) return keep();
     // A slow one: the page may give up first, as Remove does.
