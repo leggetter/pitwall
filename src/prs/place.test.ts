@@ -239,7 +239,7 @@ describe('placePullRequests', () => {
     expect(placed).toEqual({
       ...given,
       prs: [
-        { ...prs[0], place: { kind: 'cloned', root: WORK, key: `${WORK}/demo-app`, label: 'demo-app' } },
+        { ...prs[0], place: { kind: 'cloned', root: WORK, key: `${WORK}/demo-app`, label: 'demo-app' }, clones: [`${WORK}/demo-app`] },
         { ...prs[1], place: { kind: 'not-cloned', root: WORK } },
         { ...prs[2], place: { kind: 'unclaimed' } },
       ],
@@ -250,6 +250,18 @@ describe('placePullRequests', () => {
     });
     expect(given.prs[0]).not.toHaveProperty('place');
     expect(given).not.toHaveProperty('roots');
+  });
+
+  it('lists every clone of the PR’s own repo, any remote, for a mention’s ownership (W200)', () => {
+    const repos = [
+      clone(`${WORK}/demo-app`, WORK, 'origin=example/demo-app'),
+      clone(`${OSS}/demo-fork`, OSS, 'origin=someone/demo-app', 'upstream=example/demo-app'),
+      clone(`${WORK}/other`, WORK, 'origin=example/other'),
+    ];
+    const [placed] = placePullRequests(list([pr('example/demo-app')]), ROOTS, repos, undefined, HOME).prs;
+    expect(placed?.clones).toEqual([`${WORK}/demo-app`, `${OSS}/demo-fork`]);
+    // A PR in a repo with no clone has none.
+    expect(placePullRequests(list([pr('example/elsewhere')]), ROOTS, repos, undefined, HOME).prs[0]).not.toHaveProperty('clones');
   });
 
   it('places with no roots and no repos too: each PR unclaimed', () => {

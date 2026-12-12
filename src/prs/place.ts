@@ -168,5 +168,13 @@ export function placePullRequests(list: PullRequestList, roots: readonly string[
   if (!list.source.ok && list.source.reason === 'off') return list;
   const owners = rootOwners(roots, repos, ownersByRoot);
   const clones = cloneIndex(repos, roots);
-  return { ...list, prs: list.prs.map((pr) => ({ ...pr, place: placeOf(pr, clones, owners, home) })), roots: owners };
+  return {
+    ...list,
+    prs: list.prs.map((pr) => {
+      // Every clone of the PR's own repo, for prOwner()'s mention rule (W200): a fork's clone counts only with a remote for it.
+      const keys = (clones.get(pr.repo) ?? []).map((repo) => repo.key);
+      return { ...pr, place: placeOf(pr, clones, owners, home), ...(keys.length === 0 ? {} : { clones: keys }) };
+    }),
+    roots: owners,
+  };
 }

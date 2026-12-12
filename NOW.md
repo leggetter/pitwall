@@ -35,10 +35,11 @@ Still to do:
 
 | Item | State |
 | --- | --- |
-| W194 (a resumed job's recap and conversation read its latest transcript; a security review with W167's), W195 (Not for me on a session row its PR puts in Needs you) | Planned (Phil, 2026-11-16) |
+| W194 (a resumed job's recap and conversation read its latest transcript; a security review with W167's) | Planned (Phil, 2026-11-16) |
+| W195 (Not for me on a session row its PR puts in Needs you) | Built on `w195-w200-prs`, in review (PR into `main`) |
 | W196 (a resume that finds the session open elsewhere stops and removes the copy it caused, and says "Not resumed") | Planned (Phil, 2026-11-17) |
 | W198 ("Added folder not trusted" says how to fix it: the hint, and a startup check that the attachments folder is trusted) | Planned (Phil, 2026-11-17). The failure itself is fixed on this machine: `~/.pitwall/attachments` is trusted |
-| W200 (a mention owns a PR inside the PR's repo: no "New session for #N" row while a session in that repo works on the PR) | Planned (Phil approved fix A, 2026-11-18, via ac6ba646's investigation) |
+| W200 (a mention owns a PR inside the PR's repo: no "New session for #N" row while a session in that repo works on the PR) | Built on `w195-w200-prs` with W195, in review (PR into `main`) |
 | W205 (npm's allowScripts covers node-pty and esbuild, so `npm ci` doesn't depend on pitwall's own execute-bit fix) | Planned (Phil, 2026-11-20) |
 | W206 (the Terminal tab reconnects by itself after a dropped connection, and Ctrl+Z and a second Ctrl+C or Ctrl+D no longer detach it) | Merged on 2026-12-11 in [#414](https://github.com/leggetter/pitwall/pull/414), after a review at high with fixes |
 | W207 (a message box on a running background session's Conversation tab, sent as you; #108's part A, a spike on Claude Code 2.1.329 first) and W208 (which views you use: a local count in the diagnostics log, built with W207) | Planned (Phil, 2026-11-20): Phil uses the Terminal tab for sessions and the conversation view only for the supervisor |
@@ -96,7 +97,7 @@ Every item started on 2026-12-11 has merged, #411 to #428 (Last updated). W217 i
 6. **W218 (a lead session and its workers) is in:** pieces 1 to 3 and W226 merged; session 83f49844 is the lead on 4518 and drives Next, with builders as sub-agents or workers by the skill's rule. What the pieces left is in `PLAN.md`, W218. Next for leads: W239 (one click to make a lead from a spin-off that reports back), then the rest of W238 (no job pinned to a worktree), after Phil's call.
 7. **W179 (the supervisor keeps its conversation short)** merged in [#436](https://github.com/leggetter/pitwall/pull/436) (`PLAN.md`, W179, with its review): a new conversation over `contextLimits.supervisor` (100K by default), or half of it when Ask names a different session.
 8. **W207 (a message box on a running background session's Conversation tab, sent as you), with W208 (which views you use: a local count),** from `main` (`PLAN.md`, W207 and W208): the spike first, then Phil's call, then the build and a security review.
-9. **The other open items** (`PLAN.md`, "Open items"), one at a time: W191's two Lows (a silent or malformed `mcp_status` should run the supervisor strict), W196 (a resume's copy cleaned up), W198 (the attachments folder's trust), W194 (a resumed job's latest transcript), W195 (Not for me on a session row), W200 (a mention owns a PR inside the PR's repo), W205 (npm's allowScripts covers node-pty and esbuild), and W206 (a detached terminal attaches again when you click or type in it).
+9. **The other open items** (`PLAN.md`, "Open items"), one at a time: W191's two Lows (a silent or malformed `mcp_status` should run the supervisor strict), W196 (a resume's copy cleaned up), W198 (the attachments folder's trust), W194 (a resumed job's latest transcript), W195 (Not for me on a session row) and W200 (a mention owns a PR inside the PR's repo), in review on `w195-w200-prs`, W205 (npm's allowScripts covers node-pty and esbuild), and W206 (a detached terminal attaches again when you click or type in it).
 10. **W215 (turn Remote Control on or off for one session),** from `main` (`PLAN.md`): its checks first, and a security review at xhigh. **W216 (the supervisor on your phone)** is shaped after W218's design (Phil, 2026-11-26), then the same.
 11. **M6 (triage),** on the coordination model ("M6 - Triage" and "Considering: Peers" in `PLAN.md`), with Peers part of it, show only.
 

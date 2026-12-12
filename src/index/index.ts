@@ -587,6 +587,8 @@ async function poll(
   deps.jobs?.retain(new Set(rows.flatMap((row) => (row.shortId === undefined ? [] : [row.shortId]))));
   const kept = [...live, ...(await placeEnded(listed, resolvedRoots, options, deps, nowMs, facts))];
   deps.groups.prune();
+  // W200: the git repo each session started in, so a mention can own a PR inside the PR's repo (prOwner()).
+  for (const p of kept) if (p.group.kind === 'git') p.summary.repoKey = p.group.key;
   addWorkedIn(kept, resolvedRoots, deps);
   addSubagentsRunning(kept, deps);
   // A restart is noted only for a session in the snapshot, so one no longer listed won't come back.
