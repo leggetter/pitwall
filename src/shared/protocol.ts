@@ -187,7 +187,24 @@ export function clearAndContinuePath(sessionId: string): string {
  * `typed` is true when the prompt was typed before the failure, so the card can say the job may have
  * the prompt already; it is never set when the failure came before the prompt.
  */
-export type ClearAndContinueResult = { ok: true; sessionId: string } | { ok: false; error: string; typed?: true };
+export type ClearAndContinueResult =
+  | { ok: true; sessionId: string }
+  | { ok: true; started: NewSessionStarted }
+  | { ok: false; error: string; typed?: true };
+
+/**
+ * W238: Clear and continue on a job pinned to a worktree started a new background session in the folder the
+ * job started in, with the hand-off's prompt, instead of typing /clear (Claude Code would keep the cleared job
+ * in the worktree). The job itself is left as it was; lineage links the new session to it once listed.
+ */
+export interface NewSessionStarted {
+  /** The new job's short id, as `claude --bg` reported it. */
+  shortId: string;
+  /** Its name, as for SpawnResult. */
+  name: string;
+  /** The folder it started in, absolute: the pinned job's `cwd`, by its real path. */
+  cwd: string;
+}
 
 /**
  * Tell pitwall that a session it started carries on from another (W168): the body is { shortId }, the

@@ -16,10 +16,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { endsWithBackslash, isOwnHandoff } from '../../src/shared/handoff.js';
-import { clearAndContinuePath, continuedPath, conversationSpinOffPath, SPIN_OFF_MIGRATE_MAX, SPIN_OFF_MIGRATE_PATH, spinOffPath, spinOffSettlePath, type AutoContinueNote, type ClearAndContinueResult, type JobTasks, type SessionGroup, type SessionSummary, type SpinOff, type SpinOffCheck } from '../../src/shared/protocol.js';
+import { clearAndContinuePath, continuedPath, conversationSpinOffPath, SPIN_OFF_MIGRATE_MAX, SPIN_OFF_MIGRATE_PATH, spinOffPath, spinOffSettlePath, type AutoContinueNote, type ClearAndContinueResult, type JobTasks, type NewSessionStarted, type SessionGroup, type SessionSummary, type SpinOff, type SpinOffCheck } from '../../src/shared/protocol.js';
 import type { ApiClient } from './api.js';
 import { browserStorage, type StorageSource } from './groupState.js';
+import { plainText, shortenHome } from './format.js';
 import { activityMs } from './sessions.js';
+import { worktreePinOf } from './worktreePin.js';
 import { sessionNeedsYou, type Work } from './work.js';
 
 export const SPIN_OFFS_KEY = 'pitwall.spinOffs.v1';
@@ -360,7 +362,7 @@ export function folderDiffers(jobFolder: string | undefined, folder: string): bo
 /** Whether the proposal is `session`'s own hand-off, whatever kind of session it is. */
 export const isHandoffProposal = (session: Pick<SessionSummary, 'sessionId'>, spinOff: SpinOff): boolean => isOwnHandoff(session.sessionId, spinOff);
 
-export type ClearOutcome = { kind: 'cleared'; sessionId: string } | { kind: 'failed'; error: string };
+export type ClearOutcome = { kind: 'cleared'; sessionId: string } | { kind: 'started'; started: NewSessionStarted } | { kind: 'failed'; error: string };
 
 export const CLEAR_UNEXPECTED = "pitwall didn't answer Clear and continue as expected.";
 
@@ -369,7 +371,12 @@ export async function clearAndContinue(api: ApiClient, sessionId: string, key: s
   const result = await api.post(clearAndContinuePath(sessionId), { key });
   if (result.kind === 'unauthorized') return { kind: 'failed', error: "pitwall didn't accept the page's key. Reload the page." };
   const body = result.body as ClearAndContinueResult | undefined;
-  if (isRecord(body) && body.ok === true && typeof body.sessionId === 'string') return { kind: 'cleared', sessionId: body.sessionId };
+  if (isRecord(body) && body.ok === true && 'sessionId' in body && typeof body.sessionId === 'string') return { kind: 'cleared', sessionId: body.sessionId };
+  // W238: a job pinned to a worktree carried on in a new session where it started.
+  if (isRecord(body) && body.ok === true && 'started' in body && isRecord(body.started)) {
+    const { shortId, name, cwd } = body.started;
+    if (typeof shortId === 'string' && typeof name === 'string' && typeof cwd === 'string') return { kind: 'started', started: { shortId, name, cwd } };
+  }
   if (isRecord(body) && body.ok === false && typeof body.error === 'string') return { kind: 'failed', error: body.error };
   return { kind: 'failed', error: CLEAR_UNEXPECTED };
 }
@@ -394,6 +401,25 @@ export const SPIN_OFF_RECAP_NOTE =
   "pitwall's recap picked this prompt out of the session's last message. Check it's the hand-off before you click.";
 /** What the hand-off card's Start does, beside Clear and continue. */
 export const SPIN_OFF_HANDOFF_START_NOTE = 'Start opens New session filled in with this, to start a separate session instead. End session on the old one is yours to do.';
+// --- A job pinned to a worktree (W238) -----------------------------------------------------------------
+
+/** Clear and continue's label on a job pinned to a worktree: it starts a new session instead of clearing this one. */
+export const PINNED_CONTINUE_LABEL = 'Continue in a new session';
+
+/**
+ * What Clear and continue does for a job pinned to a worktree, on the cards and as the bar's tip, or undefined
+ * when the job isn't pinned: where the new session starts, in full, since the button has no room for a path.
+ */
+export function pinnedContinueNote(session: Pick<SessionSummary, 'worktreePin'>): string | undefined {
+  const pin = worktreePinOf(session);
+  if (pin === undefined) return undefined;
+  return `This job is pinned to worktree ${pin.name}, and a /clear would keep it there. Continue in a new session starts a new background session in ${pin.startedIn}, where the job started, with the prompt below, and links it as this job's continuation. This job is left as it is: End session… on it is yours to do.`;
+}
+
+/** Once a pinned job's hand-off has started its new session: the toast, the Conversation tab's card and the bar. */
+export const startedInFolderText = (from: string, started: NewSessionStarted): string =>
+  `Started ${plainText(started.name)} in ${plainText(shortenHome(started.cwd))}, continuing ${from}. ${from} is left as it was.`;
+
 /** The toast once a job is cleared and has its prompt. */
 export const clearedText = (name: string) => `Cleared ${name} and sent it the prompt. It carries on as the same job.`;
 

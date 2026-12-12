@@ -697,6 +697,8 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       if (proposal.kind !== 'proposal') return answer(409, { ok: false, error: proposal.problem });
       if (session.kind !== 'background' || (proposal.source !== 'recap' && !proposal.prompt.startsWith(`Continues session ${session.sessionId}.`))) return answer(409, { ok: false, error: 'Clear and continue is for a running background session. Start a new session instead.' });
       if (proposal.prompt.includes(CLEAR_TIMEOUT_MARKER)) return answer(504, { ok: false, error: 'The job didn’t list a new session id in time, so the prompt was not typed. /clear may or may not have run: check the job.' });
+      // W238: a job pinned to a worktree carries on in a new session where it started; nothing is typed.
+      if (session.worktreePin !== undefined) return answer(200, { ok: true, started: { shortId: 'ab238c01', name: 'next-item', cwd: session.worktreePin.startedIn } });
       return answer(200, { ok: true, sessionId: '00000000-0000-4000-8000-0000000168ff' });
     }
     if (route === 'continued' && method === 'POST') {

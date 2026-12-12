@@ -120,7 +120,7 @@ import { ApiContext } from '../api.js';
 import { flaggedText, flagSession, UNDO_FLAG, unflaggedText, unflagSession } from '../flags.js';
 import { dismissedToast, dismissPr, UNDO_DISMISS, undismissedToast, undismissPr } from '../prDismiss.js';
 import { dropOldMarks, snoozedToast, snoozeSession, UNDO_SNOOZE, unsnoozeSession, wokenText } from '../snooze.js';
-import { handoffLimitOf, type PullRequestRelation, type PullRequestSummary, type SessionSummary, type SpawnRequest } from '../../../src/shared/protocol.js';
+import { handoffLimitOf, type NewSessionStarted, type PullRequestRelation, type PullRequestSummary, type SessionSummary, type SpawnRequest } from '../../../src/shared/protocol.js';
 import { ContextLimitContext } from '../context.js';
 import {
   composeWork,
@@ -166,7 +166,7 @@ import { createSessionPaneWidthStore } from '../sessionPaneWidth.js';
 import { relayAlertText } from '../relay.js';
 import { serverClearingIds, setServerClearing } from '../useClearAndContinue.js';
 import { tabAttention, tabGroups, writeStoredTab } from '../rootTabs.js';
-import { AUTO_CONTINUED_TOAST_MS, autoContinuedText, autoFailedText, clearedText, leadStateOf, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs, WORKER_NOT_STARTED, workerStartKind, type WorkerCardNote } from '../spinOff.js';
+import { AUTO_CONTINUED_TOAST_MS, autoContinuedText, autoFailedText, clearedText, leadStateOf, startedInFolderText, noteContinued, openSpinOffs, spinOffCount, useDismissedSpinOffs, WORKER_NOT_STARTED, workerStartKind, type WorkerCardNote } from '../spinOff.js';
 import {
   browserNavigation,
   findGroup,
@@ -548,9 +548,9 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
     setSpinOffStart({ ...checked, ...(checked.reportsBack === true && checked.handoff !== true ? { workerKind: workerStartKind(leadStateOf(everyListedById.get(checked.sessionId)?.session)) } : {}) });
   // Clear and continue worked, from Needs you's card or the Conversation tab's: the job has its new session and
   // the prompt, so the proposal goes, as a started one does (W168, W217).
-  const clearedSpinOff = (sessionId: string, key: string, from: string) => {
+  const clearedSpinOff = (sessionId: string, key: string, from: string, started?: NewSessionStarted) => {
     dismissedSpinOffs.dismiss(sessionId, key);
-    toasts.show({ tone: 'success', key: `cleared:${sessionId}`, message: clearedText(from) });
+    toasts.show({ tone: 'success', key: `cleared:${sessionId}`, message: started === undefined ? clearedText(from) : startedInFolderText(from, started) });
   };
   const selectedGroup = findGroup(groups, selection);
   // Groups hidden from the repo list, under these roots, whether or not they're in the snapshot (W35).

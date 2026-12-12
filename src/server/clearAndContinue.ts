@@ -7,14 +7,20 @@
 //   POST clearAndContinuePath(id)   body: { key } as JSON, the proposal the card showed
 //                                   answers: ClearAndContinueResult
 //     200  { ok: true, sessionId }: the job's new session id; the prompt was typed
+//     200  { ok: true, started }: W238, the job is pinned to a worktree, so nothing was typed into it and a
+//          new background session started in the folder it started in, with the prompt (startInStartFolder());
+//          the hand-off is settled as started under that session's name, and the old job is left running
 //     400, 404, 503  from resolveSession(); 400 also when the body isn't { key }
 //     409  it isn't a hand-off from a running background job now, the text isn't one pitwall types,
-//          or the job changed under it (it vanished, started working, or stopped listing a worker)
+//          or the job changed under it (it vanished, started working, or stopped listing a worker); for
+//          W238 also: the hand-off already started a new session, the job's worktree pin isn't the one the
+//          card was drawn from (either way), or the folder it started in fails spawn's checks
 //     413, 415  as the spin-off check's
-//     429  another Clear and continue is running
+//     429  another Clear and continue is running, or (W238) spawn's limit
 //     502  claude couldn't be run, or `claude agents --json` failed
 //     504  the PTY wasn't ready, or the job didn't list a new session id in time. The prompt was
-//          not typed; `/clear` may have run
+//          not typed; `/clear` may have run. For W238, `claude --bg` timed out; a 502 or 504 after which
+//          the new session may have started settles the hand-off as started all the same
 //   POST continuedPath(id)          body: { shortId }   answers: ContinuedResult
 //     the page tells pitwall which session it just started from a hand-off card's Start, so the lineage
 //     log gets a `continue` line (LineageStore.expectContinue()). Only a short id this pitwall started
@@ -63,7 +69,7 @@ import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { AgentRow, AgentsSource } from '../index/agents.js';
 import { isRecord } from '../index/guards.js';
-import { readJobClearState, type JobClearState } from '../index/jobs.js';
+import { readJobClearState, type JobClearState, type JobWorktree } from '../index/jobs.js';
 import { isAgentViewTitle, isWorkingTitle } from '../shared/agentView.js';
 import { clearVerdict, isOwnHandoff, listingWaitsOnReply, typedPromptProblem } from '../shared/handoff.js';
 import {
@@ -72,14 +78,17 @@ import {
   type ClearAndContinueResult,
   type ContinuedResult,
   type IndexSnapshot,
+  type NewSessionStarted,
   type SessionSummary,
   type SpinOff,
+  type WorktreePin,
 } from '../shared/protocol.js';
 import { childEnvironment } from './command.js';
-import { LOOKUP_ERRORS } from './actions.js';
+import { LOOKUP_ERRORS, validateSpawnRequest, type SpawnRunner } from './actions.js';
 import type { LineageStore } from './lineage.js';
 import type { PtyProcess, PtySpawner } from './pty.js';
 import type { RecentSpawns } from './recentSpawns.js';
+import type { SpinOffStore } from './spinOffs.js';
 import { resolveSession } from './sessions.js';
 
 /** Waits and limits, in milliseconds. The defaults are spike 014's measurements, with room. */
@@ -167,8 +176,46 @@ export interface ClearJob {
 }
 
 export type ClearOutcome =
-  | { ok: true; sessionId: string }
+  | { ok: true; sessionId: string; started?: undefined }
+  /** W238: the job is pinned to a worktree, so a new session started in the folder it started in; nothing was typed. */
+  | { ok: true; started: NewSessionStarted; sessionId?: undefined }
   | { ok: false; status: 409 | 429 | 502 | 504; error: string; typed?: true };
+
+/**
+ * What startInFolder() answers: the session it started, or why not, and whether a session may have started
+ * all the same. Nothing is typed into the job either way.
+ */
+export type StartInFolderOutcome = { ok: true; started: NewSessionStarted } | { ok: false; status: 409 | 429 | 502 | 504; error: string; mayHaveStarted?: true };
+
+/** How a run may end (W238). */
+export interface RunOptions {
+  /**
+   * Present only for a person's click: a job pinned to a worktree then carries on in a new session in the
+   * folder it started in, and this is told the session, inside the run's hold, before the next run can
+   * start. Without it a pinned job is refused (the automatic continue, W217, passes none). Told `undefined`
+   * when the start failed in a way that may still have started a session (a `claude --bg` timeout, a
+   * signal, no id reported: the security review's L2), so the hand-off is settled and not started twice.
+   */
+  newSession?: (started: NewSessionStarted | undefined) => void;
+  /**
+   * The pin the card was drawn from (the snapshot's `worktreePin`, `null` for none), for a click: the card
+   * says which of the two a click does, so a job whose pin differs now, either way, is refused with nothing
+   * done (the security review's L1, as W218's `leadName` check). Undefined skips the check.
+   */
+  expectPin?: WorktreePin | null;
+}
+
+/** Said when the job's pin isn't the one the card showed (the security review's L1). */
+export const PIN_CHANGED = 'The job’s worktree changed since the card was drawn. Look again before continuing.';
+
+/** Whether two pins are the same: both none, or the same worktree and start folder. */
+function samePin(a: JobWorktree | WorktreePin | null | undefined, b: JobWorktree | WorktreePin | null | undefined): boolean {
+  if (a === undefined || a === null || b === undefined || b === null) return (a ?? null) === (b ?? null);
+  return a.path === b.path && a.startedIn === b.startedIn;
+}
+
+/** Said when a pinned job's continue has no click behind it. */
+export const PINNED_NO_CLICK = 'This job is pinned to a worktree, so pitwall carries it on only in a new session, and only on your click. Nothing was typed.';
 
 export interface ClearAndContinueOptions {
   spawnPty: PtySpawner;
@@ -186,13 +233,19 @@ export interface ClearAndContinueOptions {
    */
   jobState?: (shortId: string, sessionId: string) => Promise<JobClearState>;
   timings?: Partial<ClearTimings>;
+  /**
+   * W238: starts a new background session in `startedIn`, the folder a job pinned to a worktree started in,
+   * with `prompt`, under spawn's checks and limits (src/server/server.ts gives it the spawn runner). Without
+   * it, a pinned job is refused.
+   */
+  startInFolder?: (job: ClearJob, startedIn: string, prompt: string) => Promise<StartInFolderOutcome>;
   /** Tests pass a fake clock and sleep. Defaults: Date.now and setTimeout. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
 
 export interface ClearAndContinue {
-  run(job: ClearJob, prompt: string): Promise<ClearOutcome>;
+  run(job: ClearJob, prompt: string, how?: RunOptions): Promise<ClearOutcome>;
   /** Server shutdown: a run in flight types nothing further and kills its PTY; later runs are refused. */
   close(): Promise<void>;
 }
@@ -270,8 +323,9 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
    * (W254), and either way no task running or queued (W232) but Monitors once the turn has ended (W262). A missing or unknown state, a turn, a dialog,
    * a task, a file that can't be read and a failed job all refuse.
    */
-  const notTypeable = async (row: AgentRow, shortId: string, sessionId: string): Promise<{ why: string; turn: boolean } | undefined> => {
-    const read = await jobState(shortId, sessionId).catch((): JobClearState => ({ replyWait: 'unknown', inFlight: 'unknown' }));
+  const readState = (shortId: string, sessionId: string): Promise<JobClearState> =>
+    jobState(shortId, sessionId).catch((): JobClearState => ({ replyWait: 'unknown', inFlight: 'unknown' }));
+  const notTypeable = (row: AgentRow, read: JobClearState): { why: string; turn: boolean } | undefined => {
     const verdict = clearVerdict({ state: row.state, status: row.status, waitingFor: row.waitingFor, ...read });
     const no = (why: string, turn = false) => ({ why, turn });
     switch (verdict) {
@@ -297,7 +351,7 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
    * with this short id, the expected session id, a worker, and notTypeable() says nothing against it.
    * `stage` says in the error what has gone in so far.
    */
-  const idleRow = async (job: ClearJob, sessionId: string, stage: Stage): Promise<{ row: AgentRow } | { outcome: ClearOutcome }> => {
+  const idleRow = async (job: ClearJob, sessionId: string, stage: Stage): Promise<{ row: AgentRow; worktree?: JobWorktree } | { outcome: ClearOutcome }> => {
     const read = await readRow(job);
     const refuse = (why: string): { outcome: ClearOutcome } => ({ outcome: refusal(stage, why) });
     if ('error' in read) return { outcome: refusal(stage, read.error, 502) };
@@ -305,12 +359,13 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
     const row = read.row;
     if (row.sessionId !== sessionId) return refuse(stage.before ? 'That job has moved on to another session since the card was drawn. Read its new state first.' : 'The job’s session id isn’t the one pitwall expected.');
     if (row.pid === undefined) return refuse('The job has no running process, and attaching to it would restart it.');
-    const no = await notTypeable(row, job.shortId, sessionId);
+    const state = await readState(job.shortId, sessionId);
+    const no = notTypeable(row, state);
     if (no !== undefined) return refuse(`${no.why} so pitwall stopped before the next keystroke.${no.turn && stage.afterEmpty ? ` ${INTERRUPTED}` : ''}`);
-    return { row };
+    return state.worktree === undefined ? { row } : { row, worktree: state.worktree };
   };
 
-  const run = async (job: ClearJob, prompt: string): Promise<ClearOutcome> => {
+  const run = async (job: ClearJob, prompt: string, how: RunOptions = {}): Promise<ClearOutcome> => {
     const problem = typedPromptProblem(prompt);
     if (problem !== undefined) return fail(409, problem);
     if (!SAFE_SHORT_ID.test(job.shortId)) return fail(409, 'This session has no id that claude attach can use.');
@@ -325,6 +380,26 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
       const first = await idleRow(job, job.sessionId, START);
       if ('outcome' in first) return first.outcome;
       const before = first.row;
+
+      // The security review's L1: the click is for what the card showed, pinned or not, so a pin that differs
+      // now, either way, stops here before anything is started or typed.
+      if (how.expectPin !== undefined && !samePin(first.worktree, how.expectPin)) return fail(409, `${PIN_CHANGED} ${NOTHING_TYPED}`);
+
+      // W238: a job pinned to a worktree would stay there after /clear, so on a click it carries on in a new
+      // session in the folder it started in, from this same read of its state.json, never the page's word.
+      // Inside the one-at-a-time hold, so two clicks can't start two sessions.
+      if (first.worktree !== undefined) {
+        if (how.newSession === undefined || options.startInFolder === undefined) return fail(409, PINNED_NO_CLICK);
+        const started = await options.startInFolder(job, first.worktree.startedIn, prompt);
+        if (!started.ok) {
+          // A session may have started (the security review's L2): settled anyway, so a second click can't
+          // start a duplicate. The card's Start new session… is still there if nothing did.
+          if (started.mayHaveStarted === true) how.newSession(undefined);
+          return fail(started.status, `${started.error} ${NOTHING_TYPED}${started.mayHaveStarted === true ? ' pitwall won’t start it again from this card.' : ''}`);
+        }
+        how.newSession(started.started);
+        return { ok: true, started: started.started };
+      }
 
       // 2. The server's own PTY, for this job only.
       let lastData = now();
@@ -459,7 +534,7 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
         }
         misses = 0;
         // Taken only when typeable too: a new id on a job that is working or at a dialog is read again, not typed into.
-        if (next.row.sessionId !== job.sessionId && next.row.pid !== undefined && (await notTypeable(next.row, job.shortId, next.row.sessionId)) === undefined) after = next.row;
+        if (next.row.sessionId !== job.sessionId && next.row.pid !== undefined && notTypeable(next.row, await readState(job.shortId, next.row.sessionId)) === undefined) after = next.row;
       }
 
       // 7. The prompt, bracketed, then Enter.
@@ -504,8 +579,8 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
   };
 
   return {
-    run: (job, prompt) => {
-      const promise = run(job, prompt);
+    run: (job, prompt, how) => {
+      const promise = run(job, prompt, how);
       current = promise;
       return promise;
     },
@@ -515,6 +590,31 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
       killNow?.();
       await current?.catch(() => undefined);
     },
+  };
+}
+
+// --- A pinned job's continue (W238) ------------------------------------------------------------------
+
+/**
+ * The runner's startInFolder() for the server: a new background session in `startedIn` with the hand-off's
+ * prompt, through spawn's own checks (validateSpawnRequest(): the folder must still be a directory under a
+ * root, by its real path, with no control or bidi character; the prompt's rules) and spawn's runner, so its
+ * limits, the defaults for sessions' model and effort (W119) and the plugin dir (W197) are a New session's.
+ * No name, so Claude Code names it: the old job keeps running under its own.
+ */
+export function startInStartFolder(deps: { spawner: Pick<SpawnRunner, 'start'>; roots: () => readonly string[] | undefined }): NonNullable<ClearAndContinueOptions['startInFolder']> {
+  return async (_job, startedIn, prompt) => {
+    const roots = deps.roots();
+    if (roots === undefined) return { ok: false, status: 409, error: 'pitwall hasn’t read its roots yet.' };
+    const valid = await validateSpawnRequest({ cwd: startedIn, prompt }, roots);
+    if (!valid.ok) return { ok: false, status: 409, error: `pitwall won’t start a session where this job started: ${valid.error}` };
+    const outcome = await deps.spawner.start(valid.spawn);
+    const result = outcome.result;
+    if (!result.ok) {
+      const status = outcome.status === 429 || outcome.status === 502 || outcome.status === 504 ? outcome.status : 409;
+      return { ok: false, status, error: result.error, ...(outcome.mayHaveStarted === true ? { mayHaveStarted: true as const } : {}) };
+    }
+    return { ok: true, started: { shortId: result.shortId, name: result.name, cwd: valid.spawn.cwd } };
   };
 }
 
@@ -544,6 +644,11 @@ export interface ClearRouteSources {
   recapHandoff?: (session: SessionSummary) => SpinOff | undefined;
   /** Told the session id of each click that passes the checks (W217 option A: a click resets the count in a row). */
   onClick?: (sessionId: string) => void;
+  /**
+   * W238: the settled hand-offs. A pinned job's continue settles its hand-off as started, with the new
+   * session's name, so the card says so and a second click is refused rather than starting a second session.
+   */
+  spinOffs?: Pick<SpinOffStore, 'settle' | 'isStarted'>;
 }
 
 /** Why checkClearable() refused, as a fixed word for the diagnostics log (W217 option A). */
@@ -617,9 +722,28 @@ export function registerClearAndContinue(app: Hono, sources: ClearRouteSources):
     const { session } = lookup;
     const checked = checkClearable(session, key, sources.recapHandoff);
     if (!checked.ok) return clearAnswer(c, { ok: false, error: checked.error }, 409);
+    // W238: a pinned job's hand-off already carried on in a new session is never started twice. Checked in the
+    // same tick as run() takes its hold, and settled inside that hold, so no second click gets between.
+    if (sources.spinOffs?.isStarted(session.sessionId, key) === true || session.spinOff?.settled?.how === 'started') {
+      return clearAnswer(c, { ok: false, error: 'That hand-off has already been started as a new session.' }, 409);
+    }
     // A person's click: the thread's count of automatic continues in a row starts again (W217 option A).
     sources.onClick?.(session.sessionId);
-    const outcome = await sources.runner.run(checked.job, checked.prompt);
+    const outcome = await sources.runner.run(checked.job, checked.prompt, {
+      // The security review's L1: the pin the card was drawn from, from the resolved snapshot, never the body.
+      expectPin: session.worktreePin ?? null,
+      // W238: a pinned job carried on in a new session in the folder it started in. The new job continues this
+      // session in lineage once a listing names it, as a hand-off card's Start does (continuedPath()). With no
+      // session (a start that may have worked, L2), settled as started with no name, and nothing to link.
+      newSession: (started) => {
+        sources.spinOffs?.settle(session.sessionId, key, 'started', started === undefined ? undefined : { name: started.name });
+        if (started === undefined) return;
+        if (sources.lineage?.expectContinue(started.shortId, session.sessionId) !== true) {
+          console.warn(`pitwall: couldn't note ${started.shortId} as continuing ${session.sessionId}.`);
+        }
+      },
+    });
+    if (outcome.ok && outcome.started !== undefined) return clearAnswer(c, { ok: true, started: outcome.started }, 200);
     if (outcome.ok) return clearAnswer(c, { ok: true, sessionId: outcome.sessionId }, 200);
     return clearAnswer(c, { ok: false, error: outcome.error, ...(outcome.typed === true ? { typed: true as const } : {}) }, outcome.status);
   });

@@ -169,6 +169,18 @@ describe('the automatic Clear and continue (W217 option A)', () => {
     expect(t.runs).toHaveLength(1);
   });
 
+  // W238: a job pinned to a worktree carries on only in a new session, and only on a click.
+  it('never continues a job pinned to a worktree, and logs it once as pinned', async () => {
+    const t = setup({ mode: 'auto' });
+    await t.show(session(A, { worktreePin: { path: '/tmp/repo/.claude/worktrees/x', startedIn: '/tmp' } }));
+    // The security review's L3: no countdown is ever shown for it, since none would fire.
+    expect(t.trigger.decorate(t.snapshot()).groups[0]!.sessions[0]!.autoContinue).toBeUndefined();
+    await t.wait(DELAY);
+    await t.wait(5000);
+    expect(t.runs).toHaveLength(0);
+    expect(t.log).toEqual([{ sessionId: A, key: KEY, outcome: 'skipped', reason: 'pinned' }]);
+  });
+
   // W262: the index's verdict for a job whose turn ended with only a Monitor running is ok, and the automatic
   // continue goes on it as on any idle job; a Monitor beside another task still waits.
   it('goes on a job listed done and busy with only a Monitor running, and waits on one with another task too (W262)', async () => {

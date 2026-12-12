@@ -15,12 +15,12 @@
 
 import { useContext, useId, useState } from 'react';
 import { visibleParts, visibleString } from '../../../src/shared/hiddenText.js';
-import type { SpinOff, SpinOffSettled } from '../../../src/shared/protocol.js';
+import type { NewSessionStarted, SpinOff, SpinOffSettled } from '../../../src/shared/protocol.js';
 import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import { SPIN_OFF_BLOCK_CLASS } from '../spinOffBlock.js';
 import { endsWithBackslash } from '../../../src/shared/handoff.js';
-import { checkSpinOff, clearedText, offersLeadAndStart, workerCardNote, clearFailedNote, clearWaitNote, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
+import { checkSpinOff, clearedText, PINNED_CONTINUE_LABEL, pinnedContinueNote, startedInFolderText, offersLeadAndStart, workerCardNote, clearFailedNote, clearWaitNote, continuationTitle, folderDiffers, handoffTitle, isHandoffProposal, SPIN_OFF_CLEAR_NOTE, SPIN_OFF_FOLDER_NOTE, SPIN_OFF_HANDOFF_START_NOTE, SPIN_OFF_NOTE, spinOffTitle } from '../spinOff.js';
 import { typedPromptNotes } from '../supervisor.js';
 import type { SessionSummary } from '../../../src/shared/protocol.js';
 import { Alert } from './Alert.js';
@@ -28,12 +28,12 @@ import { ExactText, hiddenNote, lengthNote } from './ApprovalCards.js';
 import { Button } from './Button.js';
 import { ScrollBox, useOverflowing } from './ScrollBox.js';
 import { LeadAndStartButton, useLeadAndStart, WorkerCardNote, type CheckedSpinOff } from './SpinOffCards.js';
-import { useClearAndContinue } from '../useClearAndContinue.js';
+import { useClearAndContinue, type OnCleared } from '../useClearAndContinue.js';
 import '../supervisor.css';
 import './SpinOffCards.css';
 
 export interface SpinOffBlockCardProps {
-  session: Pick<SessionSummary, 'sessionId' | 'name'>;
+  session: Pick<SessionSummary, 'sessionId' | 'name' | 'worktreePin'>;
   /** Whether the session is a lead you set, or a worker, for the card's "Worker: reports to…" note (W218 piece 3). */
   trustedLead?: boolean | undefined;
   isWorker?: boolean | undefined;
@@ -53,7 +53,7 @@ export interface SpinOffBlockCardProps {
   onStart: (checked: CheckedSpinOff) => void;
   onOpenSession?: ((sessionId: string) => void) | undefined;
   /** Clear and continue worked: the job has its new session and the prompt. */
-  onCleared?: ((sessionId: string, key: string, from: string) => void) | undefined;
+  onCleared?: OnCleared | undefined;
 }
 
 export function SpinOffBlockCard({ session, spinOff, settled, current, continuable, clearWait, clearKeeps: keepsNote, jobFolder, trustedLead, isWorker, unconfirmedLead, onStart, onOpenSession, onCleared }: SpinOffBlockCardProps) {
@@ -63,6 +63,8 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
   // Clear and continue's one path, shared with Needs you's card and the Terminal tab's bar (W217).
   const { clearing, run: runClear } = useClearAndContinue(onCleared);
   const [cleared, setCleared] = useState(false);
+  // W238: the new session a pinned job's hand-off started in, once it has.
+  const [startedIn, setStartedIn] = useState<NewSessionStarted>();
   const [error, setError] = useState<string>();
   const [box, setBox] = useState<HTMLElement | null>(null);
   const overflowing = useOverflowing(box);
@@ -72,7 +74,9 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
   // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
   const waitShown = clearWait !== undefined && !clearing;
   // W262: on, with only Monitors running, which keep running after the /clear.
-  const clearKeeps = canClear && clearWait === undefined ? keepsNote : undefined;
+  // W238: a job pinned to a worktree carries on in a new session where it started, not by /clear in this one.
+  const pinnedNote = canClear ? pinnedContinueNote(session) : undefined;
+  const clearKeeps = canClear && clearWait === undefined && pinnedNote === undefined ? keepsNote : undefined;
   const parts = visibleParts(spinOff.prompt);
   const notes = [overflowing ? lengthNote(spinOff.prompt) : undefined, hiddenNote(parts), ...typedPromptNotes(spinOff.prompt)].filter((note) => note !== undefined);
 
@@ -103,16 +107,19 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
     const outcome = await runClear(session.sessionId, spinOff.key, from);
     if (outcome?.kind === 'failed') setError(clearFailedNote(outcome.error));
     else if (outcome?.kind === 'cleared') setCleared(true);
+    else if (outcome?.kind === 'started') setStartedIn(outcome.started);
   };
 
   const startedName = settled?.how === 'started' ? (settled.name === undefined ? 'a new session' : plainText(settled.name)) : undefined;
   return (
     <div className={`approval-card spin-off-card ${SPIN_OFF_BLOCK_CLASS}`} role="group" aria-labelledby={ids.heading} aria-busy={busy || clearing || lead.running || undefined} data-key={spinOff.key}>
       <h4 className="approval-title" id={ids.heading}>
-        <bdi>{canClear ? continuationTitle(from) : handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
+        <bdi>{canClear && pinnedNote === undefined ? continuationTitle(from) : handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
       </h4>
-      <p className="approval-note">{canClear ? SPIN_OFF_CLEAR_NOTE : handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE}</p>
-      {canClear && folderDiffers(jobFolder, spinOff.folder) && (
+      <p className="approval-note" {...(pinnedNote === undefined ? {} : { 'data-pinned-note': '' })}>
+        {pinnedNote ?? (canClear ? SPIN_OFF_CLEAR_NOTE : handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE)}
+      </p>
+      {canClear && pinnedNote === undefined && folderDiffers(jobFolder, spinOff.folder) && (
         <p className="approval-note" data-folder-note>
           {SPIN_OFF_FOLDER_NOTE} It runs in <bdi className="approval-folder">{visibleString(jobFolder ?? '')}</bdi>.
         </p>
@@ -157,7 +164,11 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
       )}
       {settled?.how === 'dismissed' && <p className="approval-note spin-off-block-settled">Dismissed from Needs you. You can still start it here.</p>}
       <div className="approval-actions">
-        {cleared ? (
+        {startedIn !== undefined ? (
+          <p className="approval-note spin-off-block-settled" role="status" data-started-in="">
+            {startedInFolderText(from, startedIn)}
+          </p>
+        ) : cleared ? (
           <p className="approval-note spin-off-block-settled" role="status">
             {clearedText(from)}
           </p>
@@ -175,8 +186,17 @@ export function SpinOffBlockCard({ session, spinOff, settled, current, continuab
         ) : (
           <>
             {canClear && (
-              <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy || waitShown} aria-describedby={waitShown ? ids.wait : undefined} onClick={() => void clear()}>
-                Clear and continue
+              <Button
+                variant="primary"
+                size="sm"
+                icon={pinnedNote === undefined ? 'restart' : 'add'}
+                busy={clearing}
+                busyLabel={pinnedNote === undefined ? 'Clearing…' : 'Starting…'}
+                disabled={busy || waitShown}
+                aria-describedby={waitShown ? ids.wait : undefined}
+                onClick={() => void clear()}
+              >
+                {pinnedNote === undefined ? 'Clear and continue' : PINNED_CONTINUE_LABEL}
               </Button>
             )}
             {offersLead && offersLeadAndStart(leadKind) && <LeadAndStartButton kind={leadKind} running={lead.running} disabled={busy || clearing} onClick={() => void lead.run(check)} />}

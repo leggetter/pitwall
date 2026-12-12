@@ -45,6 +45,12 @@ describe('the worktree a job is pinned to', () => {
     expect(jobWorktreeOf({ cwd: START, worktreePath: `/${'a'.repeat(PATH_MAX)}` })).toBeUndefined();
     expect(jobWorktreeOf({ cwd: START, worktreePath: `/${'a'.repeat(PATH_MAX - 1)}` })).toEqual({ path: `/${'a'.repeat(PATH_MAX - 1)}`, startedIn: START });
   });
+  // The security review's L1: worktreePinOf() on the page drops a path with no last folder name, so the server does too.
+  it('takes nothing when the worktree has no last folder name, as the page would name none', () => {
+    expect(jobWorktreeOf({ cwd: START, worktreePath: '/' })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: '//' })).toBeUndefined();
+    expect(jobWorktreeOf({ cwd: START, worktreePath: `${TREE}/` })).toEqual({ path: `${TREE}/`, startedIn: START });
+  });
 });
 
 // W254, spike 025: the shapes Claude Code 2.1.345 wrote for a turn that ended asking a question, a

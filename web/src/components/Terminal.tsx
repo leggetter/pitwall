@@ -69,7 +69,7 @@ import { FileLinksContext } from './FileLinks.js';
 import { InlineConfirm } from './InlineConfirm.js';
 import { KeyCaps, modEnter, usesCommandKey } from './KeyCaps.js';
 import { Tooltip } from './Tooltip.js';
-import { AUTO_ASK_LABEL, AUTO_ASK_TIP, autoBarText, CLEAR_RESUME_LABEL, CLEAR_RESUME_TIP, CLEARED_BAR_TEXT, clearResumeWaitNote, HANDED_OFF_LABEL } from '../spinOff.js';
+import { AUTO_ASK_LABEL, AUTO_ASK_TIP, autoBarText, CLEAR_RESUME_LABEL, CLEAR_RESUME_TIP, CLEARED_BAR_TEXT, clearResumeWaitNote, HANDED_OFF_LABEL, PINNED_CONTINUE_LABEL, startedInFolderText } from '../spinOff.js';
 import { isSessionClearing, useClearAndContinue, type OnCleared } from '../useClearAndContinue.js';
 import './Terminal.css';
 
@@ -298,13 +298,16 @@ export interface TerminalHandoff {
   wait?: string | undefined;
   /** While it's on: that the job's Monitors keep running after the /clear (W262, clearKeepsNote()). */
   keeps?: string | undefined;
+  /** W238: the job is pinned to a worktree, so the button starts a new session where it started; what it does (pinnedContinueNote()). */
+  pinned?: string | undefined;
   onCleared: OnCleared;
   /** An `auto` thread's wait (W217 option A, the review's L1): when it continues, and the switch to Ask that stops it. */
   auto?: { at: string; onAsk: () => void } | undefined;
 }
 
 /** Clear context and resume's tooltip on the bar: the cards' text, and where its shortcut works (isClearKey()). */
-export const CLEAR_RESUME_BAR_TIP = `${CLEAR_RESUME_TIP} The shortcut works from the Terminal tab or this bar (F6 leaves the screen), not in the screen.`;
+const CLEAR_SHORTCUT_TIP = 'The shortcut works from the Terminal tab or this bar (F6 leaves the screen), not in the screen.';
+export const CLEAR_RESUME_BAR_TIP = `${CLEAR_RESUME_TIP} ${CLEAR_SHORTCUT_TIP}`;
 
 export interface SessionTerminalProps {
   sessionId: string;
@@ -349,6 +352,8 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
   const { clearing, run: runClear } = useClearAndContinue(handoff?.onCleared);
   const [clearError, setClearError] = useState<{ key: string; text: string }>();
   const [clearedKey, setClearedKey] = useState<string>();
+  // W238: what the bar says once a pinned job carried on in a new session, instead of "Cleared and sent the prompt".
+  const [startedText, setStartedText] = useState<string>();
   const handoffKey = handoff?.key;
   // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
   const handoffWaitShown = handoff?.wait !== undefined && !clearing;
@@ -360,9 +365,10 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
     setClearError(undefined);
     const outcome = await runClear(sessionId, key, handoff.from);
     if (outcome?.kind === 'failed') setClearError({ key, text: outcome.error });
-    else if (outcome?.kind === 'cleared') {
+    else if (outcome?.kind === 'cleared' || outcome?.kind === 'started') {
       const active = document.activeElement;
       refocusAfterClear.current = active !== null && active.closest('[data-clear-resume]') !== null;
+      setStartedText(outcome.kind === 'started' ? startedInFolderText(handoff.from, outcome.started) : undefined);
       setClearedKey(key);
     }
   };
@@ -781,23 +787,23 @@ export function SessionTerminal({ sessionId, env, onClose, onLeave, onStatus, on
               )}
               {clearedKey === handoff.key ? (
                 <span className="attach-handoff-label" role="status" data-handoff-cleared="">
-                  {CLEARED_BAR_TEXT}
+                  {startedText ?? CLEARED_BAR_TEXT}
                 </span>
               ) : (
-                <Tooltip content={CLEAR_RESUME_BAR_TIP} keys={modEnter()}>
+                <Tooltip content={handoff.pinned === undefined ? CLEAR_RESUME_BAR_TIP : `${handoff.pinned} ${CLEAR_SHORTCUT_TIP}`} keys={modEnter()}>
                   <Button
                     variant="primary"
                     size="sm"
                     icon="restart"
                     busy={clearing}
-                    busyLabel="Clearing…"
+                    busyLabel={handoff.pinned === undefined ? 'Clearing…' : 'Starting…'}
                     disabled={handoffWaitShown}
                     aria-describedby={handoffWaitShown ? handoffWaitId : undefined}
                     aria-keyshortcuts={usesCommandKey() ? 'Meta+Enter' : 'Control+Enter'}
                     data-clear-resume=""
                     onClick={() => void clearResume()}
                   >
-                    {CLEAR_RESUME_LABEL}
+                    {handoff.pinned === undefined ? CLEAR_RESUME_LABEL : PINNED_CONTINUE_LABEL}
                   </Button>
                 </Tooltip>
               )}

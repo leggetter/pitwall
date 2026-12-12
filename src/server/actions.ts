@@ -745,6 +745,11 @@ export interface SpawnOutcome {
   status: 201 | 400 | 422 | 429 | 502 | 504;
   result: SpawnResult;
   retryAfterSeconds?: number;
+  /**
+   * A failure after which a session may still have started: `claude --bg` timed out, was killed by a signal,
+   * or exited 0 without reporting an id. W238's pinned continue settles its hand-off on it (security review's L2).
+   */
+  mayHaveStarted?: true;
 }
 
 /**
@@ -836,11 +841,11 @@ export function createSpawnRunner(options: Omit<ActionOptions, 'spawner'> = {}):
 
       if (result.kind === 'failed') {
         if (result.reason === 'timeout') {
-          return { status: 504, result: { ok: false, error: `claude --bg ${result.message}. The session may still appear in the list.` } };
+          return { status: 504, result: { ok: false, error: `claude --bg ${result.message}. The session may still appear in the list.` }, mayHaveStarted: true };
         }
         // Killed by a signal, it may have started a session first.
         if (result.reason !== 'signal') settled = 'released';
-        return { status: 502, result: { ok: false, error: `Couldn't run claude: ${result.message}.` } };
+        return { status: 502, result: { ok: false, error: `Couldn't run claude: ${result.message}.` }, ...(result.reason === 'signal' ? { mayHaveStarted: true as const } : {}) };
       }
       if (result.code !== 0) {
         settled = 'released';
@@ -859,7 +864,7 @@ export function createSpawnRunner(options: Omit<ActionOptions, 'spawner'> = {}):
       const started = parseBackgrounded(result.stdout);
       if (!started) {
         const line = firstLine(result.stdout);
-        return { status: 502, result: { ok: false, error: `Claude Code didn't report the new session's id${line ? `: ${line}` : '.'} It may still appear in the list.` } };
+        return { status: 502, result: { ok: false, error: `Claude Code didn't report the new session's id${line ? `: ${line}` : '.'} It may still appear in the list.` }, mayHaveStarted: true };
       }
       options.spawned?.add(started.shortId);
       options.started?.add(started.shortId);

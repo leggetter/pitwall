@@ -143,7 +143,7 @@ import { SessionLaunches } from './sessionLaunches.js';
 import { registerSpinOffs } from './spinOffRoutes.js';
 import { createSpinOffView, registerSpinOffSettle, SpinOffStore } from './spinOffs.js';
 import { AutoContinue, type AutoContinueOptions, createAutoContinueView } from './autoContinue.js';
-import { createClearAndContinue, type ClearTimings, registerClearAndContinue } from './clearAndContinue.js';
+import { createClearAndContinue, type ClearTimings, registerClearAndContinue, startInStartFolder } from './clearAndContinue.js';
 import {
   bearerToken,
   identifyCredential,
@@ -498,6 +498,8 @@ export async function startServerWithInternals(
     ...(internals.attach?.env === undefined ? {} : { env: internals.attach.env }),
     agents: internals.attach?.agents ?? createAgentsSource({ timeoutMs: REREAD_TIMEOUT_MS }),
     lineage,
+    // W238: a job pinned to a worktree carries on in a new session where it started, with spawn's checks and limits.
+    startInFolder: startInStartFolder({ spawner, roots: () => snapshots.latest()?.roots }),
     ...(internals.clearTimings === undefined ? {} : { timings: internals.clearTimings }),
   });
   // The automatic Clear and continue (W217 option A): on the server, so it works with no page open. It
@@ -558,7 +560,7 @@ export async function startServerWithInternals(
     registerLeads(app, { snapshots, store: leads, spawned, live: liveNames });
     registerSpinOffs(app, { snapshots, conversation: (id, before) => indexer.conversation(id, before), reads });
     registerSpinOffSettle(app, { snapshots, store: spinOffs });
-    registerClearAndContinue(app, { snapshots, runner: clearAndContinue, spawned, lineage, onClick: (id) => autoContinue.clicked(id), ...(recaps === undefined ? {} : { recapHandoff: (session) => recaps.handoffOf(session) }) });
+    registerClearAndContinue(app, { snapshots, runner: clearAndContinue, spawned, lineage, spinOffs, onClick: (id) => autoContinue.clicked(id), ...(recaps === undefined ? {} : { recapHandoff: (session) => recaps.handoffOf(session) }) });
     registerSupervisor(app, supervisor, supervisorActions);
     registerMcp(app, mcp);
     registerUsage(app, options.usage);

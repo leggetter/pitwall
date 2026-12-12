@@ -30,6 +30,8 @@ import {
   handoffTitle,
   isHandoffProposal,
   SPIN_OFF_CLEAR_NOTE,
+  PINNED_CONTINUE_LABEL,
+  pinnedContinueNote,
   SPIN_OFF_FOLDER_NOTE,
   SPIN_OFF_HANDOFF_START_NOTE,
   SPIN_OFF_RECAP_NOTE,
@@ -52,7 +54,7 @@ import { Button } from './Button.js';
 import { SessionConfirm, useSessionActions } from './SessionActions.js';
 import { ScrollBox, useOverflowing } from './ScrollBox.js';
 import { Timestamp } from './Timestamp.js';
-import { useClearAndContinue } from '../useClearAndContinue.js';
+import { useClearAndContinue, type OnCleared } from '../useClearAndContinue.js';
 import '../supervisor.css';
 import './SpinOffCards.css';
 
@@ -173,7 +175,7 @@ export interface SpinOffCardsProps {
   onDismiss: (sessionId: string, key: string) => void;
   onOpen?: ((sessionId: string) => void) | undefined;
   /** Clear and continue worked (W168): the job has its new session and the prompt. */
-  onCleared?: ((sessionId: string, key: string, from: string) => void) | undefined;
+  onCleared?: OnCleared | undefined;
 }
 
 export const SPIN_OFFS_LABEL = 'Proposed sessions';
@@ -247,7 +249,9 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
   // Not while a click is clearing it: the job's own /clear changes its state, and the reason would flash up (W232's review).
   const waitShown = clearWait !== undefined && !clearing;
   // W262: on, with only Monitors running, which keep running after the /clear.
-  const clearKeeps = canClear && clearWait === undefined ? clearKeepsNote(session) : undefined;
+  // W238: a job pinned to a worktree carries on in a new session where it started, not by /clear in this one.
+  const pinnedNote = canClear ? pinnedContinueNote(session) : undefined;
+  const clearKeeps = canClear && clearWait === undefined && pinnedNote === undefined ? clearKeepsNote(session) : undefined;
   // End session on the old interactive session is offered beside Start, never done for you (W168).
   const canEnd = handoff && session.kind === 'interactive' && session.alive && session.ended !== true && !session.stale;
   const parts = spinOff.kind === 'proposal' ? visibleParts(spinOff.prompt) : [];
@@ -255,7 +259,7 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
   return (
     <li className="approval-card spin-off-card" data-session={session.sessionId} data-kind={spinOff.kind} aria-labelledby={ids.heading} aria-busy={busy || clearing || lead.running || undefined}>
       <h4 className="approval-title" id={ids.heading}>
-        <bdi>{canClear ? continuationTitle(from) : handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
+        <bdi>{canClear && pinnedNote === undefined ? continuationTitle(from) : handoff ? handoffTitle(from) : spinOffTitle(from)}</bdi>
       </h4>
       {session.lastActivityAt !== undefined && (
         <p className="approval-meta">
@@ -264,8 +268,10 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
       )}
       {spinOff.kind === 'proposal' ? (
         <>
-          <p className="approval-note">{canClear ? SPIN_OFF_CLEAR_NOTE : handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE}</p>
-          {canClear && folderDiffers(session.cwd, spinOff.folder) && (
+          <p className="approval-note" {...(pinnedNote === undefined ? {} : { 'data-pinned-note': '' })}>
+            {pinnedNote ?? (canClear ? SPIN_OFF_CLEAR_NOTE : handoff ? SPIN_OFF_HANDOFF_START_NOTE : SPIN_OFF_NOTE)}
+          </p>
+          {canClear && pinnedNote === undefined && folderDiffers(session.cwd, spinOff.folder) && (
             <p className="approval-note" data-folder-note>
               {SPIN_OFF_FOLDER_NOTE} It runs in <bdi className="approval-folder">{visibleString(session.cwd)}</bdi>.
             </p>
@@ -326,8 +332,17 @@ function SpinOffCard({ item, onStart, onDismiss, onOpen, onCleared }: { item: Li
       {canEnd && <SessionConfirm actions={endActions} session={session} onReturnFocus={() => endButton.current?.focus()} />}
       <div className="approval-actions">
         {canClear && (
-          <Button variant="primary" size="sm" icon="restart" busy={clearing} busyLabel="Clearing…" disabled={busy || waitShown} aria-describedby={waitShown ? ids.wait : undefined} onClick={() => void clear()}>
-            Clear and continue
+          <Button
+            variant="primary"
+            size="sm"
+            icon={pinnedNote === undefined ? 'restart' : 'add'}
+            busy={clearing}
+            busyLabel={pinnedNote === undefined ? 'Clearing…' : 'Starting…'}
+            disabled={busy || waitShown}
+            aria-describedby={waitShown ? ids.wait : undefined}
+            onClick={() => void clear()}
+          >
+            {pinnedNote === undefined ? 'Clear and continue' : PINNED_CONTINUE_LABEL}
           </Button>
         )}
         {offersLead && offersLeadAndStart(leadKind) && <LeadAndStartButton kind={leadKind} running={lead.running} disabled={busy || clearing} onClick={() => void lead.run(check)} />}

@@ -61,6 +61,7 @@
 
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { handoffModeOf, HANDOFF_MODES, isHandoffMode, type Editor, type EditorId, type HandoffMode, type PullRequestSummary, type RecapHealth, type SessionSummary } from '../../../src/shared/protocol.js';
+import type { OnCleared } from '../useClearAndContinue.js';
 import { HANDOFF_MODE_DESCRIPTIONS, HANDOFF_MODE_LABELS, HANDOFF_MODE_TEXT, saveThreadHandoffMode } from './HandoffModePreferences.js';
 import { ApiContext } from '../api.js';
 import { AttachContext, type AttachStatus } from '../attach.js';
@@ -100,7 +101,7 @@ import { PrDismissButton } from './PrRow.js';
 import { browserNavigation } from '../selection.js';
 import { withoutParams } from '../openSession.js';
 import { SpinOffBlockContext, SPIN_OFF_BLOCK_CLASS, type SpinOffBlockHost } from '../spinOffBlock.js';
-import { canClearAndContinue, clearKeepsNote, clearWaitReason, isHandoffProposal, sessionCanContinue, SPIN_OFF_LINK_PARAM, wantsLatestSpinOff } from '../spinOff.js';
+import { canClearAndContinue, clearKeepsNote, clearWaitReason, isHandoffProposal, pinnedContinueNote, sessionCanContinue, SPIN_OFF_LINK_PARAM, wantsLatestSpinOff } from '../spinOff.js';
 import { SpinOffBlockCard } from './SpinOffBlock.js';
 import type { CheckedSpinOff } from './SpinOffCards.js';
 import { SessionLineage, type LineageTarget } from './SessionLineage.js';
@@ -514,7 +515,7 @@ export interface SessionViewProps {
    * What a spin-off block's card in the Conversation tab does (W209): Start hands what the server
    * checked to New session, and a started one links to its session. Without it, a block stays a code block.
    */
-  spinOffs?: { onStart: (checked: CheckedSpinOff) => void; onOpenSession: (sessionId: string) => void; onCleared?: (sessionId: string, key: string, from: string) => void } | undefined;
+  spinOffs?: { onStart: (checked: CheckedSpinOff) => void; onOpenSession: (sessionId: string) => void; onCleared?: OnCleared } | undefined;
   /**
    * Leads and workers (W218, leads.ts): the actions menu's items for them, and, on a worker, "worker for
    * <lead>" under the header's other lines, a link to the lead's view. None without it.
@@ -696,8 +697,11 @@ export function SessionView({
   const spinContinuable = listed && sessionCanContinue(session);
   // Why Clear and continue is off now, said on the card (W232); the server checks again on the click.
   const spinClearWait = spinContinuable ? clearWaitReason(session) : undefined;
-  const spinClearKeeps = spinContinuable && spinClearWait === undefined ? clearKeepsNote(session) : undefined;
+  const spinClearKeeps = spinContinuable && spinClearWait === undefined && session.worktreePin === undefined ? clearKeepsNote(session) : undefined;
   const spinJobFolder = session.cwd;
+  // W238: the pin, so the card says Continue in a new session and where; its two strings keep the memo steady.
+  const spinPinPath = session.worktreePin?.path;
+  const spinPinStartedIn = session.worktreePin?.startedIn;
   const proposed = session.spinOff;
   const proposedKey = proposed?.key;
   const settledNow = proposed?.kind === 'proposal' ? proposed.settled : undefined;
@@ -711,7 +715,7 @@ export function SessionView({
     return {
       card: (block) => (
         <SpinOffBlockCard
-          session={{ sessionId: spinSessionId, name: spinSessionName }}
+          session={{ sessionId: spinSessionId, name: spinSessionName, ...(spinPinPath === undefined || spinPinStartedIn === undefined ? {} : { worktreePin: { path: spinPinPath, startedIn: spinPinStartedIn } }) }}
           trustedLead={spinTrustedLead}
           isWorker={spinIsWorker}
           unconfirmedLead={spinUnconfirmedLead}
@@ -724,12 +728,12 @@ export function SessionView({
           jobFolder={spinJobFolder}
           onStart={(checked) => spinOffsRef.current?.onStart(checked)}
           onOpenSession={(id) => spinOffsRef.current?.onOpenSession(id)}
-          onCleared={spinOffsRef.current?.onCleared === undefined ? undefined : (id, key, from) => spinOffsRef.current?.onCleared?.(id, key, from)}
+          onCleared={spinOffsRef.current?.onCleared === undefined ? undefined : (id, key, from, started) => spinOffsRef.current?.onCleared?.(id, key, from, started)}
         />
       ),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasSpinOffs, spinSessionId, spinSessionName, spinTrustedLead, spinIsWorker, spinUnconfirmedLead, spinContinuable, spinClearWait, spinClearKeeps, spinJobFolder, hasCleared, proposedKey, settledHow, settledAt, settledSession, settledName]);
+  }, [hasSpinOffs, spinSessionId, spinSessionName, spinTrustedLead, spinIsWorker, spinUnconfirmedLead, spinContinuable, spinClearWait, spinClearKeeps, spinJobFolder, spinPinPath, spinPinStartedIn, hasCleared, proposedKey, settledHow, settledAt, settledSession, settledName]);
   // The Terminal tab's bar offers Clear context and resume (W217 option B) on the same terms as the cards: the
   // session's own current hand-off (isHandoffProposal()), which Clear and continue can type into
   // (canClearAndContinue()), not one already started as a new session, and off with clearWaitReason()'s reason.
@@ -742,7 +746,8 @@ export function SessionView({
           from: plainText(spinSessionName),
           wait: spinClearWait,
           keeps: spinClearKeeps,
-          onCleared: (id, key, from) => spinOffsRef.current?.onCleared?.(id, key, from),
+          pinned: pinnedContinueNote(session),
+          onCleared: (id, key, from, started) => spinOffsRef.current?.onCleared?.(id, key, from, started),
           // An `auto` thread's wait: its countdown and the switch to Ask, on the bar too (the xhigh review's L1).
           auto:
             // Never for a recap-quoted hand-off, which only a click continues (the re-review).
