@@ -28,6 +28,18 @@ describe('plugin/skills/pitwall/SKILL.md', () => {
     expect(skill).toMatch(/\*\*`reports-back:`\*\* \(optional\)[^\n]*names no session/);
   });
 
+  it('edits a repo in a git worktree add worktree, not EnterWorktree, and keeps workers and spin-offs for leads (W238, spike 026)', () => {
+    expect(skill).toMatch(/## Edit a repo in a worktree, not with EnterWorktree/);
+    expect(skill).toMatch(/A background session doesn't call `EnterWorktree`/);
+    expect(skill).toMatch(/every `\/clear` afterwards starts there too/);
+    expect(skill).toContain('git -C <repo> worktree add <repo>/.worktrees/<name> -b <branch>');
+    expect(skill).toMatch(/repo's own worktree convention if its `AGENTS\.md` or `CLAUDE\.md` names one/);
+    expect(skill).toMatch(/edit there by absolute path/);
+    expect(skill).toMatch(/An edit in another repo isn't by itself a reason for a worker or a spin-off/);
+    expect(skill).toMatch(/for work that will become a lead or needs a session of its own, not for every edit in another repo/);
+    expect(skill).not.toMatch(/needs its own context, repo or worktree/);
+  });
+
   it('ends a session whose item went to the lead, and sends scope calls to the owner (W231)', () => {
     expect(skill).toMatch(/## Handing an item to the lead/);
     expect(skill).toMatch(/goes to the lead or worker, with your recommendation, not to the user/);
