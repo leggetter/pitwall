@@ -157,6 +157,8 @@ export const DEFAULT_SEARCH_PATH = '/usr/bin:/bin';
  * entry: `~user/...`, which isn't expanded; a `~` entry when the home
  * directory isn't absolute or can't be found; and one whose home directory
  * has a `:` in it, which would read as two entries.
+ *
+ * A package's command folder is dropped too (packageBinFolder(), W240's security review, M1).
  */
 export function absoluteSearchPath(value: string, home?: string): string | undefined {
   let homeDir = home;
@@ -170,9 +172,39 @@ export function absoluteSearchPath(value: string, home?: string): string | undef
   const kept: string[] = [];
   for (const entry of value.split(path.posix.delimiter)) {
     const dir = expanded(entry);
-    if (dir !== undefined && path.posix.isAbsolute(dir)) kept.push(dir);
+    if (dir !== undefined && path.posix.isAbsolute(dir) && !packageBinFolder(dir)) kept.push(dir);
   }
   return kept.length > 0 ? kept.join(path.posix.delimiter) : undefined;
+}
+
+/**
+ * True for a PATH entry that is a `node_modules/.bin` folder, or npm's `node-gyp-bin` (W240's
+ * security review, M1). `npx` and `npm exec` (npm's setPATH) put the npx install's `.bin` first on
+ * PATH, then `<cwd>/node_modules/.bin` and every parent folder's, up to `/`, then `node-gyp-bin`.
+ * Launched from a cloned repo, or from inside one, a `node_modules/.bin/claude`, `git`, `gh` or
+ * `node` that a dependency of that repo installed would run, as the user, on every poll and in
+ * every session pitwall starts. pitwall needs none of them: `claude`, `git` and `gh` are installed
+ * commands, and Node's own folder is on PATH as the user set it. Matched without regard to case,
+ * as a Mac's file system reads it, and with any trailing `/`.
+ */
+export function packageBinFolder(entry: string): boolean {
+  const parts = entry.split('/').filter((part) => part !== '');
+  const last = parts.at(-1)?.toLowerCase();
+  if (last === 'node-gyp-bin') return true;
+  return last === '.bin' && parts.at(-2)?.toLowerCase() === 'node_modules';
+}
+
+/**
+ * `value` without its package command folders (packageBinFolder()), every other entry kept as it
+ * is. The CLI sets its own PATH to this when it starts, before any child runs, so pitwall's own
+ * lookups and the children that inherit process.env leave them out too; childEnvironment() drops
+ * them again for every child.
+ */
+export function withoutPackageBinFolders(value: string): string {
+  return value
+    .split(path.posix.delimiter)
+    .filter((entry) => !packageBinFolder(entry))
+    .join(path.posix.delimiter);
 }
 
 /**

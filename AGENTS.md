@@ -112,6 +112,7 @@ SECURITY.md              how to report a vulnerability (GitHub private vulnerabi
 .github/ISSUE_TEMPLATE/  bug report and feature request forms, and the security link
 docs/usage.md            the command line, its options and variables, and a tour of the page (from the README)
 docs/configuration.md    the config file, every setting (from the README; the app links to README#configuration)
+docs/publishing.md       how a maintainer publishes @leggetter/pitwall to npm (W240): a fresh clone, the tarball checked, 2FA
 docs/privacy.md          everything pitwall reads, what it sends to a model or GitHub, what it does only on a click
 docs/plugin.md           the pitwall plugin: what it adds, installing it, how it finds pitwall
 docs/how-it-works.md     the architecture diagram, the relay and messaging an interactive session
@@ -175,6 +176,8 @@ web/public/theme-init.js sets the theme before first paint (a same-origin script
 web/src/uikit/           the dev-only `#uikit` gallery; `npm run build` leaves it out
 web/src/test/            test helpers and fixtures shared across the web UI's tests; not built
 scripts/dev.ts           runs the two watchers behind `npm run dev`
+scripts/prepack.mjs      npm pack's first step (W240): refuses uncommitted source, writes npm-shrinkwrap.json from
+                         package-lock.json without dev packages; scripts/postpack.mjs deletes it
 scripts/usage-report.ts  npx tsx scripts/usage-report.ts [--days 14] [--json]: aggregate token usage from every
                          repo's transcripts, read-only, totals only, to test the efficiency rules (W131)
 scripts/flag-report.ts   npx tsx scripts/flag-report.ts [--days 30] [--json]: counts and texts from the flag log,

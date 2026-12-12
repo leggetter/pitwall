@@ -1,5 +1,6 @@
 {
   // Server build: src/ to dist/, without tests or the test helpers in src/test/. `npm run build:server`.
+  // src/plugin/ is the plugin hooks' tests and their kit; nothing built imports it (W240's security review).
   // The relay's gate hook, src/server/relayGateHook.mjs, is copied as it is.
   "extends": "./tsconfig.json",
   "compilerOptions": {
@@ -8,5 +9,5 @@
     "outDir": "dist"
   },
   "include": ["src/**/*.ts", "src/**/*.mjs"],
-  "exclude": ["src/**/*.test.ts", "src/test/**"]
+  "exclude": ["src/**/*.test.ts", "src/test/**", "src/plugin/**"]
 }

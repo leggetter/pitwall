@@ -1,3 +1,4 @@
+import { packageBinFolder } from './index/exec.js';
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -994,7 +995,9 @@ describe('pitwall (the process)', () => {
       expect(entries.filter((entry) => !isAbsolute(entry))).toEqual([]);
       // As bash reads them: `~` and `~/...` are the home directory, and any other relative or empty entry is dropped.
       const home = (entry: string) => (entry === '~' ? homedir() : entry.startsWith('~/') ? `${homedir()}${entry.slice(1)}` : entry);
-      expect(entries).toEqual(path.split(delimiter).map(home).filter((entry) => isAbsolute(entry)));
+      // And npx's node_modules/.bin folders, which `npm test` puts on this PATH too, are gone (W240's security review, M1).
+      expect(entries.filter(packageBinFolder)).toEqual([]);
+      expect(entries).toEqual(path.split(delimiter).map(home).filter((entry) => isAbsolute(entry) && !packageBinFolder(entry)));
 
       child.kill('SIGTERM');
       expect((await result).code).toBe(0);

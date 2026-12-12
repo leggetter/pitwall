@@ -4,14 +4,15 @@ The command line, its options and variables, and a tour of the page.
 
 ## The command
 
-From the clone, after `npm run build`:
-
 ```
-node dist/cli.js [root...] [--config <path>] [--port <n>] [--interval <seconds>] [--no-open] [--no-prs] [--no-recaps] [--no-supervisor] [--no-connectors] [--no-usage]
-node dist/cli.js --connector-tools <name> [--config <path>]
+pitwall [root...] [--config <path>] [--port <n>] [--interval <seconds>] [--no-open] [--no-prs] [--no-recaps] [--no-supervisor] [--no-connectors] [--no-usage]
+pitwall --connector-tools <name> [--config <path>]
 ```
 
-`npm start -- [root...]`, with the same options, runs the same thing.
+- **From npm:** `npx @leggetter/pitwall [root...]`, with the same options, once pitwall is published to npm. It isn't yet. `npm install -g @leggetter/pitwall` puts `pitwall` on your `PATH` instead. The package carries an `npm-shrinkwrap.json`, so both install exactly the dependency versions pitwall was tested with.
+- **From a clone,** after `npm ci` and `npm run build`: `node dist/cli.js [root...]`, or `npm start -- [root...]`, with the same options.
+- **Run `npx` from a folder you trust,** such as your home directory, or use `npm install -g`. `npx` and `npm exec` put the package's own `node_modules/.bin`, then the `node_modules/.bin` of the folder you run them from and of every folder above it, up to `/`, first on `PATH`. A dependency in a repo you're in could put its own `claude`, `git` or `gh` there. pitwall drops every `node_modules/.bin` folder, and npm's `node-gyp-bin`, from its `PATH` when it starts, before it runs anything, and from every child's, so it never runs those. But `#!/usr/bin/env node` and `npx`'s own lookup read that `PATH` before pitwall starts, so a `node` there would still run.
+- **Don't `sudo npm install -g`:** into a prefix root owns, such as some system Node installs, `node-pty`'s `spawn-helper` is owned by root without its execute bit, and pitwall won't change a file it doesn't own, so the Terminal tab fails. Install into a prefix your user owns: a Node version manager such as nvm or fnm, Homebrew's Node, or `npm config set prefix ~/.npm-global` with that folder's `bin` on your `PATH`.
 
 | Option | What it does | Default |
 | --- | --- | --- |
@@ -31,6 +32,17 @@ node dist/cli.js --connector-tools <name> [--config <path>]
 
 - **`PITWALL_TOKEN`:** a fixed token instead of a new one every run, so a pinned tab keeps working across restarts on the same port. It must be at least 32 characters from `A-Z`, `a-z`, `0-9`, `-` and `_`, with at least 8 different ones and not one piece repeated, as in `abcabc…`. It isn't printed. Any page or script that ever saw it can drive every later run that uses it, so use it only on a single-user machine ([D7](decisions.md#d7---the-browser-is-opened-through-a-launch-file-not-a-url-with-the-token-in-it)). pitwall reads it from the environment only, never from a `.env` file.
 - **`PITWALL_HOME`:** where pitwall keeps its own files and reads its config file, instead of `~/.pitwall`.
+
+### Install scripts
+
+pitwall's one native dependency, `node-pty`, ships prebuilt binaries for macOS and Windows, so pitwall doesn't need its install script there. What npm does with a dependency's install scripts depends on its version:
+
+- **npm 10, and `npx` on npm 10 and 11:** runs them.
+- **npm 11.19 and later:** still runs a script nobody has approved, and warns that it isn't "covered by allowScripts". It skips only a script set to `false`.
+
+Either way, `node-pty`'s `spawn-helper` came out without its execute bit in every install we checked, so pitwall sets the bit itself on the first terminal it opens, when it owns the file. On Linux, `node-pty` has no prebuilt binary and builds from source with its install script, which needs a C++ toolchain. Nobody has run pitwall on Linux yet.
+
+In a clone, `package.json`'s `allowScripts` approves `node-pty`, `esbuild` and `fsevents` at their pinned versions. That records that the scripts were reviewed and silences npm 11.19's warning in `npm ci`; npm ran them before and runs them still.
 
 ## Run pitwall as a LaunchAgent on macOS
 
