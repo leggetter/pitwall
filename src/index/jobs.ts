@@ -562,6 +562,9 @@ export function jobWorktreeOf(parsed: unknown): JobWorktree | undefined {
   const startedIn = absolutePath(parsed.cwd);
   if (worktree === undefined || startedIn === undefined) return undefined;
   if (path.resolve(worktree) === path.resolve(startedIn)) return undefined;
+  // A worktree with no last folder name, such as `/`, has nothing for the page to name, and worktreePinOf()
+  // (web/src/worktreePin.ts) drops it by this same rule, so the server and the page agree (security review's L1).
+  if ((worktree.replace(/\/+$/, '').split('/').pop() ?? '') === '') return undefined;
   return { path: worktree, startedIn };
 }
 

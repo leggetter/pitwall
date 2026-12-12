@@ -7,14 +7,20 @@
 //   POST clearAndContinuePath(id)   body: { key } as JSON, the proposal the card showed
 //                                   answers: ClearAndContinueResult
 //     200  { ok: true, sessionId }: the job's new session id; the prompt was typed
+//     200  { ok: true, started }: W238, the job is pinned to a worktree, so nothing was typed into it and a
+//          new background session started in the folder it started in, with the prompt (startInStartFolder());
+//          the hand-off is settled as started under that session's name, and the old job is left running
 //     400, 404, 503  from resolveSession(); 400 also when the body isn't { key }
 //     409  it isn't a hand-off from a running background job now, the text isn't one pitwall types,
-//          or the job changed under it (it vanished, started working, or stopped listing a worker)
+//          or the job changed under it (it vanished, started working, or stopped listing a worker); for
+//          W238 also: the hand-off already started a new session, the job's worktree pin isn't the one the
+//          card was drawn from (either way), or the folder it started in fails spawn's checks
 //     413, 415  as the spin-off check's
-//     429  another Clear and continue is running
+//     429  another Clear and continue is running, or (W238) spawn's limit
 //     502  claude couldn't be run, or `claude agents --json` failed
 //     504  the PTY wasn't ready, or the job didn't list a new session id in time. The prompt was
-//          not typed; `/clear` may have run
+//          not typed; `/clear` may have run. For W238, `claude --bg` timed out; a 502 or 504 after which
+//          the new session may have started settles the hand-off as started all the same
 //   POST continuedPath(id)          body: { shortId }   answers: ContinuedResult
 //     the page tells pitwall which session it just started from a hand-off card's Start, so the lineage
 //     log gets a `continue` line (LineageStore.expectContinue()). Only a short id this pitwall started
@@ -75,6 +81,7 @@ import {
   type NewSessionStarted,
   type SessionSummary,
   type SpinOff,
+  type WorktreePin,
 } from '../shared/protocol.js';
 import { childEnvironment } from './command.js';
 import { LOOKUP_ERRORS, validateSpawnRequest, type SpawnRunner } from './actions.js';
@@ -174,17 +181,37 @@ export type ClearOutcome =
   | { ok: true; started: NewSessionStarted; sessionId?: undefined }
   | { ok: false; status: 409 | 429 | 502 | 504; error: string; typed?: true };
 
-/** What startInFolder() answers: the session it started, or why not. Nothing is typed into the job either way. */
-export type StartInFolderOutcome = { ok: true; started: NewSessionStarted } | { ok: false; status: 409 | 429 | 502 | 504; error: string };
+/**
+ * What startInFolder() answers: the session it started, or why not, and whether a session may have started
+ * all the same. Nothing is typed into the job either way.
+ */
+export type StartInFolderOutcome = { ok: true; started: NewSessionStarted } | { ok: false; status: 409 | 429 | 502 | 504; error: string; mayHaveStarted?: true };
 
 /** How a run may end (W238). */
 export interface RunOptions {
   /**
    * Present only for a person's click: a job pinned to a worktree then carries on in a new session in the
    * folder it started in, and this is told the session, inside the run's hold, before the next run can
-   * start. Without it a pinned job is refused (the automatic continue, W217, passes none).
+   * start. Without it a pinned job is refused (the automatic continue, W217, passes none). Told `undefined`
+   * when the start failed in a way that may still have started a session (a `claude --bg` timeout, a
+   * signal, no id reported: the security review's L2), so the hand-off is settled and not started twice.
    */
-  newSession?: (started: NewSessionStarted) => void;
+  newSession?: (started: NewSessionStarted | undefined) => void;
+  /**
+   * The pin the card was drawn from (the snapshot's `worktreePin`, `null` for none), for a click: the card
+   * says which of the two a click does, so a job whose pin differs now, either way, is refused with nothing
+   * done (the security review's L1, as W218's `leadName` check). Undefined skips the check.
+   */
+  expectPin?: WorktreePin | null;
+}
+
+/** Said when the job's pin isn't the one the card showed (the security review's L1). */
+export const PIN_CHANGED = 'The job’s worktree changed since the card was drawn. Look again before continuing.';
+
+/** Whether two pins are the same: both none, or the same worktree and start folder. */
+function samePin(a: JobWorktree | WorktreePin | null | undefined, b: JobWorktree | WorktreePin | null | undefined): boolean {
+  if (a === undefined || a === null || b === undefined || b === null) return (a ?? null) === (b ?? null);
+  return a.path === b.path && a.startedIn === b.startedIn;
 }
 
 /** Said when a pinned job's continue has no click behind it. */
@@ -354,13 +381,22 @@ export function createClearAndContinue(options: ClearAndContinueOptions): ClearA
       if ('outcome' in first) return first.outcome;
       const before = first.row;
 
+      // The security review's L1: the click is for what the card showed, pinned or not, so a pin that differs
+      // now, either way, stops here before anything is started or typed.
+      if (how.expectPin !== undefined && !samePin(first.worktree, how.expectPin)) return fail(409, `${PIN_CHANGED} ${NOTHING_TYPED}`);
+
       // W238: a job pinned to a worktree would stay there after /clear, so on a click it carries on in a new
       // session in the folder it started in, from this same read of its state.json, never the page's word.
       // Inside the one-at-a-time hold, so two clicks can't start two sessions.
       if (first.worktree !== undefined) {
         if (how.newSession === undefined || options.startInFolder === undefined) return fail(409, PINNED_NO_CLICK);
         const started = await options.startInFolder(job, first.worktree.startedIn, prompt);
-        if (!started.ok) return fail(started.status, `${started.error} ${NOTHING_TYPED}`);
+        if (!started.ok) {
+          // A session may have started (the security review's L2): settled anyway, so a second click can't
+          // start a duplicate. The card's Start new session… is still there if nothing did.
+          if (started.mayHaveStarted === true) how.newSession(undefined);
+          return fail(started.status, `${started.error} ${NOTHING_TYPED}${started.mayHaveStarted === true ? ' pitwall won’t start it again from this card.' : ''}`);
+        }
         how.newSession(started.started);
         return { ok: true, started: started.started };
       }
@@ -576,7 +612,7 @@ export function startInStartFolder(deps: { spawner: Pick<SpawnRunner, 'start'>; 
     const result = outcome.result;
     if (!result.ok) {
       const status = outcome.status === 429 || outcome.status === 502 || outcome.status === 504 ? outcome.status : 409;
-      return { ok: false, status, error: result.error };
+      return { ok: false, status, error: result.error, ...(outcome.mayHaveStarted === true ? { mayHaveStarted: true as const } : {}) };
     }
     return { ok: true, started: { shortId: result.shortId, name: result.name, cwd: valid.spawn.cwd } };
   };
@@ -694,10 +730,14 @@ export function registerClearAndContinue(app: Hono, sources: ClearRouteSources):
     // A person's click: the thread's count of automatic continues in a row starts again (W217 option A).
     sources.onClick?.(session.sessionId);
     const outcome = await sources.runner.run(checked.job, checked.prompt, {
+      // The security review's L1: the pin the card was drawn from, from the resolved snapshot, never the body.
+      expectPin: session.worktreePin ?? null,
       // W238: a pinned job carried on in a new session in the folder it started in. The new job continues this
-      // session in lineage once a listing names it, as a hand-off card's Start does (continuedPath()).
+      // session in lineage once a listing names it, as a hand-off card's Start does (continuedPath()). With no
+      // session (a start that may have worked, L2), settled as started with no name, and nothing to link.
       newSession: (started) => {
-        sources.spinOffs?.settle(session.sessionId, key, 'started', { name: started.name });
+        sources.spinOffs?.settle(session.sessionId, key, 'started', started === undefined ? undefined : { name: started.name });
+        if (started === undefined) return;
         if (sources.lineage?.expectContinue(started.shortId, session.sessionId) !== true) {
           console.warn(`pitwall: couldn't note ${started.shortId} as continuing ${session.sessionId}.`);
         }

@@ -11,7 +11,7 @@ import { parseJobClearState, type JobClearState } from '../index/jobs.js';
 import { continuesLine } from '../shared/handoff.js';
 import { clearAndContinuePath, type ClearAndContinueResult, type IndexSnapshot, type NewSessionStarted, type SessionSummary } from '../shared/protocol.js';
 import type { SpawnOutcome, ValidSpawn } from './actions.js';
-import { createClearAndContinue, PINNED_NO_CLICK, registerClearAndContinue, startInStartFolder, type ClearJob, type StartInFolderOutcome } from './clearAndContinue.js';
+import { createClearAndContinue, PIN_CHANGED, PINNED_NO_CLICK, registerClearAndContinue, startInStartFolder, type ClearAndContinue, type ClearJob, type StartInFolderOutcome } from './clearAndContinue.js';
 import { LineageStore } from './lineage.js';
 
 const OLD = '44444444-4444-4444-8444-444444444444';
@@ -52,12 +52,44 @@ function runnerWith(options: { row?: AgentRow; state?: JobClearState; start?: ()
 describe('the runner on a job pinned to a worktree (W238)', () => {
   it('on a click, starts a new session where the job started, with the prompt, and opens no PTY', async () => {
     const r = runnerWith();
-    const told: NewSessionStarted[] = [];
-    const outcome = await r.runner.run(JOB_REF, PROMPT, { newSession: (started) => told.push(started) });
+    const told: Array<NewSessionStarted | undefined> = [];
+    const outcome = await r.runner.run(JOB_REF, PROMPT, { expectPin: PIN, newSession: (started) => told.push(started) });
     expect(outcome).toEqual({ ok: true, started: STARTED });
     expect(r.starts).toEqual([{ job: JOB_REF, startedIn: STARTED_IN, prompt: PROMPT }]);
     expect(told).toEqual([STARTED]);
     expect(r.ptys).toEqual([]);
+  });
+
+  // The security review's L1: the click is for what the card showed, so a pin that differs now refuses, either way.
+  it('refuses, starting and typing nothing, when the pin isn’t the one the card was drawn from, either way', async () => {
+    const cases: Array<[string, ReturnType<typeof runnerWith>, typeof PIN | null]> = [
+      ['card unpinned, job pinned now', runnerWith(), null],
+      ['card pinned, job unpinned now', runnerWith({ state: { replyWait: 'unknown', inFlight: 'none' } }), PIN],
+      ['another worktree', runnerWith(), { ...PIN, path: `${WORKTREE}-2` }],
+      ['another start folder', runnerWith(), { ...PIN, startedIn: '/tmp/pitwall-test-other' }],
+    ];
+    for (const [label, r, expectPin] of cases) {
+      const told: unknown[] = [];
+      const outcome = await r.runner.run(JOB_REF, PROMPT, { expectPin, newSession: (started) => told.push(started) });
+      expect([label, outcome]).toEqual([label, { ok: false, status: 409, error: `${PIN_CHANGED} Nothing was typed.` }]);
+      expect([label, r.starts.length, r.ptys.length, told.length]).toEqual([label, 0, 0, 0]);
+    }
+  });
+
+  // The security review's L2: a start that may have worked settles the hand-off, so a second click can't start another.
+  it('tells the click no session but settles it when the start may still have worked, and not when it surely didn’t', async () => {
+    const maybe = runnerWith({ start: async () => ({ ok: false, status: 504, error: 'claude --bg timed out. The session may still appear in the list.', mayHaveStarted: true }) });
+    const told: unknown[] = [];
+    expect(await maybe.runner.run(JOB_REF, PROMPT, { expectPin: PIN, newSession: (started) => told.push(started) })).toEqual({
+      ok: false,
+      status: 504,
+      error: 'claude --bg timed out. The session may still appear in the list. Nothing was typed. pitwall won’t start it again from this card.',
+    });
+    expect(told).toEqual([undefined]);
+    const surely = runnerWith({ start: async () => ({ ok: false, status: 502, error: 'Couldn’t run claude: not found.' }) });
+    const none: unknown[] = [];
+    expect(await surely.runner.run(JOB_REF, PROMPT, { expectPin: PIN, newSession: (started) => none.push(started) })).toMatchObject({ ok: false, status: 502 });
+    expect(none).toEqual([]);
   });
 
   it('without a click (the automatic continue), refuses and starts nothing', async () => {
@@ -155,6 +187,11 @@ describe('startInStartFolder() (W238)', () => {
     expect(await start(JOB_REF, folder, PROMPT)).toMatchObject({ ok: false, status: 409 });
   });
 
+  it('says when a failed start may still have started a session: a timeout, a signal, no id reported', async () => {
+    expect(await starter({ status: 504, result: { ok: false, error: 'Timed out.' }, mayHaveStarted: true }).start(JOB_REF, folder, PROMPT)).toEqual({ ok: false, status: 504, error: 'Timed out.', mayHaveStarted: true });
+    expect(await starter({ status: 502, result: { ok: false, error: 'No id.' }, mayHaveStarted: true }).start(JOB_REF, folder, PROMPT)).toEqual({ ok: false, status: 502, error: 'No id.', mayHaveStarted: true });
+  });
+
   it('passes on spawn’s limit and failures, and an untrusted folder as a refusal', async () => {
     expect(await starter({ status: 429, result: { ok: false, error: 'Too many.' }, retryAfterSeconds: 3 }).start(JOB_REF, folder, PROMPT)).toEqual({ ok: false, status: 429, error: 'Too many.' });
     expect(await starter({ status: 504, result: { ok: false, error: 'Timed out.' } }).start(JOB_REF, folder, PROMPT)).toEqual({ ok: false, status: 504, error: 'Timed out.' });
@@ -178,8 +215,8 @@ describe('the route on a job pinned to a worktree (W238)', () => {
     spinOff: { kind: 'proposal', key: KEY, folder: WORKTREE, prompt: PROMPT },
   };
 
-  function routes() {
-    const snapshot: IndexSnapshot = { generatedAt: '2026-12-12T10:00:00.000Z', roots: ['/tmp'], groups: [{ key: '/tmp', label: 'tmp', kind: 'git', root: '/tmp', sessions: [session] }], source: { ok: true } };
+  function routes(options: { runner?: ClearAndContinue; card?: SessionSummary } = {}) {
+    const snapshot: IndexSnapshot = { generatedAt: '2026-12-12T10:00:00.000Z', roots: ['/tmp'], groups: [{ key: '/tmp', label: 'tmp', kind: 'git', root: '/tmp', sessions: [options.card ?? session] }], source: { ok: true } };
     const settled = new Map<string, string | undefined>();
     const expected: Array<[string, string]> = [];
     let runs = 0;
@@ -188,10 +225,11 @@ describe('the route on a job pinned to a worktree (W238)', () => {
     registerClearAndContinue(app, {
       snapshots: { latest: () => snapshot },
       // The runner as it answers a pinned job: told the new session inside its hold.
-      runner: {
+      runner: options.runner ?? {
         run: async (_job, _prompt, how) => {
           runs += 1;
           if (how?.newSession === undefined) return { ok: false, status: 409, error: PINNED_NO_CLICK };
+          if (how.expectPin === undefined || how.expectPin?.path !== PIN.path) return { ok: false, status: 409, error: 'not the card’s pin' };
           how.newSession(STARTED);
           return { ok: true, started: STARTED };
         },
@@ -222,5 +260,24 @@ describe('the route on a job pinned to a worktree (W238)', () => {
     await r.post();
     expect(await r.post()).toEqual({ status: 409, json: { ok: false, error: 'That hand-off has already been started as a new session.' } });
     expect(r.runs()).toBe(1);
+  });
+
+  // The security review's L1: the route passes the snapshot's pin, the one the card was drawn from.
+  it('refuses a card drawn without a pin when the job is pinned now, with the real runner, starting nothing', async () => {
+    const real = runnerWith();
+    const r = routes({ runner: real.runner, card: { ...session, worktreePin: undefined } });
+    expect(await r.post()).toEqual({ status: 409, json: { ok: false, error: `${PIN_CHANGED} Nothing was typed.` } });
+    expect([real.starts.length, real.ptys.length, r.settled.size]).toEqual([0, 0, 0]);
+  });
+
+  // The security review's L2: a `claude --bg` timeout, then a second click, makes one spawn.
+  it('after a start that timed out, settles the hand-off with no name and refuses a second click: one spawn', async () => {
+    const real = runnerWith({ start: async () => ({ ok: false, status: 504, error: 'claude --bg timed out. The session may still appear in the list.', mayHaveStarted: true }) });
+    const r = routes({ runner: real.runner });
+    expect((await r.post()).status).toBe(504);
+    expect([...r.settled]).toEqual([[`${OLD}:${KEY}:started`, undefined]]);
+    expect(r.expected).toEqual([]);
+    expect(await r.post()).toEqual({ status: 409, json: { ok: false, error: 'That hand-off has already been started as a new session.' } });
+    expect(real.starts).toHaveLength(1);
   });
 });

@@ -424,6 +424,12 @@ export class AutoContinue {
         if (waiting !== undefined) this.#skip(session.sessionId, proposal.key, 'mode', true);
         continue;
       }
+      // W238 (security review's L3): a job pinned to a worktree carries on only on a click, so it never gets a
+      // countdown that #act() would then skip. Checked here as well as there, before anything is queued.
+      if (session.worktreePin !== undefined) {
+        this.#skip(session.sessionId, proposal.key, 'pinned', true);
+        continue;
+      }
       if (waiting === undefined) {
         // Older than the moment `auto` applied (M1): left for a click, and logged once.
         if (!this.#newEnough(session)) {

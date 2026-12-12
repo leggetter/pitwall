@@ -173,6 +173,8 @@ describe('the automatic Clear and continue (W217 option A)', () => {
   it('never continues a job pinned to a worktree, and logs it once as pinned', async () => {
     const t = setup({ mode: 'auto' });
     await t.show(session(A, { worktreePin: { path: '/tmp/repo/.claude/worktrees/x', startedIn: '/tmp' } }));
+    // The security review's L3: no countdown is ever shown for it, since none would fire.
+    expect(t.trigger.decorate(t.snapshot()).groups[0]!.sessions[0]!.autoContinue).toBeUndefined();
     await t.wait(DELAY);
     await t.wait(5000);
     expect(t.runs).toHaveLength(0);
