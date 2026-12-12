@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { absoluteSearchPath, childSearchPath, DEFAULT_SEARCH_PATH } from '../index/exec.js';
+import { absoluteSearchPath, childSearchPath, DEFAULT_SEARCH_PATH, packageBinFolder, withoutPackageBinFolders } from '../index/exec.js';
 import { childEnvironment, MAX_OUTPUT_BYTES, runCommand } from './command.js';
 import { allowSignalsTo } from '../test/noClaude.js';
 
@@ -229,6 +229,33 @@ describe('childEnvironment', () => {
     it('drops a ~ entry whose home directory has a : in it', () => {
       expect(absoluteSearchPath('~/bin:/usr/bin:~', '/Users/a:b')).toBe('/usr/bin');
       expect(childEnvironment({ PATH: '~/bin:/usr/bin', HOME: '/Users/a:bin' })).toEqual({ PATH: '/usr/bin', HOME: '/Users/a:bin' });
+    });
+
+    // W240's security review, M1: npx puts the npx install's .bin, then <cwd>/node_modules/.bin and every
+    // parent folder's, then npm's node-gyp-bin, ahead of the user's own PATH.
+    it("drops every node_modules/.bin folder and npm's node-gyp-bin, so npx's PATH can't swap claude, git or gh", () => {
+      const npx = [
+        '/Users/example/.npm/_npx/abc123/node_modules/.bin',
+        '/Users/example/code/app/node_modules/.bin',
+        '/Users/example/code/node_modules/.bin/',
+        '/node_modules/.bin',
+        '/Users/example/.nvm/versions/node/v22.0.0/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin',
+        '/Users/example/Code/App/Node_Modules/.BIN',
+        '/opt/homebrew/bin',
+        '/usr/bin',
+      ].join(':');
+      expect(absoluteSearchPath(npx)).toBe('/opt/homebrew/bin:/usr/bin');
+      expect(childEnvironment({ PATH: npx, HOME: '/Users/example' })).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin', HOME: '/Users/example' });
+      expect(childSearchPath('/x/node_modules/.bin')).toBe(DEFAULT_SEARCH_PATH);
+      // The CLI's own PATH at startup: the same entries out, the rest exactly as they were.
+      expect(withoutPackageBinFolders(`${npx}:.:~/bin`)).toBe('/opt/homebrew/bin:/usr/bin:.:~/bin');
+    });
+
+    it('keeps folders that only look like one: a .bin elsewhere, node_modules itself, a package bin', () => {
+      for (const dir of ['/opt/.bin', '/x/node_modules', '/x/node_modules/.bin/claude', '/x/node_modules/pkg/bin', '/x/node_modules.bin', '/usr/local/bin']) {
+        expect(packageBinFolder(dir), dir).toBe(false);
+      }
+      for (const dir of ['/x/node_modules/.bin', 'node_modules/.bin', '/x/node_modules/.bin//', '/y/node-gyp-bin']) expect(packageBinFolder(dir), dir).toBe(true);
     });
 
     it('is undefined when no absolute directory is left', () => {

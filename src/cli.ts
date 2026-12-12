@@ -38,6 +38,7 @@ import { spawnRelayChild } from './server/relay.js';
 import { supervisorEnvironment } from './supervisor/prompt.js';
 import { formatToolListing, listConnectorTools, listingNotice, listsThroughClaude, listToolsThroughClaude, signInInstructions } from './supervisor/connectorTools.js';
 import { childEnvironment } from './server/command.js';
+import { withoutPackageBinFolders } from './index/exec.js';
 import { createRelayManager, DEFAULT_PORT, PortInUseError, startServer } from './server/index.js';
 import { createClaudeDefaultsReader } from './server/claudeDefaults.js';
 import { createWorkStore } from './server/work.js';
@@ -941,6 +942,9 @@ function isEntryPoint(): boolean {
 }
 
 if (isEntryPoint()) {
+  // W240's security review, M1: npx puts node_modules/.bin folders first on PATH. Out before
+  // anything runs a child, --connector-tools included; not in main(), which tests call in-process.
+  if (process.platform !== 'win32' && process.env.PATH !== undefined) process.env.PATH = withoutPackageBinFolders(process.env.PATH);
   main().then(
     (code) => {
       process.exitCode = code;
