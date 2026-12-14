@@ -1151,15 +1151,22 @@ describe('pitwall (the process)', () => {
       expect(await openerCalls(log)).toEqual([]);
     }, 30_000);
 
-    it('writes no launch file with --no-open: the home holds only the server file (W176), gone on close', async () => {
+    it('writes no launch file with --no-open: the home holds only the server file (W176) and the hook token (W264), gone on close', async () => {
       const home = fresh('home');
       const { child, result, url } = await start(['--no-open'], { PITWALL_NO_OPEN: '0', PITWALL_HOME: home });
-      expect(await readdir(home)).toEqual(['server.json']);
+      expect((await readdir(home)).sort()).toEqual(['hook-token.json', 'server.json']);
+      // The hook token: this run's URL and a token of its own, 0600, in no other file and never printed.
+      const hook = JSON.parse(await readFile(join(home, 'hook-token.json'), 'utf8')) as { v: number; url: string; token: string };
+      expect(hook).toEqual({ v: 1, url, token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+      if (process.platform !== 'win32') expect(statSync(join(home, 'hook-token.json')).mode & 0o777).toBe(0o600);
+      expect(await readFile(join(home, 'server.json'), 'utf8')).not.toContain(hook.token);
       const body = JSON.parse(await readFile(join(home, 'server.json'), 'utf8')) as unknown;
       expect(body).toEqual({ v: 1, url, pid: child.pid, contextLimits: { handoff: 200_000, subagents: 200_000 } });
       if (process.platform !== 'win32') expect(statSync(join(home, 'server.json')).mode & 0o777).toBe(0o600);
       child.kill('SIGTERM');
-      expect((await result).code).toBe(0);
+      const done = await result;
+      expect(done.code).toBe(0);
+      expect(JSON.stringify(done)).not.toContain(hook.token);
       expect(await readdir(home)).toEqual([]);
     }, 30_000);
 

@@ -46,9 +46,13 @@ flowchart TB
   supervisor -->|"MCP tools, with its own token; approve holds each proposal for your click"| server
   supervisor -->|"SendMessage, after your click, through its gate"| interactive
   supervisor -->|"your messages and what its tools return"| opus
+  interactive -->|"plugin hook: a turn started, a prompt, a call ran, a turn ended; with the hook token"| server
+  bg -->|"plugin hook, the same"| server
+  server -->|"poll now"| index
 ```
 
 - **The index** turns what it reads into a snapshot of the sessions under your roots: each one grouped by repo, with read-only `git`, and whether it needs you. The server pushes a snapshot to the page only when something changed.
+- **The plugin's state hook** (W264), in each session that has the [plugin](plugin.md), posts to the server's `/hooks/event` when a turn starts, a permission prompt or question dialog shows, a tool call runs or a turn ends: the session's ID, the event, a notification's type and the time, with a token of its own from `hook-token.json`. The server sets no state from it: for a session it lists, when the row doesn't already show what the event says, it asks the index to poll now and again 1.5 s later, so the snapshot moves within about a second instead of at the next 5-second poll.
 - **A conversation** comes over HTTP, a page at a time, and only when you open the session. While the session works and its conversation is on screen, the newest page is fetched every 2 s, read backwards from the end of its transcript.
 - **The PR poller** runs three `gh api graphql` searches, one call each, for your open pull requests and those that ask your review or mention you, on its own timer, never with the session poll, so `gh` keeps your GitHub token and pitwall never reads it. The server pushes the list to the page when it changes.
 - **The terminal in the page** is xterm.js, on its own WebSocket, connected to a pseudo-terminal (PTY) that runs `claude attach <id>`. So you get Claude Code's whole interface, permission prompts included.

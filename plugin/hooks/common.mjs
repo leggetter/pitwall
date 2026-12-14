@@ -11,7 +11,10 @@
 //   O_NONBLOCK, a regular file of this user's, read through the end only, in at most three steps;
 // - a sub-agent's `agent-<id>.meta.json`, the same way, at most META_MAX_BYTES;
 // - the nudge state: one small file per session or sub-agent under os.tmpdir(), a folder that has to be a
-//   real folder of this user's. Nothing else is read, and the hooks write nothing but that state.
+//   real folder of this user's;
+// - for the state hook, sessionEvent.mjs (W264): `hook-token.json` beside server.json, a 0600 file of this
+//   user's naming the server file's URL. Nothing else is read. The hooks write nothing but the nudge state,
+//   and the state hook's one POST to pitwall's /hooks/event is the only request any of them makes.
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -351,6 +354,77 @@ export function writeLevel(dir, key, level) {
     writeSync(fd, JSON.stringify({ v: 1, level }));
   } finally {
     closeSync(fd);
+  }
+}
+
+/** The hook token file beside server.json (W264, src/server/serverFile.ts' HOOK_TOKEN_FILE_NAME). */
+export const HOOK_TOKEN_FILE = 'hook-token.json';
+/** The hook route (src/server/hookEvents.ts' HOOK_EVENT_PATH). */
+export const HOOK_EVENT_PATH = '/hooks/event';
+/** How long a state hook waits for pitwall before it gives up (spike 027). */
+export const POST_TIMEOUT_MS = 2000;
+const HOOK_TOKEN = /^[A-Za-z0-9_-]{32,128}$/;
+
+/**
+ * The running pitwall's hook token, from `<home>/hook-token.json`, when the file is a regular file of this
+ * user's that no one else can read or write, at most 1 KiB, and names `url`, the server file's own URL, so
+ * a token from another run is never sent. Undefined otherwise.
+ * @param {string} file
+ * @param {string} url
+ * @returns {string | undefined}
+ */
+export function readHookToken(file, url) {
+  try {
+    const { fd } = openRegular(file);
+    try {
+      const st = fstatSync(fd);
+      if (process.platform !== 'win32' && (st.mode & 0o077) !== 0) return undefined;
+    } finally {
+      closeSync(fd);
+    }
+    const value = readJsonRecord(file, 1024);
+    if (value === undefined || value.url !== url || typeof value.token !== 'string' || !HOOK_TOKEN.test(value.token)) return undefined;
+    return value.token;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Tells the running pitwall about a session event (W264): `{ session_id, event, notification_type?, at }` and
+ * nothing else, to POST /hooks/event with the hook token, aborted after POST_TIMEOUT_MS. Resolves to the
+ * answer's status, or undefined when pitwall isn't running for this environment (sessionNote.mjs' checks:
+ * a fresh, trusted server.json whose pid lives), there's no token for it, or the request failed. Never rejects.
+ * @param {{ sessionId: string, event: string, notificationType?: string }} event
+ * @param {NodeJS.ProcessEnv} env
+ * @param {{ home?: string, alive?: (pid: number) => boolean, fetch?: typeof fetch, now?: () => number, timeoutMs?: number }} [deps]
+ * @returns {Promise<number | undefined>}
+ */
+export async function postSessionEvent(event, env, deps = {}) {
+  try {
+    const home = homeOf(env, deps.home ?? os.homedir());
+    const server = readServer(path.join(home, 'server.json'));
+    if (server === undefined || !(deps.alive ?? isAlive)(server.pid)) return undefined;
+    const token = readHookToken(path.join(home, HOOK_TOKEN_FILE), server.url);
+    if (token === undefined) return undefined;
+    const body = {
+      session_id: event.sessionId,
+      event: event.event,
+      ...(event.notificationType === undefined ? {} : { notification_type: event.notificationType }),
+      at: (deps.now ?? Date.now)(),
+    };
+    const response = await (deps.fetch ?? fetch)(`${server.url}${HOOK_EVENT_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(deps.timeoutMs ?? POST_TIMEOUT_MS),
+    });
+    // The body is never read; cancel it so the socket closes.
+    await response.body?.cancel().catch(() => {});
+    return response.status;
+  } catch {
+    return undefined;
   }
 }
 

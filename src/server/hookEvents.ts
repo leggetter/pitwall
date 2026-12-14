@@ -1,0 +1,199 @@
+// The hook route (W264): the pitwall plugin's state hooks (plugin/hooks/sessionEvent.mjs) tell this
+// server at once that a session started a turn, is showing a prompt, ran a tool call or ended its turn,
+// so the snapshot doesn't wait up to a whole poll for it (spike 027).
+//
+//   POST /hooks/event   outside /api/*, so neither the page's token nor its apiKey is taken here:
+//                       Host is exactly 127.0.0.1:<port>, as for every route (server.ts, before routing);
+//                       any Origin header, 403: a browser sends one with a cross-origin POST, a hook none;
+//                       not POST, 405; Authorization `Bearer <hook token>`, compared in constant time, else 401;
+//                       Content-Type application/json, else 415; at most HOOK_EVENT_MAX_BODY_BYTES, else 413;
+//                       { session_id, event, notification_type?, at } checked, else 400; a session the
+//                       index doesn't list, 404; more than HOOK_EVENT_RATE_MAX in HOOK_EVENT_RATE_WINDOW_MS
+//                       for one session, 429; else 204.
+//
+// The hook token is this run's own (server.ts makes it, like the apiKey), new at each start, written only
+// to `$PITWALL_HOME/hook-token.json` (0600, serverFile.ts) beside server.json, which never holds it. It
+// lets a hook say something happened, and nothing else: it reads nothing, and no /api/* route takes it.
+//
+// What an event does: it never sets a session's state. It only asks the index to poll now, and once more
+// HOOK_EVENT_SETTLE_MS later, when the session's row in the latest snapshot doesn't already show what the
+// event says, so Needs you and the row's state come from Claude Code's own list and the transcript, by the
+// rules every poll uses (src/shared/needsYou.ts). A forged or mistimed event can cost a poll, never a
+// wrong state. Only the four fields above are read; the hook sends no prompt, tool input or reply, and
+// anything else in a body is ignored, never kept or logged.
+import type { Context, Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import type { Indexer } from '../index/index.js';
+import type { SessionSummary } from '../shared/protocol.js';
+import { isBusy } from '../shared/needsYou.js';
+import { bearerToken, tokensMatch } from './security.js';
+
+export const HOOK_EVENT_PATH = '/hooks/event';
+
+/** The most a hook's body may hold. The hook's own is under 200 bytes. */
+export const HOOK_EVENT_MAX_BODY_BYTES = 1024;
+
+/** At most this many events for one session in HOOK_EVENT_RATE_WINDOW_MS; more get 429. */
+export const HOOK_EVENT_RATE_MAX = 30;
+export const HOOK_EVENT_RATE_WINDOW_MS = 10_000;
+
+/** The second poll after an event, for a hook that ran a moment before Claude Code's own list changed. */
+export const HOOK_EVENT_SETTLE_MS = 1500;
+
+/** An event older than this, or this far ahead of the server's clock, is taken but changes nothing. */
+export const HOOK_EVENT_MAX_AGE_MS = 30_000;
+export const HOOK_EVENT_MAX_SKEW_MS = 5_000;
+
+/** The events a hook may send, and the Notification types among them. */
+export const HOOK_EVENTS = ['UserPromptSubmit', 'Notification', 'PostToolUse', 'Stop'] as const;
+export type HookEventName = (typeof HOOK_EVENTS)[number];
+export const HOOK_NOTIFICATION_TYPES = ['permission_prompt', 'elicitation_dialog', 'idle_prompt'] as const;
+export type HookNotificationType = (typeof HOOK_NOTIFICATION_TYPES)[number];
+
+/** A session id as Claude Code gives it: a UUID, lower case. */
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export interface HookEvent {
+  sessionId: string;
+  event: HookEventName;
+  notificationType?: HookNotificationType;
+  /** When the hook ran, ms since the epoch. */
+  at: number;
+}
+
+/** The event in `value`, or undefined when any of its four fields isn't one of the shapes above. Other fields are ignored. */
+export function parseHookEvent(value: unknown): HookEvent | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { session_id: sessionId, event, notification_type: type, at } = value as Record<string, unknown>;
+  if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return undefined;
+  if (!(HOOK_EVENTS as readonly unknown[]).includes(event)) return undefined;
+  if (typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0) return undefined;
+  const parsed: HookEvent = { sessionId, event: event as HookEventName, at };
+  if (event === 'Notification') {
+    if (!(HOOK_NOTIFICATION_TYPES as readonly unknown[]).includes(type)) return undefined;
+    parsed.notificationType = type as HookNotificationType;
+  } else if (type !== undefined) return undefined;
+  return parsed;
+}
+
+/** Whether the row shows a prompt or a question for you: Claude Code's status, or the index's reason. */
+const showsWaiting = (row: SessionSummary) => row.status === 'waiting' || row.needsYou?.reason === 'prompt';
+
+/**
+ * Whether a poll could change what `row` shows, given the event: false when the row already shows it, so a
+ * busy session's tool calls don't each cost a poll.
+ */
+export function wantsPoll(event: HookEvent, row: SessionSummary): boolean {
+  switch (event.event) {
+    // A turn started: the row may still show it waiting, or done.
+    case 'UserPromptSubmit':
+      return !isBusy(row) || showsWaiting(row) || row.needsYou !== undefined;
+    // A prompt or a question is on screen.
+    case 'Notification':
+      return !showsWaiting(row);
+    // A call ran: only news when the row still shows a prompt, which has now been answered.
+    case 'PostToolUse':
+      return showsWaiting(row);
+    // The turn ended: the row may still show it at work.
+    case 'Stop':
+      return isBusy(row) || row.turnEnded !== true;
+  }
+}
+
+export interface HookEventOptions {
+  /** This run's hook token. */
+  token: string;
+  indexer: Pick<Indexer, 'latest' | 'pollSoon'>;
+  now?: () => number;
+  settleMs?: number;
+}
+
+export interface HookEventHandle {
+  /** Cancels a settle poll still waiting. */
+  close(): void;
+}
+
+export function registerHookEvents(app: Hono, options: HookEventOptions): HookEventHandle {
+  const now = options.now ?? Date.now;
+  const settleMs = options.settleMs ?? HOOK_EVENT_SETTLE_MS;
+  /** Per session: the times of its events in the window. Only listed sessions get an entry, and old ones go. */
+  const recent = new Map<string, number[]>();
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+
+  const refuse = (c: Context, status: 400 | 401 | 403 | 404 | 405 | 413 | 415 | 429) => {
+    c.header('Cache-Control', 'no-store');
+    return c.body(null, status);
+  };
+
+  /** True while the session is under its rate; counts this event. */
+  const allow = (sessionId: string, at: number): boolean => {
+    const since = at - HOOK_EVENT_RATE_WINDOW_MS;
+    for (const [id, times] of recent) {
+      const kept = times.filter((t) => t > since);
+      if (kept.length === 0) recent.delete(id);
+      else recent.set(id, kept);
+    }
+    const times = recent.get(sessionId) ?? [];
+    if (times.length >= HOOK_EVENT_RATE_MAX) return false;
+    times.push(at);
+    recent.set(sessionId, times);
+    return true;
+  };
+
+  const poll = () => {
+    if (closed) return;
+    options.indexer.pollSoon();
+    // One settle poll at a time, HOOK_EVENT_SETTLE_MS after the last event that asked for a poll: the live
+    // check saw Claude Code still list a session busy 0.2 s after its Stop hook ran.
+    if (settle !== undefined) clearTimeout(settle);
+    settle = setTimeout(() => {
+      settle = undefined;
+      if (!closed) options.indexer.pollSoon();
+    }, settleMs);
+    settle.unref?.();
+  };
+
+  app.use(HOOK_EVENT_PATH, async (c, next) => {
+    if (c.req.header('origin') !== undefined) return refuse(c, 403);
+    if (c.req.method !== 'POST') {
+      c.header('Allow', 'POST');
+      return refuse(c, 405);
+    }
+    const presented = bearerToken(c.req.header('authorization'));
+    const match = tokensMatch(presented ?? '', options.token);
+    if (presented === undefined || !match) return refuse(c, 401);
+    if (!/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? '')) return refuse(c, 415);
+    await next();
+  });
+
+  app.post(HOOK_EVENT_PATH, bodyLimit({ maxSize: HOOK_EVENT_MAX_BODY_BYTES, onError: (c) => refuse(c, 413) }), async (c) => {
+    let value: unknown;
+    try {
+      value = JSON.parse(await c.req.text());
+    } catch {
+      return refuse(c, 400);
+    }
+    const event = parseHookEvent(value);
+    if (event === undefined) return refuse(c, 400);
+    const row = options.indexer
+      .latest()
+      ?.groups.flatMap((group) => group.sessions)
+      .find((session) => session.sessionId === event.sessionId);
+    if (row === undefined) return refuse(c, 404);
+    const at = now();
+    if (!allow(event.sessionId, at)) return refuse(c, 429);
+    const fresh = event.at >= at - HOOK_EVENT_MAX_AGE_MS && event.at <= at + HOOK_EVENT_MAX_SKEW_MS;
+    if (fresh && wantsPoll(event, row)) poll();
+    c.header('Cache-Control', 'no-store');
+    return c.body(null, 204);
+  });
+
+  return {
+    close() {
+      closed = true;
+      if (settle !== undefined) clearTimeout(settle);
+      settle = undefined;
+    },
+  };
+}

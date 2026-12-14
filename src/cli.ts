@@ -893,7 +893,8 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
   // The URL, pid and context limits only, never the token (W176). A run under npm run dev, which sets the marker,
   // doesn't replace a live CLI run's file. Deleted on close, and on exit, only while it's still this run's.
   // With the context limits (W246), written again whenever Preferences changes them.
-  serverFile = claimServerFile({ home: pitwallHome(), url: server.url, dev: marker !== undefined, contextLimits: contextLimits.limits() });
+  // The hook token (W264) goes beside it, in hook-token.json, 0600, never in server.json.
+  serverFile = claimServerFile({ home: pitwallHome(), url: server.url, dev: marker !== undefined, contextLimits: contextLimits.limits(), hookToken: server.hookToken });
   contextLimits.subscribe((limits) => serverFile?.setContextLimits(limits));
   process.once('exit', () => serverFile?.close());
 

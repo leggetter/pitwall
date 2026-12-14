@@ -80,6 +80,10 @@
 //                                      there: Host only, then mcp.ts: no Origin, POST, the running
 //                                      supervisor's own bearer token, JSON, at most 64 KiB. 404 with
 //                                      --no-supervisor
+//   /hooks/event                        outside /api/*, like /mcp (W264): Host only, then hookEvents.ts: no
+//                                      Origin, POST, this run's hook token (never the token or the apiKey),
+//                                      JSON, at most 1 KiB, a listed session, a per-session rate. It only
+//                                      asks the index to poll sooner; it sets no state
 //
 // The token can read the API, for scripts. The apiKey, which only a client
 // that answered a challenge gets, can read it too, and is the only credential
@@ -119,6 +123,7 @@ import { registerEditors, type EditorOptions } from './editors.js';
 import { registerEndSession, type EndOptions } from './end.js';
 import type { RunningServer, ServerOptions } from './index.js';
 import { registerMcp } from './mcp.js';
+import { registerHookEvents, type HookEventHandle } from './hookEvents.js';
 import { createSupervisorTools } from './mcpTools.js';
 import { readStatesDoc } from './referenceDocs.js';
 import { PrDismissalStore, registerPrDismissals, withDismissals } from './prDismissals.js';
@@ -243,6 +248,10 @@ export interface ServerInternals {
    */
   /** The only text the relay route sends a background session (W226). Tests pass their own; the server's is workerBrief()'s. */
   relayWorkerText?: (sessionId: string) => string | undefined;
+  /** The hook token (W264); tests pass their own. Default randomSecret(). */
+  hookToken?: string;
+  /** The hook route's clock and settle poll (W264); tests pass a clock and a short settle. */
+  hookEvents?: { now?: () => number; settleMs?: number };
   /** Clear and continue's waits (W168): tests shorten them. */
   clearTimings?: Partial<ClearTimings>;
   /** The automatic Clear and continue's delay, cap, clock and timers (W217 option A); tests make the delay short. */
@@ -298,6 +307,10 @@ export async function startServerWithInternals(
   // server process, so it dies with the process, and a page that reconnects
   // to a restarted server gets the new one from a fresh handshake.
   const apiKey = randomSecret();
+  // The plugin's state hooks' own token (W264): new each start, written only to $PITWALL_HOME/hook-token.json
+  // by the CLI (serverFile.ts), never logged, never sent to the page. It lets a hook ask for a poll, nothing else.
+  const hookToken = internals.hookToken ?? randomSecret();
+  let hookEvents: HookEventHandle | undefined;
   // The one-time codes that let a tab opened at a pitwall link get the token from a tab that has it (W175).
   const linkCodes = new LinkCodes();
   const peerCheck = internals.peerCheck ?? createPeerCheck();
@@ -563,6 +576,7 @@ export async function startServerWithInternals(
     registerClearAndContinue(app, { snapshots, runner: clearAndContinue, spawned, lineage, spinOffs, onClick: (id) => autoContinue.clicked(id), ...(recaps === undefined ? {} : { recapHandoff: (session) => recaps.handoffOf(session) }) });
     registerSupervisor(app, supervisor, supervisorActions);
     registerMcp(app, mcp);
+    hookEvents = registerHookEvents(app, { token: hookToken, indexer, ...internals.hookEvents });
     registerUsage(app, options.usage);
     registerContextLimits(app, contextLimits);
     registerHandoffMode(app, {
@@ -678,6 +692,7 @@ export async function startServerWithInternals(
   return {
     url: `http://${LOOPBACK_HOST}:${port}`,
     port,
+    hookToken,
     close() {
       // The supervisor's drafts denied first, while their calls can still be answered (W115).
       supervisor?.approvals().cancelAll("pitwall is closing, so this wasn't sent.");
@@ -686,6 +701,7 @@ export async function startServerWithInternals(
       for (const off of offDiagnostics) off();
       prs.stop();
       autoContinue.close();
+      hookEvents?.close();
       clientSnapshots.stop();
       snapshots.stop();
       supervised?.stop();
