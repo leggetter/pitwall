@@ -969,6 +969,23 @@ Branch from `main`, merge into `main` (Phil, 2026-11-18). Planned during M5.4; b
   - Checks first: the app shows a permission prompt from a Remote Control session and the answer reaches it; a background session asks about a tool left off its allowed list rather than denying it; and the session comes back after a pitwall restart and after the Mac sleeps.
   - Security review at xhigh: the first supervisor reachable from outside the machine.
 
+- **W263, Answer an interactive session's permission prompt from the page** (`w263-permission-prompt`, M; spike 027 first). From the comparison of the other pitwall projects (`docs/research/other-pitwalls.md`, [#444](https://github.com/leggetter/pitwall/pull/444)); Phil, 2026-12-14: plan the ones we're sure about. Phil: "a real UX frustration and makes the app feel incomplete. Having to go into terminal mode isn't great." Today a permission prompt in an interactive session shows in Needs you, but answering it means the Terminal tab. quanticstudios/pitwall and vvojciech/pitwall answer it from their UI.
+  - What: the Needs you card and the Session view show the prompt's tool and its input, with Allow and Deny; your click answers it in the session. Likely through a hook in the pitwall plugin that holds the prompt and asks pitwall's server, falling back to Claude Code's own prompt when pitwall doesn't answer.
+  - Spike 027 first: which documented Claude Code hook can answer a permission prompt (its event, its input, what it may return, its timeout), what the session shows while the hook waits, and what happens when pitwall isn't running, is restarted, or the page never answers. In throwaway `pitwall-test-*` sessions only. The same spike covers W264's channel from a hook to the server.
+  - Security: a security review at xhigh before it merges. The hook acts only on a click from the page, with the token, `Host` and `Origin` checks; the page shows exactly what will be allowed; no answer means the session's own prompt, never an allow; the supervisor can't answer one (D4).
+  - Status: Planned (Phil, 2026-12-14).
+- **W264, Hooks tell pitwall at once when a session starts waiting or ends its turn** (`w264-hook-push`, M). From the comparison of the other pitwall projects (`docs/research/other-pitwalls.md`, [#444](https://github.com/leggetter/pitwall/pull/444)); Phil, 2026-12-14: plan the ones we're sure about. Today Needs you learns a session is waiting from the 5-second poll and the transcript. aenzenith, quanticstudios, vvojciech and orca-pitwall use Claude Code's hooks.
+  - What: the pitwall plugin's Notification and Stop hooks tell pitwall's server, through `$PITWALL_HOME/server.json`, that the session is waiting for permission, waiting for you, or ended its turn; the snapshot updates at once. The poll stays, as the fallback and the source of truth when the two disagree. Fails soft: a hook that can't reach pitwall does nothing.
+  - Security: the hook's request carries the token and passes the `Host` and `Origin` checks; the server accepts a state change only for a session it already lists, and only the fields a hook may set. Reviewed at xhigh, since it is a new way into the server.
+  - Status: Planned (Phil, 2026-12-14), after spike 027.
+- **W265, One key opens the session that most recently started waiting** (`w265-next-waiting`, S). From the comparison of the other pitwall projects (`docs/research/other-pitwalls.md`, [#444](https://github.com/leggetter/pitwall/pull/444)); Phil, 2026-12-14: plan the ones we're sure about. quanticstudios/pitwall has it.
+  - What: a keyboard shortcut on the page opens the session that most recently joined Needs you, and pressed again, the next. It doesn't fire while you type in a field or the Terminal tab. The shortcut is listed where the page lists its others.
+  - Checks: unit tests for the key handling; the app check can't press keys on macOS (W64), so its part checks the order with clicks only.
+  - Status: Planned (Phil, 2026-12-14).
+- **W266, The Session view lists what a session left running** (`w266-left-running`, S). From the comparison of the other pitwall projects (`docs/research/other-pitwalls.md`, [#444](https://github.com/leggetter/pitwall/pull/444)); Phil, 2026-12-14: plan the ones we're sure about. orca-pitwall shows a session's background shells and loops.
+  - What: the Session view lists a background job's running tasks (Monitors, `/loop`s, background shells) from the jobs adapter's `inFlight` (`src/index/jobs.ts`, W262), so a job that looks idle but still runs work isn't mistaken for done. Read only; fails soft to nothing.
+  - Status: Planned (Phil, 2026-12-14).
+
 ### W240, publish pitwall to npm, so `npx @leggetter/pitwall` runs it (Phil, 2026-12-08)
 
 Phil, 2026-12-08, after the intro post on LinkedIn and X: "So, after." Today pitwall runs from a clone (`git clone`, `npm ci`, `npm run build`). The READMEs compared on 2026-12-08 that have a short quick start (T3 Code, Vibe Kanban, CloudCLI) start with one `npx` command or a binary.
@@ -1006,6 +1023,11 @@ Phil, 2026-12-08, after the intro post on LinkedIn and X: "So, after." Today pit
 
 ## Nice to have, later
 
+- **Ideas from the other pitwall projects** (`docs/research/other-pitwalls.md`, Phil, 2026-12-14): a backlog to consider, not planned. Phil reviews each before it gets a W number and is built.
+  - **Cost and cache per session:** the Session view's header shows the session's cost and cache share from the Usage ledger, and for an idle session when its prompt cache goes cold and what the next turn would cost (axlaser, orca-pitwall).
+  - **A diff linked to the turn that made it:** the Changes tab the plan already has, with each hunk linking to its turn in the Conversation tab (ashawareb, quanticstudios).
+  - **One message to many sessions:** select sessions in Needs you or a lead's workers and send one message to each, through the relay, on your click; busy sessions skipped (aenzenith).
+  - **A notification when a session starts waiting,** while the page is open in another tab (aenzenith). Set aside on 2026-11-26 ("Not for now"); here only so it isn't lost.
 - **Watch repos:** a `watchRepos` list in `~/.pitwall/config.json` (next to the roots and GitHub owners) names repos where you want every open PR, not only those you opened, are asked to review or are mentioned in. One more search per repo, `repo:owner/name is:pr is:open -author:@me archived:false`, shown under its own group, never in Needs you. Opt-in per repo keeps it quiet. Why: hookdeck/hookdeck-cli#490 was open and correctly unlisted, and Phil (2026-11-10) could see users wanting to name repos to be told of all their PRs. Not planned yet; an `assignee:@me` search was considered and left out.
 
 Small improvements that aren't needed now, gathered from reviews and try-outs so they don't get lost (Phil, 2026-11-02). None is planned yet. Bigger items have their own issues: Peers ([#99](https://github.com/leggetter/pitwall/issues/99)), chatting with a session and hosted sessions ([#108](https://github.com/leggetter/pitwall/issues/108)), and the rest of the config file ([#101](https://github.com/leggetter/pitwall/issues/101)).
