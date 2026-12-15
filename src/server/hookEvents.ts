@@ -8,8 +8,15 @@
 //                       not POST, 405; Authorization `Bearer <hook token>`, compared in constant time, else 401;
 //                       Content-Type application/json, else 415; at most HOOK_EVENT_MAX_BODY_BYTES, else 413;
 //                       { session_id, event, notification_type?, at } checked, else 400; a session the
-//                       index doesn't list, 404; more than HOOK_EVENT_RATE_MAX in HOOK_EVENT_RATE_WINDOW_MS
-//                       for one session, 429; else 204.
+//                       index doesn't list, 404; an event that would ask for a poll when its session has
+//                       already asked for HOOK_EVENT_RATE_MAX in HOOK_EVENT_RATE_WINDOW_MS, 429; else 204.
+//
+// The rate limit counts only the events that ask for a poll (W264's security review, L1): it exists to bound
+// the polls one session's hook can cause, and an event that asks for none costs a parse and a lookup. Counting
+// every event let a busy session's tool calls, each a PostToolUse that changes nothing, use up the budget, so
+// the permission_prompt Notification after them got 429 and Needs you waited for the next poll. Now a burst of
+// tool calls never counts, and a process holding the token can keep a session at 429 only by making pitwall
+// poll it at the limit's rate; at worst a refused event waits for the ordinary poll, as without the hooks.
 //
 // The hook token is this run's own (server.ts makes it, like the apiKey), new at each start, written only
 // to `$PITWALL_HOME/hook-token.json` (0600, serverFile.ts) beside server.json, which never holds it. It
@@ -33,7 +40,7 @@ export const HOOK_EVENT_PATH = '/hooks/event';
 /** The most a hook's body may hold. The hook's own is under 200 bytes. */
 export const HOOK_EVENT_MAX_BODY_BYTES = 1024;
 
-/** At most this many events for one session in HOOK_EVENT_RATE_WINDOW_MS; more get 429. */
+/** At most this many events that ask for a poll, for one session, in HOOK_EVENT_RATE_WINDOW_MS; more get 429. Events that ask for none aren't counted. */
 export const HOOK_EVENT_RATE_MAX = 30;
 export const HOOK_EVENT_RATE_WINDOW_MS = 10_000;
 
@@ -116,7 +123,7 @@ export interface HookEventHandle {
 export function registerHookEvents(app: Hono, options: HookEventOptions): HookEventHandle {
   const now = options.now ?? Date.now;
   const settleMs = options.settleMs ?? HOOK_EVENT_SETTLE_MS;
-  /** Per session: the times of its events in the window. Only listed sessions get an entry, and old ones go. */
+  /** Per session: the times of its events that asked for a poll, in the window. Only listed sessions get an entry, and old ones go. */
   const recent = new Map<string, number[]>();
   let settle: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
@@ -182,9 +189,12 @@ export function registerHookEvents(app: Hono, options: HookEventOptions): HookEv
       .find((session) => session.sessionId === event.sessionId);
     if (row === undefined) return refuse(c, 404);
     const at = now();
-    if (!allow(event.sessionId, at)) return refuse(c, 429);
     const fresh = event.at >= at - HOOK_EVENT_MAX_AGE_MS && event.at <= at + HOOK_EVENT_MAX_SKEW_MS;
-    if (fresh && wantsPoll(event, row)) poll();
+    if (fresh && wantsPoll(event, row)) {
+      // Only an event that asks for a poll counts toward the rate (L1, above).
+      if (!allow(event.sessionId, at)) return refuse(c, 429);
+      poll();
+    }
     c.header('Cache-Control', 'no-store');
     return c.body(null, 204);
   });

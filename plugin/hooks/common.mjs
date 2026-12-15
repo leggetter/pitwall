@@ -143,9 +143,9 @@ export function readInput() {
 
 /**
  * Opens `file` for reading as a regular file of this user's: no link followed, no FIFO waited on.
- * Returns the descriptor and size; the caller closes it. Throws on anything else.
+ * Returns the descriptor, size and mode; the caller closes it. Throws on anything else.
  * @param {string} file
- * @returns {{ fd: number, size: number }}
+ * @returns {{ fd: number, size: number, mode: number }}
  */
 function openRegular(file) {
   const fd = openSync(file, OPEN_FLAGS);
@@ -153,7 +153,7 @@ function openRegular(file) {
     const stat = fstatSync(fd);
     const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
     if (!stat.isFile() || (uid !== undefined && stat.uid !== uid)) throw new Error('not a regular file of ours');
-    return { fd, size: stat.size };
+    return { fd, size: stat.size, mode: stat.mode };
   } catch (error) {
     closeSync(fd);
     throw error;
@@ -241,16 +241,20 @@ export function readMeta(file) {
 
 /**
  * A small JSON object from a regular file of this user's, opened without following a link and
- * without blocking on a FIFO; undefined past `max` bytes or on any error.
+ * without blocking on a FIFO; undefined past `max` bytes or on any error. With `privateOnly`, also
+ * undefined when anyone else may read or write it (not checked on Windows), checked on the same open
+ * the contents are read from, so the file can't be swapped between the check and the read.
  * @param {string} file
  * @param {number} max
+ * @param {{ privateOnly?: boolean }} [options]
  * @returns {Record<string, unknown> | undefined}
  */
-function readJsonRecord(file, max) {
+function readJsonRecord(file, max, options = {}) {
   try {
-    const { fd, size } = openRegular(file);
+    const { fd, size, mode } = openRegular(file);
     try {
       if (size > max) return undefined;
+      if (options.privateOnly === true && process.platform !== 'win32' && (mode & 0o077) !== 0) return undefined;
       const buffer = Buffer.alloc(size);
       let read = 0;
       while (read < size) {
@@ -375,14 +379,9 @@ const HOOK_TOKEN = /^[A-Za-z0-9_-]{32,128}$/;
  */
 export function readHookToken(file, url) {
   try {
-    const { fd } = openRegular(file);
-    try {
-      const st = fstatSync(fd);
-      if (process.platform !== 'win32' && (st.mode & 0o077) !== 0) return undefined;
-    } finally {
-      closeSync(fd);
-    }
-    const value = readJsonRecord(file, 1024);
+    // The mode is checked on the open the token is read from (W264's security review, L3): checking one open
+    // and reading a second let the file be swapped for a readable one between the two.
+    const value = readJsonRecord(file, 1024, { privateOnly: true });
     if (value === undefined || value.url !== url || typeof value.token !== 'string' || !HOOK_TOKEN.test(value.token)) return undefined;
     return value.token;
   } catch {

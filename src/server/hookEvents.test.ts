@@ -197,11 +197,22 @@ describe('the hook route’s checks', () => {
     expect(state.polls).toBe(1);
   });
 
-  it(`rate-limits each session to ${HOOK_EVENT_RATE_MAX} events in 10 s, apart from the others`, async () => {
+  it(`rate-limits each session to ${HOOK_EVENT_RATE_MAX} events that ask for a poll in 10 s, apart from the others`, async () => {
     const { server } = await start();
     for (let i = 0; i < HOOK_EVENT_RATE_MAX; i++) expect((await post(server.port, event({ event: 'Stop', notification_type: undefined }))).status).toBe(204);
     expect((await post(server.port, event())).status).toBe(429);
     expect((await post(server.port, event({ session_id: OTHER }))).status).toBe(204);
+  });
+
+  it('never counts events that ask for no poll: a burst of tool calls doesn’t refuse the prompt after it (security review, L1)', async () => {
+    // The reviewer's case: a busy session's PostToolUse events, each 204 with no poll, then its permission_prompt.
+    const { server, state } = await start();
+    for (let i = 0; i < HOOK_EVENT_RATE_MAX * 3; i++) expect((await post(server.port, event({ event: 'PostToolUse', notification_type: undefined }))).status).toBe(204);
+    // Stale events ask for no poll either, so they don't count.
+    for (let i = 0; i < HOOK_EVENT_RATE_MAX; i++) expect((await post(server.port, event({ at: NOW - 31_000 }))).status).toBe(204);
+    expect(state.polls).toBe(0);
+    expect((await post(server.port, event())).status).toBe(204);
+    expect(state.polls).toBe(1);
   });
 
   it('takes an event older than 30 s, or ahead of the clock, but polls nothing for it', async () => {
