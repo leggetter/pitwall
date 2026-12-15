@@ -115,6 +115,11 @@ export interface ServerOptions {
 export interface RunningServer {
   url: string;
   port: number;
+  /**
+   * This run's hook token (W264), for the CLI to write to `$PITWALL_HOME/hook-token.json` (serverFile.ts) and
+   * nowhere else: never logged, never sent to the page. It is taken only by POST /hooks/event (hookEvents.ts).
+   */
+  hookToken: string;
   close(): Promise<void>;
 }
 

@@ -96,7 +96,10 @@ plugin/                  the pitwall plugin (W176), for the sessions pitwall wat
                          hooks/subagentGuard.mjs (PreToolUse on SendMessage: refuses a message to a finished sub-agent past
                          the sub-agent limit), hooks/subagentNudge.mjs (PostToolUse: tells a sub-agent past that limit, and
                          twice it, to finish and report), hooks/handoffNudge.mjs (the Stop hook W133 had in .claude/hooks/)
-                         and hooks/common.mjs (what they share: is pitwall running, safe tail reads, the nudge state). The
+                         and hooks/common.mjs (what they share: is pitwall running, safe tail reads, the nudge state). W264
+                         added hooks/sessionEvent.mjs (async, on UserPromptSubmit, Notification, PostToolUse and Stop: posts
+                         the session id and event to POST /hooks/event, src/server/hookEvents.ts, with the token in
+                         $PITWALL_HOME/hook-token.json; the server only polls sooner). The
                          limits are pitwall's contextLimits setting (W246), read from server.json;
                          their tests and kit are src/plugin/*.test.ts and pluginHookKit.ts. The server adds
                          `--plugin-dir=<dist/plugin>`, the copy `npm run build` makes (scripts/copy-plugin.mjs), to the

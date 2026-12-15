@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { claimServerFile, isAlive, isPid, isServerUrl, readServerFile, SERVER_FILE_MAX_BYTES, SERVER_FILE_NAME } from './serverFile.js';
+import { claimServerFile, HOOK_TOKEN_FILE_NAME, isAlive, isPid, isServerUrl, readHookTokenFile, readServerFile, SERVER_FILE_MAX_BYTES, SERVER_FILE_NAME } from './serverFile.js';
 
 const posix = process.platform !== 'win32';
 let tmp: string;
@@ -185,6 +185,55 @@ describe('claimServerFile', () => {
     const dir = home();
     claimServerFile({ home: dir, url: 'http://localhost:4601', dev: false, pid: 101, alive, reclaimMs: 0 });
     expect(existsSync(fileOf(dir))).toBe(false);
+  });
+});
+
+describe('the hook token file (W264)', () => {
+  const TOKEN_A = 'a'.repeat(43);
+  const TOKEN_B = 'b'.repeat(43);
+  const tokenOf = (dir: string) => path.join(dir, HOOK_TOKEN_FILE_NAME);
+
+  it('writes the token beside server.json, 0600, never in it, and deletes it with it on close', () => {
+    const dir = home();
+    const handle = claimServerFile({ home: dir, url: URL_A, dev: false, pid: 101, alive, reclaimMs: 0, hookToken: TOKEN_A });
+    expect(JSON.parse(readFileSync(tokenOf(dir), 'utf8'))).toEqual({ v: 1, url: URL_A, token: TOKEN_A });
+    expect(readFileSync(fileOf(dir), 'utf8')).not.toContain(TOKEN_A);
+    if (posix) expect(statSync(tokenOf(dir)).mode & 0o777).toBe(0o600);
+    expect(readHookTokenFile(tokenOf(dir))).toEqual({ url: URL_A, token: TOKEN_A });
+    handle.close();
+    expect(existsSync(tokenOf(dir))).toBe(false);
+  });
+
+  it('only the run that owns server.json writes it: a dev run beside a live CLI run leaves the CLI run’s token', () => {
+    const dir = home();
+    const cli = claimServerFile({ home: dir, url: URL_A, dev: false, pid: 101, alive, reclaimMs: 0, hookToken: TOKEN_A });
+    const dev = claimServerFile({ home: dir, url: URL_B, dev: true, pid: 102, alive, reclaimMs: 0, hookToken: TOKEN_B });
+    expect(readHookTokenFile(tokenOf(dir))).toEqual({ url: URL_A, token: TOKEN_A });
+    dev.close();
+    expect(readHookTokenFile(tokenOf(dir))).toEqual({ url: URL_A, token: TOKEN_A });
+    cli.close();
+  });
+
+  it('a new start replaces the token: one token per run', () => {
+    const dir = home();
+    claimServerFile({ home: dir, url: URL_A, dev: false, pid: 101, alive, reclaimMs: 0, hookToken: TOKEN_A });
+    claimServerFile({ home: dir, url: URL_B, dev: false, pid: 102, alive, reclaimMs: 0, hookToken: TOKEN_B });
+    expect(readHookTokenFile(tokenOf(dir))).toEqual({ url: URL_B, token: TOKEN_B });
+  });
+
+  it('reads back only a private regular file with a URL and a token', () => {
+    const dir = home();
+    const file = tokenOf(dir);
+    const write = (value: unknown, mode = 0o600) => {
+      writeFileSync(file, JSON.stringify(value), { mode });
+      chmodSync(file, mode);
+    };
+    write({ v: 1, url: URL_A, token: TOKEN_A }, 0o640);
+    if (posix) expect(readHookTokenFile(file)).toBeUndefined();
+    write({ v: 1, url: 'http://localhost:1', token: TOKEN_A });
+    expect(readHookTokenFile(file)).toBeUndefined();
+    write({ v: 1, url: URL_A, token: 'short' });
+    expect(readHookTokenFile(file)).toBeUndefined();
   });
 });
 
