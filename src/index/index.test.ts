@@ -7,7 +7,8 @@ import { DEFAULT_POLL_INTERVAL_MS, type IndexSnapshot, type PrLink, type RelayAl
 import { createAgentsSource, type AgentRow, type AgentsResult } from './agents.js';
 import { createEndedScanner, type EndedScanner, type EndedSession } from './ended.js';
 import { createGroupResolver } from './grouping.js';
-import { createIndexer, startIndexer, stoppedHere, type IndexerDeps, withJobLinks } from './index.js';
+import { createIndexer, startIndexer, stoppedElsewhere, stoppedHere, type IndexerDeps, withJobLinks } from './index.js';
+import { createStopNoteStore, STOP_NOTES_MAX_BYTES } from './stopNotes.js';
 import { createJobReader, type JobNeeds } from './jobs.js';
 import { createSubagentTracker } from './subagents.js';
 import { createTranscriptReader, encodeProjectDir, type TranscriptInfo } from './transcripts.js';
@@ -2282,5 +2283,146 @@ describe('stoppedHere (W252)', () => {
     expect(stops.has(id)).toBe(true);
     expect(stoppedHere(stops, done, id, new Date(STOP_AT + 1_000).toISOString())).toBe(done);
     expect(stops.has(id)).toBe(false);
+  });
+});
+
+// W268: pitwall's own Stop is kept across restarts, and a stop from a terminal is read from the daemon's log.
+describe('stopped jobs across restarts and from a terminal (W268)', () => {
+  const ID = '00000000-0000-4000-8000-000000000268';
+  const SHORT = 'a268a268';
+  const STOP_AT = NOW - 30_000;
+  const done = (overrides: Partial<AgentRow> = {}) =>
+    row(ID, '/work/repo/a', { kind: 'background', shortId: SHORT, pid: undefined, status: undefined, state: 'done', startedAt: new Date(NOW - 60_000).toISOString(), ...overrides });
+  let dir: string;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    dir = await mkdtemp(path.join(os.tmpdir(), 'pitwall-w268-'));
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const stateOf = (indexer: ReturnType<typeof createIndexer>) => indexer.latest()?.groups.flatMap((g) => g.sessions).find((s) => s.sessionId === ID)?.state;
+
+  it("keeps pitwall's Stop across a restart, and drops it once the job runs again", async () => {
+    const file = path.join(dir, 'home', 'stop-notes.json');
+    const first = harness();
+    first.state.result = { ok: true, rows: [done({ pid: 4000, status: 'idle' })] };
+    const before = createIndexer({ roots: ['/work'] }, { ...first.deps, stopNotes: createStopNoteStore(file) });
+    await flush();
+    before.noteStopped?.(ID, STOP_AT);
+    first.state.result = { ok: true, rows: [done()] };
+    await flush();
+    expect(stateOf(before)).toBe('stopped');
+    before.stop();
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ v: 1, stops: { [ID]: STOP_AT } });
+
+    // A restart: a new index on the same file still lists the job as stopped.
+    const second = harness();
+    second.state.result = { ok: true, rows: [done()] };
+    const after = createIndexer({ roots: ['/work'] }, { ...second.deps, stopNotes: createStopNoteStore(file) });
+    await flush();
+    expect(stateOf(after)).toBe('stopped');
+
+    // A resume: a process started after the stop drops the note, on disk too.
+    second.state.result = { ok: true, rows: [done({ pid: 4001, status: 'busy', startedAt: new Date(NOW).toISOString() })] };
+    after.pollSoon();
+    await flush();
+    expect(stateOf(after)).toBe('done');
+    after.stop();
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ v: 1, stops: {} });
+  });
+
+  it('drops a kept note once the transcript has activity after the stop', async () => {
+    const file = path.join(dir, 'stop-notes.json');
+    await writeFile(file, JSON.stringify({ v: 1, stops: { [ID]: STOP_AT } }), { mode: 0o600 });
+    const { state, deps } = harness();
+    state.result = { ok: true, rows: [done()] };
+    state.transcripts.set(ID, { transcript: 'ok', lastActivityAt: new Date(STOP_AT + 1_000).toISOString() } as TranscriptInfo);
+    const indexer = createIndexer({ roots: ['/work'] }, { ...deps, stopNotes: createStopNoteStore(file) });
+    await flush();
+    expect(stateOf(indexer)).toBe('done');
+    indexer.stop();
+    expect(JSON.parse(await readFile(file, 'utf8')).stops).toEqual({});
+  });
+
+  it('starts with no notes from a file that is bad, too big or a link, and still polls', async () => {
+    const files = { bad: path.join(dir, 'bad.json'), big: path.join(dir, 'big.json'), link: path.join(dir, 'link.json') };
+    await writeFile(files.bad, '{ not json', { mode: 0o600 });
+    await writeFile(files.big, JSON.stringify({ v: 1, stops: { [ID]: STOP_AT }, pad: 'x'.repeat(STOP_NOTES_MAX_BYTES) }), { mode: 0o600 });
+    await writeFile(path.join(dir, 'target.json'), JSON.stringify({ v: 1, stops: { [ID]: STOP_AT } }), { mode: 0o600 });
+    await symlink(path.join(dir, 'target.json'), files.link);
+    for (const file of Object.values(files)) {
+      const { state, deps } = harness();
+      state.result = { ok: true, rows: [done()] };
+      const indexer = createIndexer({ roots: ['/work'] }, { ...deps, stopNotes: createStopNoteStore(file) });
+      await flush();
+      expect(stateOf(indexer)).toBe('done');
+      indexer.stop();
+    }
+  });
+
+  it("keeps a job that asked in Needs you's reach when nothing says it was stopped (W252)", async () => {
+    const { state, deps } = harness();
+    state.result = { ok: true, rows: [done()] };
+    const settles = new Map([[SHORT, { how: 'done' as const, atMs: STOP_AT }]]);
+    const indexer = createIndexer({ roots: ['/work'] }, { ...deps, daemonLog: { settles: async () => settles } });
+    await flush();
+    expect(stateOf(indexer)).toBe('done');
+    indexer.stop();
+  });
+
+  it("lists a done job `claude stop` ended from a terminal as stopped, by the daemon's log", async () => {
+    const { state, deps } = harness();
+    state.result = { ok: true, rows: [done()] };
+    const indexer = createIndexer({ roots: ['/work'] }, { ...deps, daemonLog: { settles: async () => new Map([[SHORT, { how: 'killed' as const, atMs: STOP_AT }]]) } });
+    await flush();
+    expect(stateOf(indexer)).toBe('stopped');
+    indexer.stop();
+  });
+
+  it('lists the job as Claude Code does when the daemon log reader throws', async () => {
+    const { state, deps } = harness();
+    state.result = { ok: true, rows: [done()] };
+    const indexer = createIndexer({ roots: ['/work'] }, { ...deps, daemonLog: { settles: async () => Promise.reject(new Error('boom')) } });
+    await flush();
+    expect(stateOf(indexer)).toBe('done');
+    indexer.stop();
+  });
+});
+
+describe('stoppedElsewhere (W268)', () => {
+  const STOP_AT = Date.parse('2026-12-17T20:00:44.910Z');
+  const done = {
+    sessionId: '00000000-0000-4000-8000-000000000268',
+    shortId: 'a268a268',
+    name: 'pitwall-test-w268',
+    kind: 'background',
+    cwd: '/made-up/work/repo',
+    startedAt: new Date(STOP_AT - 50_000).toISOString(),
+    state: 'done',
+  } as const;
+  const killed = new Map([['a268a268', { how: 'killed' as const, atMs: STOP_AT }]]);
+
+  it('lists a done job with no process whose last end was a `claude stop` as stopped', () => {
+    expect(stoppedElsewhere(done, killed).state).toBe('stopped');
+    expect(stoppedElsewhere(done, killed, new Date(STOP_AT - 40_000).toISOString()).state).toBe('stopped');
+  });
+
+  it('leaves a job that ended any other way, is running, is in another state or is interactive', () => {
+    expect(stoppedElsewhere(done, new Map([['a268a268', { how: 'done', atMs: STOP_AT }]]))).toBe(done);
+    expect(stoppedElsewhere(done, new Map())).toBe(done);
+    expect(stoppedElsewhere({ ...done, pid: 4000 }, killed).state).toBe('done');
+    expect(stoppedElsewhere({ ...done, state: 'blocked' }, killed).state).toBe('blocked');
+    expect(stoppedElsewhere({ ...done, kind: 'interactive' }, killed).kind).toBe('interactive');
+    expect(stoppedElsewhere({ ...done, shortId: undefined }, killed).state).toBe('done');
+  });
+
+  it('leaves a job whose stop came before its latest start, or that has activity after the stop', () => {
+    expect(stoppedElsewhere({ ...done, startedAt: new Date(STOP_AT + 1_000).toISOString() }, killed).state).toBe('done');
+    expect(stoppedElsewhere(done, killed, new Date(STOP_AT + 1_000).toISOString()).state).toBe('done');
   });
 });

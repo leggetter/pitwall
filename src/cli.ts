@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ConfigError, loadConfig, ownersByRoot, type LoadedConfig } from './config.js';
 import { startIndexer } from './index/index.js';
+import { STOP_NOTES_FILE } from './index/stopNotes.js';
 import { createPrPoller, prsOff } from './prs/index.js';
 import { DiagnosticsLog } from './server/diagnostics.js';
 import { LineageStore } from './server/lineage.js';
@@ -811,6 +812,8 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
     // Its messages to the supervisor, and Claude Code's refusal of them, too (W138), with or without
     // --no-supervisor, since a session can still hold a message from an earlier run's.
     supervisorName: SUPERVISOR_NAME,
+    // pitwall's own Stop, kept across restarts (W268), so a job it stopped doesn't come back into Needs you.
+    stopNotesFile: join(pitwallHome(), STOP_NOTES_FILE),
   });
   // Set once the launch file is written, for a per-run token only. The first
   // page to authenticate has read it, so it's deleted then, rather than left
