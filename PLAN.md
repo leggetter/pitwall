@@ -1028,7 +1028,13 @@ Branch from `main`, merge into `main` (Phil, 2026-11-18). Planned during M5.4; b
     - **Report to… counts as a start, worded "now reports to you":** the lead learns of every new worker, however it was linked; one linked already finished gets nothing.
     - **The setting:** `leadNotices` in the config file, on by default, and an override for the run in Preferences, Context limits, under the hand-off mode: both are server settings about how a session hands work on, so no new tab.
     - **No rate limit of its own:** at most one message per lead per turn, by the holds above, and one per worker per change.
-  - **Left:** a worker resumed after it finished isn't told as started again; the lead hears its next wait or finish.
+    - **Each message's outcome goes to the diagnostics log** (`lead-notice`: the lead's id, how many workers, the relay's status or `busy`), never the text: a notice is sent at most once, so a failed one must be findable. The live check needed it to see why the first run's messages didn't go.
+  - **Live check (2026-12-17):** a throwaway pitwall (own `PITWALL_HOME` under `~/tmp`, port 4731, `--no-recaps --no-supervisor --no-prs --no-usage`), a lead started through the spawn route with role lead and a worker started under it with worker-started, as Start a worker… does, both `pitwall-test-w267-*` on Haiku in a folder under `~/tmp`. The lead got, through `pitwall-relay`: `Worker "pitwall-test-w267-worker" (3d8b238e, http://127.0.0.1:4731/?session=…) started, and is waiting on your user for what Claude Code says it needs.` After `claude stop` on the worker, the notice was held while the lead itself was in Needs you, and went once it was snoozed: `… was stopped without a report to you.` Both `delivered` in the diagnostics log. All removed afterwards.
+    - **Found on the way:** a `PITWALL_HOME` under a group-writable folder fails pitwall's folder checks, so nothing is written there and the relay can't start; the first run's notices failed for that reason, not the feature's.
+  - **Left:**
+    - A worker resumed after it finished isn't told as started again; the lead hears its next wait or finish.
+    - A background worker's question can show as Claude Code's own reason (`claude-code`, "blocked"), so the notice says "what Claude Code says it needs" rather than "a question".
+    - In the live check, the lead's reply to the first notice put the lead itself in Needs you (`claude-code`), which holds every later notice until you answer, flag or snooze it, as the hold is meant to. A lead that ends its turn on a notice without asking you anything shouldn't land there; for the review and Phil's use.
 
 ### W240, publish pitwall to npm, so `npx @leggetter/pitwall` runs it (Phil, 2026-12-08)
 

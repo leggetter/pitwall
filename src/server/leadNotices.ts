@@ -31,7 +31,7 @@
 // transcript claims.
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { LEAD_NOTICES_DEFAULT, LEAD_NOTICES_PATH, type IndexSnapshot, type LeadNoticeSettings, type SessionSummary } from '../shared/protocol.js';
+import { LEAD_NOTICES_DEFAULT, LEAD_NOTICES_PATH, type IndexSnapshot, type LeadNoticeSettings, type RelayStatus, type SessionSummary } from '../shared/protocol.js';
 import { isBusy, needsAttention } from '../shared/needsYou.js';
 import { LEAD_BRIEF_NAME_MAX, leadNameCharacter } from './leadBrief.js';
 import type { LeadStore, LeadTree } from './leads.js';
@@ -236,7 +236,7 @@ export interface LeadNoticesOptions {
   port: () => number | undefined;
   now?: () => number;
   /** Told each message's outcome, for tests and the diagnostics log. Never the text. */
-  onSent?: (leadId: string, workers: number, status: string) => void;
+  onSent?: (leadId: string, workers: number, status: RelayStatus | 'busy') => void;
 }
 
 function phaseOf(session: SessionSummary): Phase {
@@ -369,7 +369,7 @@ export class LeadNotices {
     this.#sending = true;
     const text = noticeText(items.map((item) => noticeLine(item.worker, item.notice, port)));
     void (async () => {
-      let status = 'failed';
+      let status: RelayStatus | 'busy' = 'failed';
       try {
         const outcome = await this.#options.relay.send(target, text);
         status = outcome.status;
@@ -382,7 +382,7 @@ export class LeadNotices {
             queue.retryAt = this.#now() + outcome.retryAfterSeconds * 1000;
           }
         } else if (queue !== undefined) {
-          // Delivered, uncertain or failed: each change is told at most once, never again.
+          // Delivered, held, refused, uncertain or failed: each change is told at most once, never again.
           queue.sentAt = this.#now();
           queue.busySince = false;
           delete queue.retryAt;

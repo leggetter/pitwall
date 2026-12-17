@@ -165,7 +165,21 @@ export interface ResumeCopyLine {
   idle?: true;
 }
 
-export type DiagnosticsLine = SessionStateLine | PollLine | StartLine | AutoLine | AutoLockLine | ResumeCopyLine;
+/** What came of a lead notice (W267), in the relay's words for its outcome, or `busy` when it was put back. */
+export const LEAD_NOTICE_OUTCOMES = ['delivered', 'held', 'refused', 'uncertain', 'failed', 'busy'] as const;
+export type LeadNoticeOutcome = (typeof LEAD_NOTICE_OUTCOMES)[number];
+
+/** A lead notice (W267): the lead, how many workers it named, and what came of it. Ids and counts only, never the text. */
+export interface LeadNoticeLine {
+  v: 1;
+  kind: 'lead-notice';
+  at: string;
+  sessionId: string;
+  workers: number;
+  outcome: LeadNoticeOutcome;
+}
+
+export type DiagnosticsLine = SessionStateLine | PollLine | StartLine | AutoLine | AutoLockLine | ResumeCopyLine | LeadNoticeLine;
 
 export interface DiagnosticsLogOptions {
   /** pitwall's home. Without one nothing is written. */
@@ -207,6 +221,10 @@ export class DiagnosticsLog {
   }
 
   /** Writes what a resume that started a copy came to (W196). */
+  leadNotice(line: Omit<LeadNoticeLine, 'v' | 'at' | 'kind'>): void {
+    this.#append({ v: 1, kind: 'lead-notice', at: this.#now().toISOString(), ...line });
+  }
+
   resumeCopy(line: Omit<ResumeCopyLine, 'v' | 'at' | 'kind'>): void {
     this.#append({ v: 1, kind: 'resume-copy', at: this.#now().toISOString(), ...line });
   }
@@ -420,6 +438,11 @@ export function parseDiagnosticsLine(raw: string): DiagnosticsLine | undefined {
     const holder = value.holder;
     if (typeof holder !== 'number' || !Number.isSafeInteger(holder) || holder <= 0 || holder > 0xffffffff) return undefined;
     return { v: 1, kind: 'auto-lock', at: value.at, holder };
+  }
+  if (value.kind === 'lead-notice') {
+    if (typeof value.sessionId !== 'string' || value.sessionId.length > SESSION_ID_MAX || !isSafeSessionId(value.sessionId)) return undefined;
+    if (!count(value.workers) || !oneOf(LEAD_NOTICE_OUTCOMES, value.outcome)) return undefined;
+    return { v: 1, kind: 'lead-notice', at: value.at, sessionId: value.sessionId, workers: value.workers, outcome: value.outcome };
   }
   if (value.kind === 'resume-copy') {
     const safeId = (id: unknown): id is string => typeof id === 'string' && id.length <= SESSION_ID_MAX && isSafeSessionId(id);

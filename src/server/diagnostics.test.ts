@@ -214,6 +214,11 @@ describe('NeedsYouRecorder', () => {
     expect(parseDiagnosticsLine(JSON.stringify({ ...copy, note: 'free text' }))).toEqual(copy);
     expect(parseDiagnosticsLine(JSON.stringify({ ...copy, copy: '../x', idle: 'yes' }))).toEqual({ v: 1, kind: 'resume-copy', at: copy.at, sessionId: ID, outcome: 'removed' });
     expect(parseDiagnosticsLine(JSON.stringify({ ...copy, outcome: 'deleted' }))).toBeUndefined();
+    // A lead notice (W267): the lead, a count and the outcome, never the text.
+    const notice = { v: 1, kind: 'lead-notice', at: '2026-12-17T10:00:00.000Z', sessionId: ID, workers: 2, outcome: 'delivered' };
+    expect(parseDiagnosticsLine(JSON.stringify({ ...notice, text: 'free text' }))).toEqual(notice);
+    expect(parseDiagnosticsLine(JSON.stringify({ ...notice, outcome: 'sent' }))).toBeUndefined();
+    expect(parseDiagnosticsLine(JSON.stringify({ ...notice, workers: -1 }))).toBeUndefined();
   });
 });
 
