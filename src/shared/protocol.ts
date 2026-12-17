@@ -3577,6 +3577,30 @@ export interface HandoffThreadUpdate {
   mode: HandoffMode | null;
 }
 
+/**
+ * Lead notices (W267): whether pitwall tells a lead you marked when one of its workers starts, starts
+ * waiting on you, or finishes. GET answers LeadNoticeSettings; POST takes a LeadNoticeUpdate and answers
+ * LeadNoticeSettings, or 400 { error }. On by default.
+ */
+export const LEAD_NOTICES_PATH = '/api/lead-notices';
+export const LEAD_NOTICES_DEFAULT = true;
+
+export interface LeadNoticeSettings {
+  builtIn: boolean;
+  /** The config file's `leadNotices`, when it has one. */
+  config?: boolean;
+  /** The app's override for this run, when there is one. */
+  override?: boolean;
+  effective: boolean;
+  /** The config file's path, when one was read. */
+  configFile?: string;
+}
+
+/** POST LEAD_NOTICES_PATH's body: the override, or null for none. */
+export interface LeadNoticeUpdate {
+  override: boolean | null;
+}
+
 export interface HandoffThreadSettings {
   /** The thread's first session id, which the choice is kept by. */
   thread: string;

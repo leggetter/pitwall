@@ -72,6 +72,8 @@
 //     POST /api/context-limits          (W246), pitwall's, the config file's and the app's for this run;
 //                                      POST replaces the app's, JSON (else 415), at most 1 KiB (else 413),
 //                                      each value checked, else 400 and nothing changes
+//   GET /api/lead-notices,              then leadNotices.ts: lead notices (W267) on or off, pitwall's, the config file's
+//     POST /api/lead-notices            and the app's for this run. JSON (else 415), at most 1 KiB (else 413), checked, else 400
 //   GET /api/handoff-mode,              then handoffMode.ts: the hand-off mode (W217), pitwall's, the config
 //     POST /api/handoff-mode,           file's and the app's for this run; POST /api/handoff-mode/thread sets a
 //     POST /api/handoff-mode/thread     listed session's thread's, kept by its first session id. JSON (else 415),
@@ -140,6 +142,7 @@ import { registerRelay } from './relayRoute.js';
 import { DIAGNOSTICS_INTERVAL_MS, DiagnosticsLog, NeedsYouRecorder } from './diagnostics.js';
 import { createFlagView, FlagStore, registerFlags } from './flags.js';
 import { createLeadsView, LeadStore, type LeadStoreOptions } from './leads.js';
+import { createLeadNoticeStore, LEAD_NOTICE_INTERVAL_MS, LeadNotices, registerLeadNotices, type LeadNoticesOptions } from './leadNotices.js';
 import { registerLeads } from './leadRoutes.js';
 import { leadBrief, workerBrief, type LiveNames } from './leadBrief.js';
 import { createLineageView, LineageStore } from './lineage.js';
@@ -292,6 +295,10 @@ export interface ServerInternals {
   readDerived?: LeadStoreOptions['readDerived'];
   /** W218 piece 2: the reads of workers' reports to their leads, for tests. */
   readReport?: LeadStoreOptions['readReport'];
+  /** W267: told each lead notice's outcome, for tests. */
+  onLeadNotice?: LeadNoticesOptions['onSent'];
+  /** W267: how often the server looks at the snapshot for lead notices. */
+  leadNoticeIntervalMs?: number;
 }
 
 export async function startServerWithInternals(
@@ -405,6 +412,17 @@ export async function startServerWithInternals(
   const recordTimer = setInterval(record, internals.diagnosticsIntervalMs ?? DIAGNOSTICS_INTERVAL_MS);
   recordTimer.unref();
   const offDiagnostics = [() => clearInterval(recordTimer), prs.subscribe(record), flags.subscribe(record), snoozes.subscribe(record)];
+  // Lead notices (W267): a lead you marked hears when one of its workers starts, waits on you or finishes, through
+  // the relay as flags' asks go, but not through recordedRelay: a notice is pitwall's own, so it doesn't count as
+  // your message for the automatic continues (W217). A timer, as the diagnostics log's, not a subscription to the
+  // index, whose listeners are its clients; snapshots.latest() is cached, so a look at an unchanged one is cheap.
+  // W264's hooks make the index poll at once, so the lead hears within LEAD_NOTICE_INTERVAL_MS of the poll.
+  const leadNoticeSetting = options.leadNotices ?? createLeadNoticeStore();
+  const leadNotices = new LeadNotices({ relay, leads, setting: leadNoticeSetting, port: () => port, ...(internals.onLeadNotice === undefined ? {} : { onSent: internals.onLeadNotice }) });
+  const noticeLook = () => leadNotices.observe(snapshots.latest());
+  const noticeTimer = setInterval(noticeLook, internals.leadNoticeIntervalMs ?? LEAD_NOTICE_INTERVAL_MS);
+  noticeTimer.unref();
+  const offLeadNotices = [() => clearInterval(noticeTimer), leads.subscribe(noticeLook), leadNoticeSetting.subscribe((on) => leadNotices.settingChanged(on))];
   // Every session this pitwall started or resumed, for its run: only those resume with the defaults for sessions (W119's review).
   const started = new Set<string>();
   // New sessions, from the spawn route and the supervisor's spawn_session (W115): one set of limits.
@@ -579,6 +597,7 @@ export async function startServerWithInternals(
     hookEvents = registerHookEvents(app, { token: hookToken, indexer, ...internals.hookEvents });
     registerUsage(app, options.usage);
     registerContextLimits(app, contextLimits);
+    registerLeadNotices(app, leadNoticeSetting);
     registerHandoffMode(app, {
       store: handoffModes,
       lineage,
@@ -699,6 +718,7 @@ export async function startServerWithInternals(
       offRecipients?.();
       // No more fetches, and no more 'prs' messages to clients that are closing.
       for (const off of offDiagnostics) off();
+      for (const off of offLeadNotices) off();
       prs.stop();
       autoContinue.close();
       hookEvents?.close();

@@ -44,6 +44,7 @@ import { createClaudeDefaultsReader } from './server/claudeDefaults.js';
 import { createWorkStore } from './server/work.js';
 import { createContextLimitStore } from './server/contextLimits.js';
 import { HandoffModeStore } from './server/handoffMode.js';
+import { createLeadNoticeStore } from './server/leadNotices.js';
 import { isPitwallOwn } from './server/own.js';
 import { OwnPids } from './server/trust.js';
 import { createUsageSource } from './usage/service.js';
@@ -762,6 +763,11 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
     ...(config.handoffMode === undefined ? {} : { config: config.handoffMode }),
     ...(config.found ? { configFile: config.file } : {}),
   });
+  // Lead notices (W267): the config file's `leadNotices`, then the app's override for this run. On by default.
+  const leadNotices = createLeadNoticeStore({
+    ...(config.leadNotices === undefined ? {} : { config: config.leadNotices }),
+    ...(config.found ? { configFile: config.file } : {}),
+  });
   const relay = createRelayManager({ work: () => work.choice('relay') });
   // Session lineage (W167): what each session continues, from the listing's changes and what a job's files say. Ids and paths only; no off switch.
   const lineage = new LineageStore({ home: pitwallHome() });
@@ -827,6 +833,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
       work,
       contextLimits,
       handoffMode,
+      leadNotices,
       ...(config.editor === undefined ? {} : { defaultEditor: config.editor }),
       onAuthenticated: () => launchFileUsed?.(),
       webRoot: resolveWebRoot(),
