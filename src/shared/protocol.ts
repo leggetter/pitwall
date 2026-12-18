@@ -3577,6 +3577,39 @@ export interface HandoffThreadUpdate {
   mode: HandoffMode | null;
 }
 
+/**
+ * Lead notices (W267): whether pitwall tells a lead you marked when one of its workers starts, starts
+ * waiting on you, or finishes. GET answers LeadNoticeSettings; POST takes a LeadNoticeUpdate and answers
+ * LeadNoticeSettings, or 400 { error }. On by default.
+ */
+export const LEAD_NOTICES_PATH = '/api/lead-notices';
+export const LEAD_NOTICES_DEFAULT = true;
+/**
+ * How every lead notice starts, as the relay sends it. The index reads a relay message that starts with
+ * it as neither a turn you joined nor a wake (W267's review, M2), and a recap labels it pitwall's notice,
+ * not yours. "No reply needed": a lead that replies, or asks you something, lands in Needs you, which
+ * holds every later notice.
+ */
+export const LEAD_NOTICE_LEAD_IN = "pitwall's automatic notice about your workers, not a message from your user. No reply needed.";
+
+export interface LeadNoticeSettings {
+  builtIn: boolean;
+  /** The config file's `leadNotices`, when it has one. */
+  config?: boolean;
+  /** The app's override for this run, when there is one. */
+  override?: boolean;
+  effective: boolean;
+  /** The config file's path, when one was read. */
+  configFile?: string;
+  /** pitwall was started with `--no-lead-notices`: off for the run, whatever the rest says, and POST is refused. */
+  off?: true;
+}
+
+/** POST LEAD_NOTICES_PATH's body: the override, or null for none. */
+export interface LeadNoticeUpdate {
+  override: boolean | null;
+}
+
 export interface HandoffThreadSettings {
   /** The thread's first session id, which the choice is kept by. */
   thread: string;

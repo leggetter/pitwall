@@ -100,11 +100,12 @@ pitwall focuses on running many Claude Code sessions as one body of work, with l
 
 ## Choose what pitwall sends off your machine
 
-pitwall listens on 127.0.0.1 only, has no account, and sends no telemetry. Three features send data off your machine, and each has a flag that turns it off:
+pitwall listens on 127.0.0.1 only, has no account, and sends no telemetry. Four features send data off your machine, and each has a flag that turns it off:
 
 - **Recaps** send excerpts of each session's transcript to Haiku through `claude -p`, at most 500 calls a day. They use your Claude login unless pitwall's environment gives `claude` other credentials. `--no-recaps` turns them off.
 - **The supervisor** sends your messages to Opus through `claude -p`, with what its read-only tools return: your sessions' list, their recaps, their latest turns, and short excerpts of what you and Claude said in them, up to 30 days back, when it searches. It starts only once you open it or message it. `--no-supervisor` turns it off.
 - **Pull requests** come from `gh api graphql` on github.com, with your GitHub login. `--no-prs` turns it off.
+- **Lead notices** type a short message into a session you marked as a lead when one of its workers starts, waits on you or finishes, through pitwall's relay, a Haiku session: so the relay's call and the lead's next turn send it to Claude. pitwall's fixed words only: a name pitwall started the worker with, its short id and link, and what it waits on, never the worker's text. `--no-lead-notices` turns them off.
 
 [What pitwall reads and sends](docs/privacy.md) lists every file and command pitwall reads, exactly what each call sends, and what pitwall does only when you click.
 

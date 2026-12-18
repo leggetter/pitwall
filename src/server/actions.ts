@@ -151,7 +151,7 @@ export interface ActionOptions {
   /** The server's token. Any variable whose value contains it is left out of a child's environment. */
   token?: string;
   /** Records each short id a spawn or a resume reports, so attach knows the session is starting (attach.ts). */
-  spawned?: Pick<RecentSpawns, 'add'>;
+  spawned?: Pick<RecentSpawns, 'add'> & Partial<Pick<RecentSpawns, 'noteName'>>;
   /**
    * Records each session id a resume brought back, so attach knows a session the snapshot still
    * shows as ended is starting (attach.ts). Keyed by session id, since an ended session has no short id.
@@ -867,6 +867,8 @@ export function createSpawnRunner(options: Omit<ActionOptions, 'spawner'> = {}):
         return { status: 502, result: { ok: false, error: `Claude Code didn't report the new session's id${line ? `: ${line}` : '.'} It may still appear in the list.` }, mayHaveStarted: true };
       }
       options.spawned?.add(started.shortId);
+      // The name pitwall passed, so a lead notice can tell it from a title Claude Code made (W267's review, L1).
+      if (spawn.name !== undefined) options.spawned?.noteName?.(started.shortId, spawn.name);
       options.started?.add(started.shortId);
       // With a profile, what it used, for a resume (W155). Never the skill: it runs once, as the first prompt's prefix.
       if (spawn.profile !== undefined) options.launches?.record(started.shortId, launchOf(spawn));
