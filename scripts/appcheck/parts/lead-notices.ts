@@ -14,7 +14,7 @@ const cell = `(() => { const v = ${row}?.querySelector('.work-select-value'); re
 
 const part: Part = {
   name: 'lead-notices',
-  title: "Lead notices' row in Preferences (W267): pitwall's own On, Off sent for the run, and its Reset; clicks only",
+  title: "Lead notices' row in Preferences (W267): pitwall's own On, Off sent for the run, its Reset, and --no-lead-notices; clicks only",
   async run(t) {
     const { page, server } = t;
 
@@ -43,6 +43,23 @@ const part: Part = {
       await page.settle(300);
       t.expectEqual(await page.evaluate(`${select}.value`), '', 'Reset puts it back on the default');
       t.expectEqual(server.records.leadNoticePosts.at(-1), { body: { override: null }, status: 200 }, 'sent again, with no override');
+      await page.click('Close', dialogButton('Close'));
+      await page.waitFor('the dialog to close', `!${DIALOG}`);
+    });
+
+    await t.step('started with --no-lead-notices: Off for the run, and no choice to make', async () => {
+      await t.fresh({ search: '?view=all' });
+      // After fresh(), which resets the fake server; Preferences reads the setting when it opens.
+      server.leadNoticesOff();
+      await openDialog(t, 'Preferences');
+      await page.click('Context limits', prefTab('Context limits'));
+      await page.waitFor('lead notices to load', `!!${select}`);
+      t.expectEqual(await page.evaluate(`${select}.disabled`), true, 'the choice is disabled');
+      t.expectEqual(await page.evaluate(`${row}?.querySelector('.work-select-main')?.textContent`), 'Off', 'Off');
+      t.expectEqual(await page.evaluate(`${row}?.querySelector('.work-select-from')?.textContent`), '--no-lead-notices', 'from the flag');
+      t.expectEqual(await page.evaluate(`${row}?.querySelector('.work-row-hint')?.textContent`), 'Off for this run: pitwall was started with --no-lead-notices', 'its hint says why');
+      await page.evaluate(`${select}.scrollIntoView({ block: 'center' })`);
+      await t.shot('lead-notices-off');
       await page.click('Close', dialogButton('Close'));
       await page.waitFor('the dialog to close', `!${DIALOG}`);
     });

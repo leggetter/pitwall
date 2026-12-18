@@ -7,6 +7,7 @@ import {
   applyEntry,
   applyLine,
   arrivedFrom,
+  isLeadNotice,
   ASSISTANT_TEXT_KEEP,
   assistantTextOf,
   contextTokensOf,
@@ -27,6 +28,7 @@ import {
   type Fields,
   type TranscriptReaderOptions,
 } from './transcripts.js';
+import { LEAD_NOTICE_LEAD_IN } from '../shared/protocol.js';
 
 // Synthetic transcript entries, shaped like Claude Code 2.1.301's JSONL. No real content.
 
@@ -507,6 +509,30 @@ describe('applyEntry: a turn something other than you started, what wakes a snoo
     const midTurn = peer('pitwall-relay');
     expect(fieldsOf(...idle(), user('again'), assistant([toolUse('Bash')], 'm2'), midTurn).lastRelayMs).toBe(at(midTurn));
     expect(fieldsOf(...idle(), peer('pitwall-test-peer')).lastRelayMs).toBeUndefined();
+  });
+
+  it("counts pitwall's own lead notice from the relay as neither a turn you joined nor a wake (W267's review, M2)", () => {
+    const notice = (body: string) =>
+      user(`Another Claude session sent a message:\n<cross-session-message from="/tmp/x.sock" from-name="pitwall-relay">${body}</cross-session-message>`, {
+        isMeta: true,
+        origin: { kind: 'peer', name: 'pitwall-relay' },
+      });
+    const lead = notice(`${LEAD_NOTICE_LEAD_IN} A worker (cccccccc) started.`);
+    expect(isLeadNotice(lead)).toBe(true);
+    const fields = fieldsOf(...idle(), lead);
+    expect(fields.lastRelayMs).toBeUndefined();
+    expect(fields.lastWokenMs).toBeUndefined();
+    // Your own message through the relay still counts, and so does one that only quotes the words.
+    const yours = notice(`Look at this: ${LEAD_NOTICE_LEAD_IN}`);
+    expect(isLeadNotice(yours)).toBe(false);
+    expect(fieldsOf(...idle(), yours).lastRelayMs).toBe(at(yours));
+    // The words from another session are no notice: it's a wake.
+    const peerWords = user(`Another Claude session sent a message:\n<cross-session-message from="/tmp/x.sock" from-name="pitwall-test-peer">${LEAD_NOTICE_LEAD_IN}</cross-session-message>`, {
+      isMeta: true,
+      origin: { kind: 'peer', name: 'pitwall-test-peer' },
+    });
+    expect(isLeadNotice(peerWords)).toBe(false);
+    expect(fieldsOf(...idle(), peerWords).lastWokenMs).toBe(at(peerWords));
   });
 
   it("reads a tag's from-name only at the text's start, never one quoted inside the message", () => {

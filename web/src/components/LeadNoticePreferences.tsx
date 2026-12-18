@@ -19,7 +19,7 @@ export const LEAD_NOTICE_TEXT = {
   name: 'Tell a lead about its workers',
   hint: 'When a worker starts, waits on you, or finishes',
   details:
-    "pitwall sends a lead you marked a short message, as you, through its relay, when one of its workers starts, starts waiting on you, or finishes. It names the worker and links it, in pitwall's own words, never the worker's text. Messages wait while the lead is at work or waiting on you, then go together. The config file's leadNotices keeps a choice across restarts.",
+    "pitwall sends a lead you marked a short message through its relay, as its own automatic notice, not as yours, when one of its workers starts, starts waiting on you, or finishes. It names the worker only by a name pitwall started it with, and links it, in pitwall's own words, never the worker's text. Messages wait while the lead is at work or waiting on you, then go together: at most one a minute and 12 an hour to a lead, and the same wait of one worker once in 5 minutes. The config file's leadNotices keeps a choice across restarts; --no-lead-notices turns them off for a run.",
   head: 'Notices',
   on: 'On',
   off: 'Off',
@@ -31,6 +31,8 @@ export const LEAD_NOTICE_TEXT = {
   loading: 'Loading lead notices…',
   failed: "pitwall couldn't load lead notices. Close Preferences and open it again to retry.",
   saveFailed: "pitwall couldn't save lead notices. Try again.",
+  offForRun: 'Off for this run: pitwall was started with --no-lead-notices',
+  flag: '--no-lead-notices',
 } as const;
 
 /** The settings in a server's answer, or undefined when it isn't one. */
@@ -43,6 +45,7 @@ export function readLeadNoticeSettings(body: unknown): LeadNoticeSettings | unde
     ...(typeof body.override === 'boolean' ? { override: body.override } : {}),
     effective: body.effective,
     ...(typeof body.configFile === 'string' ? { configFile: body.configFile } : {}),
+    ...(body.off === true ? { off: true as const } : {}),
   };
 }
 
@@ -123,7 +126,7 @@ export function LeadNoticePreferences({ initial }: { initial?: LeadNoticeSetting
   const value = settings.override;
   const fallback = settings.config ?? settings.builtIn;
   const source = settings.config !== undefined ? LEAD_NOTICE_TEXT.fromConfig : LEAD_NOTICE_TEXT.builtIn;
-  const from = value !== undefined ? LEAD_NOTICE_TEXT.changed : `${LEAD_NOTICE_TEXT.fromDefault} · ${source}`;
+  const from = settings.off === true ? LEAD_NOTICE_TEXT.flag : value !== undefined ? LEAD_NOTICE_TEXT.changed : `${LEAD_NOTICE_TEXT.fromDefault} · ${source}`;
   return (
     <div className="work-table lead-notices" data-lead-notices={settings.effective ? 'on' : 'off'}>
       <div className="work-row" role="group" aria-labelledby={`${id}-name`} aria-describedby={`${id}-hint`}>
@@ -147,7 +150,7 @@ export function LeadNoticePreferences({ initial }: { initial?: LeadNoticeSetting
             )}
           </div>
           <p className="field-hint work-row-hint" id={`${id}-hint`}>
-            <span>{LEAD_NOTICE_TEXT.hint}</span>
+            <span>{settings.off === true ? LEAD_NOTICE_TEXT.offForRun : LEAD_NOTICE_TEXT.hint}</span>
           </p>
         </div>
         <div className="work-row-fields">
@@ -160,6 +163,7 @@ export function LeadNoticePreferences({ initial }: { initial?: LeadNoticeSetting
                 id={`${id}-mode`}
                 className={value === undefined ? 'select-input' : 'select-input is-changed'}
                 value={value === undefined ? '' : value ? 'on' : 'off'}
+                disabled={settings.off === true}
                 onChange={(event) => {
                   const picked = event.currentTarget.value;
                   change(picked === 'on' ? true : picked === 'off' ? false : null);
@@ -170,7 +174,7 @@ export function LeadNoticePreferences({ initial }: { initial?: LeadNoticeSetting
                 <option value="off">{LEAD_NOTICE_TEXT.off}</option>
               </select>
               <span className="work-select-value" aria-hidden="true">
-                <span className="work-select-main">{word(value ?? fallback)}</span>
+                <span className="work-select-main">{word(settings.effective)}</span>
                 <span className="work-select-from">{from}</span>
               </span>
               <Icon name="select" className="select-icon" />

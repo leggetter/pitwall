@@ -3584,6 +3584,13 @@ export interface HandoffThreadUpdate {
  */
 export const LEAD_NOTICES_PATH = '/api/lead-notices';
 export const LEAD_NOTICES_DEFAULT = true;
+/**
+ * How every lead notice starts, as the relay sends it. The index reads a relay message that starts with
+ * it as neither a turn you joined nor a wake (W267's review, M2), and a recap labels it pitwall's notice,
+ * not yours. "No reply needed": a lead that replies, or asks you something, lands in Needs you, which
+ * holds every later notice.
+ */
+export const LEAD_NOTICE_LEAD_IN = "pitwall's automatic notice about your workers, not a message from your user. No reply needed.";
 
 export interface LeadNoticeSettings {
   builtIn: boolean;
@@ -3594,6 +3601,8 @@ export interface LeadNoticeSettings {
   effective: boolean;
   /** The config file's path, when one was read. */
   configFile?: string;
+  /** pitwall was started with `--no-lead-notices`: off for the run, whatever the rest says, and POST is refused. */
+  off?: true;
 }
 
 /** POST LEAD_NOTICES_PATH's body: the override, or null for none. */

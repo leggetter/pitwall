@@ -165,8 +165,12 @@ export interface ResumeCopyLine {
   idle?: true;
 }
 
-/** What came of a lead notice (W267), in the relay's words for its outcome, or `busy` when it was put back. */
-export const LEAD_NOTICE_OUTCOMES = ['delivered', 'held', 'refused', 'uncertain', 'failed', 'busy'] as const;
+/**
+ * What came of a lead notice (W267), in the relay's words for its outcome, or `busy` when it was put back.
+ * The rate caps' (its review, M3): `repeat-wait`, a worker's wait dropped because the same kind of wait
+ * was told within WAIT_REPEAT_MS; `hour-cap`, a message held because the lead had LEAD_HOUR_MAX in the hour.
+ */
+export const LEAD_NOTICE_OUTCOMES = ['delivered', 'held', 'refused', 'uncertain', 'failed', 'busy', 'repeat-wait', 'hour-cap'] as const;
 export type LeadNoticeOutcome = (typeof LEAD_NOTICE_OUTCOMES)[number];
 
 /** A lead notice (W267): the lead, how many workers it named, and what came of it. Ids and counts only, never the text. */
@@ -220,11 +224,12 @@ export class DiagnosticsLog {
     this.#append({ v: 1, kind: 'auto-lock', at: this.#now().toISOString(), ...line });
   }
 
-  /** Writes what a resume that started a copy came to (W196). */
+  /** Writes what came of a lead notice (W267), or why its rate caps kept one back. */
   leadNotice(line: Omit<LeadNoticeLine, 'v' | 'at' | 'kind'>): void {
     this.#append({ v: 1, kind: 'lead-notice', at: this.#now().toISOString(), ...line });
   }
 
+  /** Writes what a resume that started a copy came to (W196). */
   resumeCopy(line: Omit<ResumeCopyLine, 'v' | 'at' | 'kind'>): void {
     this.#append({ v: 1, kind: 'resume-copy', at: this.#now().toISOString(), ...line });
   }

@@ -418,7 +418,7 @@ export async function startServerWithInternals(
   // index, whose listeners are its clients; snapshots.latest() is cached, so a look at an unchanged one is cheap.
   // W264's hooks make the index poll at once, so the lead hears within LEAD_NOTICE_INTERVAL_MS of the poll.
   const leadNoticeSetting = options.leadNotices ?? createLeadNoticeStore();
-  const leadNotices = new LeadNotices({ relay, leads, setting: leadNoticeSetting, port: () => port, onSent: (leadId, workers, outcome) => {
+  const leadNotices = new LeadNotices({ relay, leads, setting: leadNoticeSetting, port: () => port, spawnedName: (shortId) => spawned.nameOf(shortId), onSent: (leadId, workers, outcome) => {
       // Ids, counts and the outcome only (diagnostics.ts), so a notice that didn't go can be found.
       diagnostics.leadNotice({ sessionId: leadId, workers, outcome });
       internals.onLeadNotice?.(leadId, workers, outcome);

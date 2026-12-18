@@ -341,6 +341,8 @@ export interface FakeServer {
   reset(options?: ResetOptions): void;
   /** The records cleared, and nothing else. */
   clearRecords(): void;
+  /** As `--no-lead-notices` (W267's review, L5): lead notices off for the run, POST refused, until reset(). */
+  leadNoticesOff(): void;
   /** Closes every attach socket with 1001, as pitwall does when it restarts (W206). */
   dropAttaches(): void;
   /** Writes made-up output to every open attach, as `claude attach` would draw it (W258). */
@@ -407,7 +409,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
   let limits = madeUpLimits();
   // The hand-off mode (W217): pitwall's own, `ask`, with no config file's and no lineage: each session is its own thread.
   let handoffModes = new built.handoffMode.HandoffModeStore();
-  const leadNotices = built.leadNotices.createLeadNoticeStore();
+  let leadNotices = built.leadNotices.createLeadNoticeStore();
   /** The world's snapshot with the limits and hand-off mode that apply, as the real server's decorated views give it. */
   const snapshotNow = (): IndexSnapshot => handoffModes.decorate({ ...world.snapshot(), contextLimits: limits.limits() }, undefined);
   // The uploads kept (W82), by id, and the names that have had their one failure.
@@ -1443,6 +1445,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       work = madeUpWork();
       limits = madeUpLimits();
       handoffModes = new built.handoffMode.HandoffModeStore();
+      leadNotices = built.leadNotices.createLeadNoticeStore();
       uploaded.clear();
       failedOnce.clear();
       resumeOrder.listedFirst = false;
@@ -1454,6 +1457,9 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     },
     writeAttaches(output) {
       for (const ws of attachSockets) ws.send(Buffer.from(output, 'utf8'), { binary: true });
+    },
+    leadNoticesOff() {
+      leadNotices = built.leadNotices.createLeadNoticeStore({ off: true });
     },
     clearRecords() {
       records = emptyRecords();

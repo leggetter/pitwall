@@ -11,9 +11,9 @@ const API_KEY = 'k'.repeat(43);
 const pathOf = (url: string) => new URL(url, 'http://127.0.0.1').pathname;
 const SETTINGS: LeadNoticeSettings = { builtIn: true, effective: true };
 
-function fakeServer(post: (body: { override: boolean | null }) => { status: number; body: unknown }) {
+function fakeServer(post: (body: { override: boolean | null }) => { status: number; body: unknown }, settings: LeadNoticeSettings = SETTINGS) {
   return vi.fn<FetchLike>(async (url, init) => {
-    if (pathOf(url) === LEAD_NOTICES_PATH && init.method === undefined) return new Response(JSON.stringify(SETTINGS), { status: 200 });
+    if (pathOf(url) === LEAD_NOTICES_PATH && init.method === undefined) return new Response(JSON.stringify(settings), { status: 200 });
     if (pathOf(url) === LEAD_NOTICES_PATH && init.method === 'POST') {
       const answer = post(JSON.parse(String(init.body)) as { override: boolean | null });
       return new Response(JSON.stringify(answer.body), { status: answer.status });
@@ -60,6 +60,16 @@ describe('LeadNoticePreferences', () => {
     });
     expect(select.value).toBe('');
     expect(screen.getByRole('alert').textContent).toContain('No.');
+  });
+
+  it('shows Off for the run, and no choice, when pitwall was started with --no-lead-notices', async () => {
+    const fetch = fakeServer(() => ({ status: 400, body: { error: 'No.' } }), { builtIn: true, effective: false, off: true });
+    const select = await renderRow(fetch);
+    expect(select.disabled).toBe(true);
+    expect(screen.getByText('Off for this run: pitwall was started with --no-lead-notices')).toBeTruthy();
+    expect(document.querySelector('.work-select-main')?.textContent).toBe('Off');
+    expect(document.querySelector('.work-select-from')?.textContent).toBe('--no-lead-notices');
+    expect(readLeadNoticeSettings({ builtIn: true, effective: false, off: true })).toEqual({ builtIn: true, effective: false, off: true });
   });
 
   it('reads only a well-formed answer', () => {

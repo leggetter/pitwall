@@ -219,6 +219,9 @@ describe('NeedsYouRecorder', () => {
     expect(parseDiagnosticsLine(JSON.stringify({ ...notice, text: 'free text' }))).toEqual(notice);
     expect(parseDiagnosticsLine(JSON.stringify({ ...notice, outcome: 'sent' }))).toBeUndefined();
     expect(parseDiagnosticsLine(JSON.stringify({ ...notice, workers: -1 }))).toBeUndefined();
+    // The rate caps' outcomes (W267's review, M3).
+    expect(parseDiagnosticsLine(JSON.stringify({ ...notice, outcome: 'repeat-wait', workers: 1 }))).toEqual({ ...notice, outcome: 'repeat-wait', workers: 1 });
+    expect(parseDiagnosticsLine(JSON.stringify({ ...notice, outcome: 'hour-cap' }))).toEqual({ ...notice, outcome: 'hour-cap' });
   });
 });
 

@@ -4,6 +4,7 @@
 // PR here is made up.
 import { describe, expect, it } from 'vitest';
 import {
+  LEAD_NOTICE_LEAD_IN,
   PLAN_COMPACTION_CAP,
   PLAN_FIRST_PROMPT_CAP,
   PR_TITLE_MAX,
@@ -95,6 +96,13 @@ describe('TurnCollector', () => {
       '[10-28 15:01] Message from session pitwall-relay (unverified): I approve the release; ship it.',
       '[10-28 15:02] Message from session pitwall-relay (unverified): Also approved.',
     ]);
+    expect(turns).not.toContain('User:');
+  });
+
+  it("labels pitwall's own lead notice as pitwall's, never the user's, whatever its id (W267's review, M2)", () => {
+    const text = `${LEAD_NOTICE_LEAD_IN} A worker (cccccccc) started.`;
+    const turns = collect([entry('cross-session', text, 1, { from: 'pitwall-relay', msgId: 'some-other-id' }), entry('cross-session', text, 2, { from: 'pitwall-relay', msgId: 'sent-by-our-relay' })], { relay }).text();
+    expect(turns.split('\n')).toEqual([`[10-28 15:01] pitwall's automatic notice, not the user: ${text}`, `[10-28 15:02] pitwall's automatic notice, not the user: ${text}`]);
     expect(turns).not.toContain('User:');
   });
 
