@@ -65,6 +65,14 @@ Phil asked how pitwall compares to [icons8/hub](https://github.com/icons8/hub), 
 - **T3 Code** (MIT, v0.1.12): a desktop and web app for threads across about ten agent CLIs, with worktrees, diff review, commit and PR buttons, usage, and phone apps. At first run it imports conversations from the last 30 days once, as copies you continue in T3 Code; it doesn't watch sessions running elsewhere.
 - **What Phil took from it** (2026-11-26): the suggestions in "Nice to have, later" (From the 2026-11-26 comparison), a watchdog in "M6 - Triage", and W218 (a lead session and its workers).
 
+### Checked: n8n Werk (2026-12-21)
+
+Phil asked how [n8n Werk](https://github.com/n8n-io/werk) compares (Apache-2.0, public since 2026-12-10, a research preview from n8n Labs, macOS on Apple Silicon). Read from its README and source code; the README's comparison table has it as a column.
+
+- **What it is:** an Electron agent workspace with its own harness, on any model provider, with threads and subthreads, worktrees, bots on triggers and routines, a guided review walkthrough, memory across threads, and diagrams and prototypes in the thread.
+- **How it uses Claude Code:** with a Claude plan, it runs `claude -p --tools '' --max-turns 1` with `ANTHROPIC_BASE_URL` pointed at its own relay and its own tools over MCP, so Claude Code is only the route to the plan (`packages/core/src/intelligence/models/subscriptions/claude-cli.ts`). Claude Code's hooks, skills and settings don't apply.
+- **Sessions started elsewhere:** it imports Claude Code and Codex transcripts into its threads when you ask; it doesn't watch sessions running elsewhere. The gap that decided pitwall still holds.
+
 ## Architecture
 
 ```
