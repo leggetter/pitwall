@@ -57,6 +57,7 @@ import { TERMINAL_FOCUS_DESCRIPTIONS, TERMINAL_FOCUS_LABELS, TERMINAL_FOCUS_TITL
 import { Alert } from './Alert.js';
 import { ContextLimitPreferences } from './ContextLimitPreferences.js';
 import { HandoffModePreferences } from './HandoffModePreferences.js';
+import { LeadNoticePreferences } from './LeadNoticePreferences.js';
 import { Button } from './Button.js';
 import { Dialog } from './Dialog.js';
 import { Icon } from './Icon.js';
@@ -446,10 +447,12 @@ export function PreferencesDialog({ onClose, groupBy, onGroupBy, backgroundTab, 
     work: <WorkPreferences headed={false} {...work} />,
     // W246: when a session hands off and a sub-agent finishes.
     // W217: what happens once a session has handed off, under the limits that say when.
+    // W267: whether a lead hears about its workers, the other server setting on how work is handed on.
     contextLimits: (
       <>
         <ContextLimitPreferences />
         <HandoffModePreferences />
+        <LeadNoticePreferences />
       </>
     ),
   };

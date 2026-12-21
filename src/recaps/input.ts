@@ -46,6 +46,7 @@ import { cap, plainLine, tail } from '../index/text.js';
 import type { AwaySummary } from '../index/transcripts.js';
 import type { CompactionSummary, RecapPrompt } from '../index/recapSources.js';
 import {
+  LEAD_NOTICE_LEAD_IN,
   PLAN_COMPACTION_CAP,
   PLAN_FIRST_PROMPT_CAP,
   PR_TITLE_MAX,
@@ -132,6 +133,8 @@ function speakerOf(entry: ConversationEntry, relay: RelayMessages | undefined): 
       if (entry.subagent !== undefined) return { speaker: `Message from sub-agent ${plainLine(entry.subagent.description, NAME_MAX)}`, text: entry.text };
       const from = entry.from === undefined ? '' : plainLine(entry.from, NAME_MAX);
       if (relay !== undefined && entry.from === relay.name) {
+        // pitwall's own lead notice (W267) about the session's workers: pitwall's, never yours (its review, M2).
+        if (entry.text.trimStart().startsWith(LEAD_NOTICE_LEAD_IN)) return { speaker: "pitwall's automatic notice, not the user", text: entry.text };
         // Yours only when this pitwall's relay sent it.
         if (entry.msgId !== undefined && relay.sent(entry.msgId)) return { speaker: 'User', text: entry.text, yours: true };
         // Kept past an update's cap too (W152): after a restart, your earlier messages read as

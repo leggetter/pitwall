@@ -706,6 +706,29 @@ describe('the relay: the ids of what it sent (W110)', () => {
     expect(h.relay.sentByRelay('ffffffff-0000-4000-8000-000000000000')).toBe(false);
   });
 
+  it("doesn't remember pitwall's own message (automatic) as yours, nor record it as the session's exchange (W267's review, M2)", async () => {
+    const h = harness();
+    await expect(h.relay.send(TARGET, 'yours')).resolves.toEqual({ status: 'delivered' });
+    const yours = h.relay.exchange(TARGET.sessionId);
+    const h2 = harness();
+    await expect(h2.relay.send(TARGET, "pitwall's notice", { automatic: true })).resolves.toEqual({ status: 'delivered' });
+    expect(h2.relay.sentByRelay(MSG_ID)).toBe(false);
+    expect(h2.relay.exchange(TARGET.sessionId)).toBeUndefined();
+    // After yours, pitwall's own message leaves your last message's status as it was.
+    await expect(h.relay.send(TARGET, "pitwall's notice", { automatic: true })).resolves.toEqual({ status: 'delivered' });
+    expect(h.relay.exchange(TARGET.sessionId)).toEqual(yours);
+  });
+
+  it("doesn't put a reply that came after pitwall's own message on yours", async () => {
+    const h = harness();
+    await h.relay.send(TARGET, 'yours');
+    await h.relay.send(TARGET, "pitwall's notice", { automatic: true });
+    h.events.push({ kind: 'peer', pid: TARGET.pid, body: 'noted', at: new Date(Date.now() + 1000).toISOString() });
+    h.child().result();
+    await wait(10);
+    expect(h.relay.exchange(TARGET.sessionId)?.reply).toBeUndefined();
+  });
+
   it("doesn't remember one SendMessage said it couldn't send", async () => {
     const h = harness();
     h.behaviour = (request, child) => child.relay(request, { success: false, message: "No agent named 'x' is reachable." });

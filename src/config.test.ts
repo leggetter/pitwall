@@ -158,6 +158,12 @@ describe('parseConfig', () => {
     }
   });
 
+  it('reads "leadNotices" (W267), true or false, and refuses anything else', () => {
+    expect(parse('{}').leadNotices).toBeUndefined();
+    expect(parse('{ "leadNotices": false }').leadNotices).toBe(false);
+    for (const value of ['"false"', '0', 'null', '{}']) expect(fails(`{ "leadNotices": ${value} }`)).toThrow(`${FILE}: "leadNotices" must be true or false`);
+  });
+
   it('reads "handoffMode" (W217), ask, auto or off, and refuses anything else', () => {
     expect(parse('{}').handoffMode).toBeUndefined();
     expect(parse('{ "handoffMode": "auto" }').handoffMode).toBe('auto');

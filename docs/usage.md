@@ -5,7 +5,7 @@ The command line, its options and variables, and a tour of the page.
 ## The command
 
 ```
-pitwall [root...] [--config <path>] [--port <n>] [--interval <seconds>] [--no-open] [--no-prs] [--no-recaps] [--no-supervisor] [--no-connectors] [--no-usage]
+pitwall [root...] [--config <path>] [--port <n>] [--interval <seconds>] [--no-open] [--no-prs] [--no-recaps] [--no-supervisor] [--no-connectors] [--no-usage] [--no-lead-notices]
 pitwall --connector-tools <name> [--config <path>]
 ```
 
@@ -27,6 +27,7 @@ pitwall --connector-tools <name> [--config <path>]
 | `--no-connectors` | Give the supervisor none of the [connectors](configuration.md) in the config file, so pitwall never starts one | Starts each with the supervisor |
 | `--connector-tools <name>` | Ask a connector's server for its tools, once, print them with the ones its server says are read-only preselected, and the `tools` and `otherTools` lists to paste into the config file, then exit. It says first what it will run. For an OAuth connector, a URL with no headers, it lists them through a short `claude -p` on Haiku with the sign-in Claude Code keeps, or prints how to sign in | |
 | `--no-usage` | Don't read your plan's usage percentages, so pitwall never runs Claude Code's `/usage`. Without it, while a pitwall page is open and visible, pitwall runs `/usage` with `claude -p`, which answers without a model call, at most every 5 minutes, for the header's run rate and the Usage view's plan's week. The Usage view's token totals from your transcripts work either way, its week then the last 7 days. |
+| `--no-lead-notices` | Never type a notice into a lead's session (W267). Without it, pitwall tells a session you marked as a lead, through its relay, when one of its workers starts, waits on you or finishes, in pitwall's fixed words, at most one message a minute and 12 an hour. The config file's `leadNotices` and Preferences can't turn them back on for the run. See [privacy](privacy.md). |
 | `-h`, `--help` | Show the help, with every option and variable | |
 | `-v`, `--version` | Show the version | |
 

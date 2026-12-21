@@ -144,9 +144,18 @@ export interface RelaySendOutcome extends RelayResult {
   retryAfterSeconds?: number;
 }
 
+/** How a message is sent: `automatic` for pitwall's own, which nobody typed (W267's lead notices). */
+export interface RelaySendOptions {
+  /**
+   * pitwall's own message, not yours: its msg_id stays out of sentByRelay(), so a recap never reads it
+   * as yours, it never becomes the session's exchange, and a reply after it isn't put on yours (W267's review, M2).
+   */
+  automatic?: boolean;
+}
+
 export interface RelayManager {
   /** Relays `text` to `target`, verbatim except for plainSpaces(). Never rejects. */
-  send(target: RelayTarget, text: string): Promise<RelaySendOutcome>;
+  send(target: RelayTarget, text: string, sendOptions?: RelaySendOptions): Promise<RelaySendOutcome>;
   /** The latest exchange with a session, for its summary in the snapshot. */
   exchange(sessionId: string): RelayExchange | undefined;
   /** The latest thing the relay tried that nobody asked for, for the snapshot. Undefined until the first. */
@@ -327,6 +336,8 @@ interface Job {
   attemptedAt: number;
   /** This attempt was written a second time, after a turn that ignored it. */
   retried: boolean;
+  /** pitwall's own message (RelaySendOptions.automatic): never yours, never an exchange. */
+  automatic: boolean;
   timer?: NodeJS.Timeout;
   /** The gate the expectation was written for. */
   gateId?: string;
@@ -376,6 +387,8 @@ export function createRelayManager(options: RelayOptions = {}): RelayManager {
   const exchanges = new Map<string, ExchangeState>();
   /** The msg_ids of your messages the relay sent, oldest first, at most SENT_IDS_MAX. */
   const sentIds = new Set<string>();
+  /** By the session's pid, when pitwall's own newest message (RelaySendOptions.automatic) went, at most MAX_EXCHANGES. */
+  const automaticAt = new Map<number, number>();
   const relayPids = new Set<number>();
   const relaySessionIds = new Set<string>();
   const dirs = new Set<string>([dir]);
@@ -932,6 +945,8 @@ export function createRelayManager(options: RelayOptions = {}): RelayManager {
     }
     if (result.msgId !== undefined) {
       job.msgId = result.msgId;
+    }
+    if (result.msgId !== undefined && !job.automatic) {
       sentIds.delete(result.msgId);
       sentIds.add(result.msgId);
       while (sentIds.size > SENT_IDS_MAX) sentIds.delete(sentIds.values().next().value!);
@@ -1100,6 +1115,12 @@ export function createRelayManager(options: RelayOptions = {}): RelayManager {
   /** Records the session's exchange. Only for a message that was, or may have been, sent. */
   function recordOutcome(job: Job, status: RelayStatus): void {
     const sentAtMs = job.attemptedAt;
+    if (job.automatic) {
+      // Not yours: it never replaces your last message's status. A reply after it isn't yours either.
+      if ((automaticAt.get(job.pid) ?? -Infinity) < sentAtMs) automaticAt.set(job.pid, sentAtMs);
+      while (automaticAt.size > MAX_EXCHANGES) automaticAt.delete(automaticAt.keys().next().value!);
+      return;
+    }
     const state: ExchangeState = { exchange: { sentAt: new Date(sentAtMs).toISOString(), status }, pid: job.pid, sentAtMs };
     if (job.msgId !== undefined) state.msgId = job.msgId;
     const previous = exchanges.get(job.target.sessionId);
@@ -1145,6 +1166,9 @@ export function createRelayManager(options: RelayOptions = {}): RelayManager {
       if (match === undefined || state.sentAtMs > match.sentAtMs) match = state;
     }
     if (match === undefined) return;
+    // A reply after pitwall's own message to the session answers that, not yours.
+    const automatic = automaticAt.get(event.pid);
+    if (automatic !== undefined && automatic > match.sentAtMs && automatic <= at) return;
     const text = replyText(event.body);
     if (text === '') return;
     match.exchange.reply = { at: new Date(at).toISOString(), text };
@@ -1159,7 +1183,7 @@ export function createRelayManager(options: RelayOptions = {}): RelayManager {
   }
 
   return {
-    send(target, text) {
+    send(target, text, sendOptions) {
       if (closed) return Promise.resolve(failed('pitwall is shutting down.'));
       if (gateBroken !== undefined) return Promise.resolve(failed(brokenDetail()));
       if (queue.length >= maxQueue) {
@@ -1178,6 +1202,7 @@ export function createRelayManager(options: RelayOptions = {}): RelayManager {
           pid: target.pid,
           attemptedAt: now(),
           retried: false,
+          automatic: sendOptions?.automatic === true,
           secondTry: false,
         });
         pump();
