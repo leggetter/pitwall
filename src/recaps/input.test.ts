@@ -99,11 +99,27 @@ describe('TurnCollector', () => {
     expect(turns).not.toContain('User:');
   });
 
-  it("labels pitwall's own lead notice as pitwall's, never the user's, whatever its id (W267's review, M2)", () => {
+  it("labels a lead notice pitwall's only for a msg_id the relay recorded as its own automatic send, otherwise unverified (W269)", () => {
     const text = `${LEAD_NOTICE_LEAD_IN} A worker (cccccccc) started.`;
-    const turns = collect([entry('cross-session', text, 1, { from: 'pitwall-relay', msgId: 'some-other-id' }), entry('cross-session', text, 2, { from: 'pitwall-relay', msgId: 'sent-by-our-relay' })], { relay }).text();
-    expect(turns.split('\n')).toEqual([`[10-28 15:01] pitwall's automatic notice, not the user: ${text}`, `[10-28 15:02] pitwall's automatic notice, not the user: ${text}`]);
-    expect(turns).not.toContain('User:');
+    const withAutomatic = { ...relay, automatic: (id: string) => id === 'pitwall-notice-id' };
+    const turns = collect(
+      [
+        entry('cross-session', text, 1, { from: 'pitwall-relay', msgId: 'pitwall-notice-id' }),
+        entry('cross-session', text, 2, { from: 'pitwall-relay', msgId: 'some-other-id' }),
+        entry('cross-session', text, 3, { from: 'pitwall-relay' }),
+        entry('cross-session', text, 4, { from: 'pitwall-relay', msgId: 'sent-by-our-relay' }),
+      ],
+      { relay: withAutomatic },
+    ).text();
+    expect(turns.split('\n')).toEqual([
+      `[10-28 15:01] pitwall's automatic notice, not the user: ${text}`,
+      `[10-28 15:02] Message from session pitwall-relay (unverified): ${text}`,
+      `[10-28 15:03] Message from session pitwall-relay (unverified): ${text}`,
+      // Your own message through the relay that happens to start with the words is yours.
+      `[10-28 15:04] User: ${text}`,
+    ]);
+    // Without the relay's record, never the label.
+    expect(collect([entry('cross-session', text, 1, { from: 'pitwall-relay', msgId: 'pitwall-notice-id' })], { relay }).text()).not.toContain("pitwall's automatic notice, not the user");
   });
 
   it("names a sub-agent's report by its description, never as the user's", () => {

@@ -169,8 +169,10 @@ export interface ResumeCopyLine {
  * What came of a lead notice (W267), in the relay's words for its outcome, or `busy` when it was put back.
  * The rate caps' (its review, M3): `repeat-wait`, a worker's wait dropped because the same kind of wait
  * was told within WAIT_REPEAT_MS; `hour-cap`, a message held because the lead had LEAD_HOUR_MAX in the hour.
+ * W269: `next-prompt`, notices the plugin's prompt hook took for the lead's next prompt; `resumed`, a lead whose
+ * process had ended woken with them; `resume-failed`, a resume that didn't run, its notices kept for the next prompt.
  */
-export const LEAD_NOTICE_OUTCOMES = ['delivered', 'held', 'refused', 'uncertain', 'failed', 'busy', 'repeat-wait', 'hour-cap'] as const;
+export const LEAD_NOTICE_OUTCOMES = ['delivered', 'held', 'refused', 'uncertain', 'failed', 'busy', 'repeat-wait', 'hour-cap', 'next-prompt', 'resumed', 'resume-failed'] as const;
 export type LeadNoticeOutcome = (typeof LEAD_NOTICE_OUTCOMES)[number];
 
 /** A lead notice (W267): the lead, how many workers it named, and what came of it. Ids and counts only, never the text. */

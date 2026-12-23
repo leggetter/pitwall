@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import type { Indexer } from '../index/index.js';
-import { WS_PATH, type IndexSnapshot, type ServerMessage, type SessionSummary } from '../shared/protocol.js';
+import { HOOK_NOTICES_PATH, WS_PATH, type IndexSnapshot, type ServerMessage, type SessionSummary } from '../shared/protocol.js';
 import { pitwallOrigin, proofFor } from '../test/proof.js';
 import { HOOK_EVENT_MAX_BODY_BYTES, HOOK_EVENT_PATH, HOOK_EVENT_RATE_MAX, parseHookEvent, wantsPoll, type HookEvent } from './hookEvents.js';
 import type { RunningServer } from './index.js';
@@ -299,5 +299,57 @@ describe('parseHookEvent() and wantsPoll()', () => {
     expect(wantsPoll(parsed({ event: 'PostToolUse' }), waiting)).toBe(true);
     expect(wantsPoll(parsed({ event: 'Stop' }), busy)).toBe(true);
     expect(wantsPoll(parsed({ event: 'Stop' }), idle)).toBe(false);
+  });
+});
+
+describe('the notices route (W269)', () => {
+  /** A stand-in for LeadNotices.takeForPrompt(): LISTED has one notice, handed over once. */
+  async function startWithNotices() {
+    const { indexer, state } = fakeIndexer([session(LISTED), session(OTHER)]);
+    const pending = new Map([[LISTED, 'the notice']]);
+    const asked: string[] = [];
+    const notices = (id: string) => {
+      asked.push(id);
+      const text = pending.get(id);
+      pending.delete(id);
+      return text;
+    };
+    const server = await startServerWithInternals({ indexer, token: TOKEN, webRoot, port: 0 }, { hookToken: HOOK_TOKEN, hookEvents: { now: () => NOW, settleMs: 60_000, notices } });
+    running.push(server);
+    return { server, state, asked };
+  }
+  const ask = (port: number, body: unknown = { session_id: LISTED }, headers: Record<string, string> = {}) =>
+    request(port, HOOK_NOTICES_PATH, 'POST', { authorization: `Bearer ${HOOK_TOKEN}`, 'content-type': 'application/json', ...headers }, typeof body === 'string' ? body : JSON.stringify(body));
+
+  it("hands over the session's own notices once, then 204, and never another session's", async () => {
+    const { server, state, asked } = await startWithNotices();
+    const first = await ask(server.port);
+    expect(first.status).toBe(200);
+    expect(JSON.parse(first.body)).toEqual({ text: 'the notice' });
+    expect((await ask(server.port)).status).toBe(204);
+    expect((await ask(server.port, { session_id: OTHER })).status).toBe(204);
+    expect(asked).toEqual([LISTED, LISTED, OTHER]);
+    // It asks the index for nothing.
+    expect(state.polls).toBe(0);
+  });
+
+  it("takes the same checks as /hooks/event: the hook token only, no Origin, POST, JSON, a listed session's id, a small body, a rate", async () => {
+    const { server, asked } = await startWithNotices();
+    const apiKey = await apiKeyOf(server.port);
+    for (const authorization of [`Bearer ${TOKEN}`, `Bearer ${apiKey}`, `Bearer ${HOOK_TOKEN}x`, 'Bearer ']) {
+      expect((await ask(server.port, { session_id: LISTED }, { authorization })).status).toBe(401);
+    }
+    expect((await ask(server.port, { session_id: LISTED }, { origin: pitwallOrigin(server.port) })).status).toBe(403);
+    expect((await request(server.port, HOOK_NOTICES_PATH, 'GET', { authorization: `Bearer ${HOOK_TOKEN}` })).status).toBe(405);
+    expect((await ask(server.port, { session_id: LISTED }, { 'content-type': 'text/plain' })).status).toBe(415);
+    expect((await ask(server.port, { session_id: 'not-a-session' })).status).toBe(400);
+    expect((await ask(server.port, 'not json')).status).toBe(400);
+    expect((await ask(server.port, { session_id: UNLISTED })).status).toBe(404);
+    expect((await ask(server.port, { session_id: LISTED, pad: 'x'.repeat(HOOK_EVENT_MAX_BODY_BYTES) })).status).toBe(413);
+    expect(asked).toEqual([]);
+    for (let i = 0; i < HOOK_EVENT_RATE_MAX; i += 1) expect([200, 204]).toContain((await ask(server.port, { session_id: OTHER })).status);
+    expect((await ask(server.port, { session_id: OTHER })).status).toBe(429);
+    // Another session's own budget.
+    expect((await ask(server.port)).status).toBe(200);
   });
 });

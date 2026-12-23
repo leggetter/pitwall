@@ -46,7 +46,7 @@ import { cap, plainLine, tail } from '../index/text.js';
 import type { AwaySummary } from '../index/transcripts.js';
 import type { CompactionSummary, RecapPrompt } from '../index/recapSources.js';
 import {
-  LEAD_NOTICE_LEAD_IN,
+  LEAD_NOTICE_MARK,
   PLAN_COMPACTION_CAP,
   PLAN_FIRST_PROMPT_CAP,
   PR_TITLE_MAX,
@@ -115,6 +115,8 @@ export function timeLabel(at: string | undefined): string {
 export interface RelayMessages {
   name: string;
   sent(msgId: string): boolean;
+  /** True when the relay recorded this msg_id as its own automatic send, a lead notice (W269). */
+  automatic?(msgId: string): boolean;
 }
 
 /** What an entry says, as its line's speaker and text, or undefined for one a recap leaves out. */
@@ -134,7 +136,13 @@ function speakerOf(entry: ConversationEntry, relay: RelayMessages | undefined): 
       const from = entry.from === undefined ? '' : plainLine(entry.from, NAME_MAX);
       if (relay !== undefined && entry.from === relay.name) {
         // pitwall's own lead notice (W267) about the session's workers: pitwall's, never yours (its review, M2).
-        if (entry.text.trimStart().startsWith(LEAD_NOTICE_LEAD_IN)) return { speaker: "pitwall's automatic notice, not the user", text: entry.text };
+        // The label only for a msg_id the relay recorded as its own automatic send (W269, the re-review's Low):
+        // anyone who can message through the relay could start a message with the notice's words, and the
+        // label would tell the recap's model to discount what may be your answer.
+        if (entry.text.trimStart().startsWith(LEAD_NOTICE_MARK)) {
+          if (entry.msgId !== undefined && relay.automatic?.(entry.msgId) === true) return { speaker: "pitwall's automatic notice, not the user", text: entry.text };
+          if (entry.msgId === undefined || !relay.sent(entry.msgId)) return { speaker: `Message from session ${from} (unverified)`, text: entry.text, yours: true };
+        }
         // Yours only when this pitwall's relay sent it.
         if (entry.msgId !== undefined && relay.sent(entry.msgId)) return { speaker: 'User', text: entry.text, yours: true };
         // Kept past an update's cap too (W152): after a restart, your earlier messages read as

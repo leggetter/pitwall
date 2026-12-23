@@ -171,6 +171,11 @@ export interface RelayManager {
    * SENT_IDS_MAX, in memory, so it's false for anything sent before pitwall started.
    */
   sentByRelay(msgId: string): boolean;
+  /**
+   * True when this relay sent the message with this id as pitwall's own automatic message, a lead notice
+   * (W269): a recap labels a notice only then. The newest SENT_IDS_MAX, in memory.
+   */
+  sentAutomatically(msgId: string): boolean;
   /** Fails what's waiting and stops the relay. Resolves within about 2 seconds. */
   close(): Promise<void>;
 }
@@ -387,6 +392,8 @@ export function createRelayManager(options: RelayOptions = {}): RelayManager {
   const exchanges = new Map<string, ExchangeState>();
   /** The msg_ids of your messages the relay sent, oldest first, at most SENT_IDS_MAX. */
   const sentIds = new Set<string>();
+  /** The ids of pitwall's own automatic messages, lead notices (W269), newest last, at most SENT_IDS_MAX. */
+  const automaticIds = new Set<string>();
   /** By the session's pid, when pitwall's own newest message (RelaySendOptions.automatic) went, at most MAX_EXCHANGES. */
   const automaticAt = new Map<number, number>();
   const relayPids = new Set<number>();
@@ -946,10 +953,12 @@ export function createRelayManager(options: RelayOptions = {}): RelayManager {
     if (result.msgId !== undefined) {
       job.msgId = result.msgId;
     }
-    if (result.msgId !== undefined && !job.automatic) {
-      sentIds.delete(result.msgId);
-      sentIds.add(result.msgId);
-      while (sentIds.size > SENT_IDS_MAX) sentIds.delete(sentIds.values().next().value!);
+    if (result.msgId !== undefined) {
+      // Yours in sentIds, pitwall's own in automaticIds (W269), never both.
+      const ids = job.automatic ? automaticIds : sentIds;
+      ids.delete(result.msgId);
+      ids.add(result.msgId);
+      while (ids.size > SENT_IDS_MAX) ids.delete(ids.values().next().value!);
     }
     job.phase = 'grace';
     recordOutcome(job, 'delivered');
@@ -1223,6 +1232,9 @@ export function createRelayManager(options: RelayOptions = {}): RelayManager {
     isRelay,
     sentByRelay(msgId) {
       return sentIds.has(msgId);
+    },
+    sentAutomatically(msgId) {
+      return automaticIds.has(msgId);
     },
     async close() {
       if (closed) return;

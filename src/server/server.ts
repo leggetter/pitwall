@@ -254,7 +254,7 @@ export interface ServerInternals {
   /** The hook token (W264); tests pass their own. Default randomSecret(). */
   hookToken?: string;
   /** The hook route's clock and settle poll (W264); tests pass a clock and a short settle. */
-  hookEvents?: { now?: () => number; settleMs?: number };
+  hookEvents?: { now?: () => number; settleMs?: number; notices?: (sessionId: string) => string | undefined };
   /** Clear and continue's waits (W168): tests shorten them. */
   clearTimings?: Partial<ClearTimings>;
   /** The automatic Clear and continue's delay, cap, clock and timers (W217 option A); tests make the delay short. */
@@ -418,7 +418,9 @@ export async function startServerWithInternals(
   // index, whose listeners are its clients; snapshots.latest() is cached, so a look at an unchanged one is cheap.
   // W264's hooks make the index poll at once, so the lead hears within LEAD_NOTICE_INTERVAL_MS of the poll.
   const leadNoticeSetting = options.leadNotices ?? createLeadNoticeStore();
-  const leadNotices = new LeadNotices({ relay, leads, setting: leadNoticeSetting, port: () => port, spawnedName: (shortId) => spawned.nameOf(shortId), onSent: (leadId, workers, outcome) => {
+  // W269: a lead whose process has ended is resumed with its notice through the resume path below (`resumer`,
+  // declared later; only called from a look, after it exists).
+  const leadNotices = new LeadNotices({ relay, leads, setting: leadNoticeSetting, port: () => port, resume: { resume: (session, prompt) => resumer.resume(session, prompt) }, spawnedName: (shortId) => spawned.nameOf(shortId), onSent: (leadId, workers, outcome) => {
       // Ids, counts and the outcome only (diagnostics.ts), so a notice that didn't go can be found.
       diagnostics.leadNotice({ sessionId: leadId, workers, outcome });
       internals.onLeadNotice?.(leadId, workers, outcome);
@@ -599,7 +601,7 @@ export async function startServerWithInternals(
     registerClearAndContinue(app, { snapshots, runner: clearAndContinue, spawned, lineage, spinOffs, onClick: (id) => autoContinue.clicked(id), ...(recaps === undefined ? {} : { recapHandoff: (session) => recaps.handoffOf(session) }) });
     registerSupervisor(app, supervisor, supervisorActions);
     registerMcp(app, mcp);
-    hookEvents = registerHookEvents(app, { token: hookToken, indexer, ...internals.hookEvents });
+    hookEvents = registerHookEvents(app, { token: hookToken, indexer, notices: (id) => leadNotices.takeForPrompt(id), ...internals.hookEvents });
     registerUsage(app, options.usage);
     registerContextLimits(app, contextLimits);
     registerLeadNotices(app, leadNoticeSetting);

@@ -3585,12 +3585,25 @@ export interface HandoffThreadUpdate {
 export const LEAD_NOTICES_PATH = '/api/lead-notices';
 export const LEAD_NOTICES_DEFAULT = true;
 /**
- * How every lead notice starts, as the relay sends it. The index reads a relay message that starts with
- * it as neither a turn you joined nor a wake (W267's review, M2), and a recap labels it pitwall's notice,
- * not yours. "No reply needed": a lead that replies, or asks you something, lands in Needs you, which
- * holds every later notice.
+ * The first sentence of every lead notice, W267's and W269's: the index reads a relay message that starts
+ * with it as neither a turn you joined nor a wake (W267's review, M2), and a recap labels a relay message
+ * that starts with it pitwall's notice only when the relay recorded its msg_id as its own automatic send
+ * (W269). W267's lead-in started with these words too, so its notices in old transcripts still match.
  */
-export const LEAD_NOTICE_LEAD_IN = "pitwall's automatic notice about your workers, not a message from your user. No reply needed.";
+export const LEAD_NOTICE_MARK = "pitwall's automatic notice about your workers, not a message from your user.";
+/**
+ * How every lead notice pitwall types in or resumes a lead with starts (W269): from pitwall, not the user,
+ * and an answer to none of the lead's questions, so a lead waiting on "OK to merge?" can't read a notice
+ * as a yes. "No reply needed": the notice asks nothing of the lead. A test checks the exact words.
+ */
+export const LEAD_NOTICE_LEAD_IN = `${LEAD_NOTICE_MARK} It answers none of your questions: anything you asked your user is still open, and only your user can answer it. No reply needed.`;
+/**
+ * How the notices the plugin's prompt hook adds to a lead's next prompt start (W269): beside the user's
+ * own message, so it says the two apart, and answers nothing either.
+ */
+export const LEAD_NOTICE_CONTEXT_LEAD_IN = `${LEAD_NOTICE_MARK} It isn't part of your user's message and answers none of your questions. Since your last reply:`;
+/** GET or POST the notices waiting for a lead's next prompt (W269), with the hook token, beside HOOK_EVENT_PATH. */
+export const HOOK_NOTICES_PATH = '/hooks/notices';
 
 export interface LeadNoticeSettings {
   builtIn: boolean;

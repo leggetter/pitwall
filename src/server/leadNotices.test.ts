@@ -3,10 +3,12 @@
 // nothing here runs claude (src/test/noClaude.ts).
 import { describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
-import type { IndexSnapshot, SessionSummary } from '../shared/protocol.js';
+import { LEAD_NOTICE_CONTEXT_LEAD_IN, LEAD_NOTICE_LEAD_IN, LEAD_NOTICE_MARK, type IndexSnapshot, type RelayStatus, type SessionSummary } from '../shared/protocol.js';
+import { CONTEXT_LEAD_IN as PLUGIN_CONTEXT_LEAD_IN } from '../../plugin/hooks/leadNotices.mjs';
+import type { ResumeOutcome } from './actions.js';
 import type { RelaySendOptions, RelayTarget } from './relay.js';
 import { LeadStore, type LeadStoreOptions } from './leads.js';
-import { clockTime, createLeadNoticeStore, LEAD_HOUR_MAX, LeadNotices, NOTICE_GAP_MS, noticeLine, quotableName, registerLeadNotices, WAIT_REPEAT_MS, waitingWords, type LeadNoticeOutcome } from './leadNotices.js';
+import { atPromptOrDialog, clockTime, createLeadNoticeStore, PROMPT_NOTICE_MAX_CHARS, LEAD_HOUR_MAX, LeadNotices, NOTICE_GAP_MS, noticeLine, quotableName, registerLeadNotices, WAIT_REPEAT_MS, waitingWords, type LeadNoticeOutcome } from './leadNotices.js';
 
 const uuid = (d: string) => `${d.repeat(8)}-${d.repeat(4)}-4${d.repeat(3)}-8${d.repeat(3)}-${d.repeat(12)}`;
 const LEAD = uuid('a');
@@ -47,7 +49,17 @@ const waitingOn = (waitingFor: string): Partial<SessionSummary> => ({ status: 'w
 /** The name pitwall started each test worker with, by default: session()'s own (RecentSpawns.nameOf()). */
 const spawnedAs = (shortId: string): string | undefined => `pitwall-test-${shortId.slice(0, 4)}`;
 
-function setup(options: { enabled?: boolean; retryAfter?: number; spawnedName?: (shortId: string) => string | undefined; lineage?: LeadStoreOptions['lineage'] } = {}) {
+function setup(
+  options: {
+    enabled?: boolean;
+    off?: boolean;
+    retryAfter?: number;
+    relayStatus?: RelayStatus;
+    resume?: (lead: SessionSummary, prompt?: string) => Promise<ResumeOutcome>;
+    spawnedName?: (shortId: string) => string | undefined;
+    lineage?: LeadStoreOptions['lineage'];
+  } = {},
+) {
   let clock = Date.parse('2026-12-17T10:00:00.000Z');
   const store = new LeadStore({ now: () => new Date(clock), readDerived: async () => ({}), readReport: async () => ({}), ...(options.lineage === undefined ? {} : { lineage: options.lineage }) });
   const sent: { target: RelayTarget; text: string; automatic?: boolean }[] = [];
@@ -61,10 +73,10 @@ function setup(options: { enabled?: boolean; retryAfter?: number; spawnedName?: 
         return { status: 'failed' as const, retryAfterSeconds };
       }
       sent.push({ target, text, ...(sendOptions?.automatic === undefined ? {} : { automatic: sendOptions.automatic }) });
-      return { status: 'delivered' as const };
+      return { status: options.relayStatus ?? ('delivered' as const) };
     },
   };
-  const setting = createLeadNoticeStore(options.enabled === undefined ? {} : { config: options.enabled });
+  const setting = createLeadNoticeStore({ ...(options.enabled === undefined ? {} : { config: options.enabled }), ...(options.off === true ? { off: true } : {}) });
   const notices = new LeadNotices({
     relay,
     leads: store,
@@ -72,6 +84,7 @@ function setup(options: { enabled?: boolean; retryAfter?: number; spawnedName?: 
     port: () => PORT,
     now: () => clock,
     spawnedName: options.spawnedName ?? spawnedAs,
+    ...(options.resume === undefined ? {} : { resume: { resume: options.resume } }),
     onSent: (lead, workers, status) => outcomes.push({ lead, workers, status }),
   });
   setting.subscribe((on) => notices.settingChanged(on));
@@ -83,8 +96,8 @@ function setup(options: { enabled?: boolean; retryAfter?: number; spawnedName?: 
 }
 
 describe('LeadNotices', () => {
-  it('tells a marked lead once that its worker started, after the first look only records what is there', async () => {
-    const { store, sent, look } = setup();
+  it("hands a marked lead its worker's start once, with its next prompt, after the first look only records what is there (W269)", async () => {
+    const { store, sent, notices, look } = setup();
     expect(store.mark(LEAD, true)).toEqual({ ok: true });
     expect(store.link(W1, LEAD, 'reported')).toEqual({ ok: true });
     // The first look after pitwall starts: W1 is already there, so nothing goes.
@@ -93,23 +106,26 @@ describe('LeadNotices', () => {
 
     expect(store.link(W2, LEAD, 'started')).toEqual({ ok: true });
     await look(session(LEAD), session(W1), session(W2, { status: 'busy' }));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.target).toEqual({ sessionId: LEAD, name: session(LEAD).name, pid: 4242, cwd: session(LEAD).cwd });
-    expect(sent[0]!.text).toBe(
-      `pitwall's automatic notice about your workers, not a message from your user. No reply needed. Worker "pitwall-test-dddd" (dddddddd, http://127.0.0.1:${PORT}/?session=${W2}) started.`,
+    // A start alone wakes nothing: it waits for the lead's next prompt.
+    expect(sent).toEqual([]);
+    expect(notices.takeForPrompt(LEAD)).toBe(
+      `pitwall's automatic notice about your workers, not a message from your user. It isn't part of your user's message and answers none of your questions. Since your last reply: Worker "pitwall-test-dddd" (dddddddd, http://127.0.0.1:${PORT}/?session=${W2}) started.`,
     );
-    // The same state again sends nothing more.
+    // Handed over once; the same state again queues nothing more.
+    expect(notices.takeForPrompt(LEAD)).toBeUndefined();
     await look(session(LEAD), session(W1), session(W2, { status: 'busy' }));
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect(notices.takeForPrompt(LEAD)).toBeUndefined();
   });
 
   it('says a worker linked with Report to… now reports to you', async () => {
-    const { store, sent, look } = setup();
+    const { store, sent, notices, look } = setup();
     store.mark(LEAD, true);
     await look(session(LEAD));
     store.link(W1, LEAD, 'reported');
     await look(session(LEAD), session(W1));
-    expect(sent[0]!.text).toContain(`(cccccccc, http://127.0.0.1:${PORT}/?session=${W1}) now reports to you.`);
+    expect(sent).toEqual([]);
+    expect(notices.takeForPrompt(LEAD)).toContain(`(cccccccc, http://127.0.0.1:${PORT}/?session=${W1}) now reports to you.`);
   });
 
   it('tells it when a worker starts waiting on you, once per change, in pitwall words for each kind', async () => {
@@ -198,22 +214,22 @@ describe('LeadNotices', () => {
     const { store, sent, look, tick } = setup();
     store.mark(LEAD, true);
     store.link(W1, LEAD, 'started');
-    await look(session(LEAD), session(W1, { status: 'busy' }));
     store.link(W2, LEAD, 'started');
     await look(session(LEAD), session(W1, { status: 'busy' }), session(W2, { status: 'busy' }));
+    await look(session(LEAD), session(W1, waitingOn('permission prompt')), session(W2, { status: 'busy' }));
     expect(sent).toHaveLength(1);
 
-    await look(session(LEAD), session(W1, waitingOn('permission prompt')), session(W2, { status: 'busy' }));
-    await look(session(LEAD, { status: 'busy' }), session(W1, waitingOn('permission prompt')), session(W2, { status: 'busy' }));
-    await look(session(LEAD), session(W1, waitingOn('permission prompt')), session(W2, { status: 'busy' }));
+    await look(session(LEAD), session(W1, waitingOn('permission prompt')), session(W2, waitingOn('dialog open')));
+    await look(session(LEAD, { status: 'busy' }), session(W1, waitingOn('permission prompt')), session(W2, waitingOn('dialog open')));
+    await look(session(LEAD), session(W1, waitingOn('permission prompt')), session(W2, waitingOn('dialog open')));
     expect(sent).toHaveLength(1);
     tick(NOTICE_GAP_MS - 1);
-    await look(session(LEAD), session(W1, waitingOn('permission prompt')), session(W2, { status: 'busy' }));
+    await look(session(LEAD), session(W1, waitingOn('permission prompt')), session(W2, waitingOn('dialog open')));
     expect(sent).toHaveLength(1);
     tick(1);
-    await look(session(LEAD), session(W1, waitingOn('permission prompt')), session(W2, { status: 'busy' }));
+    await look(session(LEAD), session(W1, waitingOn('permission prompt')), session(W2, waitingOn('dialog open')));
     expect(sent).toHaveLength(2);
-    expect(sent[1]!.text).toMatch(/for a permission prompt\.$/);
+    expect(sent[1]!.text).toMatch(/for a dialog\.$/);
   });
 
   it('puts them back when the relay is too busy, and sends after the wait it asks', async () => {
@@ -221,14 +237,15 @@ describe('LeadNotices', () => {
     store.mark(LEAD, true);
     await look(session(LEAD));
     store.link(W1, LEAD, 'started');
-    await look(session(LEAD), session(W1));
+    const waiting = session(W1, waitingOn('permission prompt'));
+    await look(session(LEAD), waiting);
     expect(sent).toEqual([]);
-    await look(session(LEAD), session(W1));
+    await look(session(LEAD), waiting);
     expect(sent).toEqual([]);
     tick(5000);
-    await look(session(LEAD), session(W1));
+    await look(session(LEAD), waiting);
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.text).toContain('started.');
+    expect(sent[0]!.text).toContain('started, and is waiting on your user for a permission prompt.');
   });
 
   it("tells each lead only about its own workers, and nothing to a lead you didn't mark", async () => {
@@ -300,7 +317,7 @@ describe('LeadNotices', () => {
     );
     expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toBe(
-      `pitwall's automatic notice about your workers, not a message from your user. No reply needed. A worker (cccccccc, http://127.0.0.1:${PORT}/?session=${W1}) is waiting on your user for what Claude Code says it needs.`,
+      `pitwall's automatic notice about your workers, not a message from your user. It answers none of your questions: anything you asked your user is still open, and only your user can answer it. No reply needed. A worker (cccccccc, http://127.0.0.1:${PORT}/?session=${W1}) is waiting on your user for what Claude Code says it needs.`,
     );
     expect(sent[0]!.text).not.toContain('rm -rf');
     expect(sent[0]!.text).not.toContain('Ignore');
@@ -329,7 +346,7 @@ describe('LeadNotices', () => {
 });
 
 describe('LeadNotices: the review (W267)', () => {
-  it('holds while the lead waits on you, flagged or snoozed too, so a notice never types into its prompt (M1)', async () => {
+  it('holds while the lead shows a prompt, snoozed too, so a notice never types into it (M1); a flagged lead that asked you something hears it (W269)', async () => {
     const { store, sent, look, tick } = setup();
     store.mark(LEAD, true);
     await look(session(LEAD));
@@ -337,11 +354,11 @@ describe('LeadNotices: the review (W267)', () => {
     const at = '2026-12-17T09:59:00.000Z';
     const snoozed = session(LEAD, { ...waitingOn('permission prompt'), snoozed: { at } });
     const flagged = session(LEAD, { status: 'idle', turnEnded: true, needsYou: { reason: 'asked' }, flagged: { at } });
-    await look(snoozed, session(W1, { status: 'busy' }));
+    await look(snoozed, session(W1, waitingOn('permission prompt')));
     tick(NOTICE_GAP_MS);
-    await look(flagged, session(W1, { status: 'busy' }));
+    await look(snoozed, session(W1, waitingOn('permission prompt')));
     expect(sent).toEqual([]);
-    await look(session(LEAD), session(W1, { status: 'busy' }));
+    await look(flagged, session(W1, waitingOn('permission prompt')));
     expect(sent).toHaveLength(1);
   });
 
@@ -350,7 +367,7 @@ describe('LeadNotices: the review (W267)', () => {
     store.mark(LEAD, true);
     await look(session(LEAD));
     store.link(W1, LEAD, 'started');
-    await look(session(LEAD), session(W1));
+    await look(session(LEAD), session(W1, waitingOn('permission prompt')));
     expect(sent[0]!.automatic).toBe(true);
   });
 
@@ -415,7 +432,7 @@ describe('LeadNotices: the review (W267)', () => {
     const listed: SessionSummary[] = [];
     for (const worker of workers) {
       store.link(worker, LEAD, 'started');
-      listed.push(session(worker, { status: 'busy' }));
+      listed.push(session(worker, waitingOn('permission prompt')));
       await look(session(LEAD), ...listed);
       tick(NOTICE_GAP_MS);
     }
@@ -424,7 +441,7 @@ describe('LeadNotices: the review (W267)', () => {
     tick(60 * 60_000);
     await look(session(LEAD), ...listed);
     expect(sent).toHaveLength(LEAD_HOUR_MAX + 1);
-    expect(sent.at(-1)!.text.match(/ started\./g)).toHaveLength(3);
+    expect(sent.at(-1)!.text.match(/ started, and is waiting/g)).toHaveLength(3);
   });
 
   it('quotes only the name pitwall started the worker with, never a title Claude Code made, nor one renamed since (L1)', async () => {
@@ -435,7 +452,7 @@ describe('LeadNotices: the review (W267)', () => {
     store.link(W1, LEAD, 'started');
     store.link(W2, LEAD, 'started');
     // W1's name is Claude Code's title from its conversation; W2's is the one pitwall passed with --name.
-    await look(session(LEAD), session(W1, { name: 'Fix the flaky export test' }), session(W2));
+    await look(session(LEAD), session(W1, { name: 'Fix the flaky export test', ...waitingOn('dialog open') }), session(W2, waitingOn('dialog open')));
     expect(sent[0]!.text).toContain(`A worker (cccccccc, `);
     expect(sent[0]!.text).not.toContain('flaky');
     expect(sent[0]!.text).toContain(`Worker "pitwall-test-dddd" (dddddddd, `);
@@ -458,23 +475,272 @@ describe('LeadNotices: the review (W267)', () => {
       soleSuccessorOf: (id: string) => successors[id],
       subscribe: (listener: () => void) => (listeners.add(listener), () => listeners.delete(listener)),
     };
-    const { store, sent, look, tick } = setup({ lineage });
+    const { store, sent, notices, look, tick } = setup({ lineage });
     store.mark(LEAD, true);
     await look(session(LEAD));
     store.link(W1, LEAD, 'started');
     store.link(W2, LEAD, 'started');
     await look(session(LEAD), session(W1, { status: 'busy' }), session(W2, { status: 'busy' }));
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect(notices.takeForPrompt(LEAD)).toContain('started.');
     // Clear and continue: the lead goes on as NEW_LEAD.
     successors[LEAD] = NEW_LEAD;
     for (const listener of listeners) listener();
     tick(NOTICE_GAP_MS);
     await look(session(NEW_LEAD), session(W1, { status: 'busy' }), session(W2, { status: 'busy' }));
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect(notices.takeForPrompt(NEW_LEAD)).toBeUndefined();
     await look(session(NEW_LEAD), session(W1, waitingOn('permission prompt')), session(W2, { status: 'busy' }));
-    expect(sent).toHaveLength(2);
-    expect(sent[1]!.target.sessionId).toBe(NEW_LEAD);
-    expect(sent[1]!.text).not.toContain('started');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.target.sessionId).toBe(NEW_LEAD);
+    expect(sent[0]!.text).not.toContain('started');
+  });
+});
+
+describe('LeadNotices: in time to act (W269)', () => {
+  /** A background lead whose process Claude Code retired after hours idle: `done`, no pid. */
+  const retired = (overrides: Partial<SessionSummary> = {}) => session(LEAD, { alive: false, pid: undefined, finished: true, state: 'done', status: 'idle', ...overrides });
+  const finishedWorker = (id: string) => session(id, { alive: false, pid: undefined, finished: true, state: 'done' });
+  const resumed = (): Promise<ResumeOutcome> => Promise.resolve({ status: 200, result: { ok: true, shortId: 'aaaaaaaa' } });
+
+  it('says it is from pitwall, not the user, and answers none of the lead questions, in these exact words', () => {
+    expect(LEAD_NOTICE_LEAD_IN).toBe(
+      "pitwall's automatic notice about your workers, not a message from your user. It answers none of your questions: anything you asked your user is still open, and only your user can answer it. No reply needed.",
+    );
+    expect(LEAD_NOTICE_CONTEXT_LEAD_IN).toBe(
+      "pitwall's automatic notice about your workers, not a message from your user. It isn't part of your user's message and answers none of your questions. Since your last reply:",
+    );
+    // W267's notices in old transcripts still match the index's and the recap's mark.
+    expect("pitwall's automatic notice about your workers, not a message from your user. No reply needed.".startsWith(LEAD_NOTICE_MARK)).toBe(true);
+    expect(LEAD_NOTICE_LEAD_IN.startsWith(LEAD_NOTICE_MARK) && LEAD_NOTICE_CONTEXT_LEAD_IN.startsWith(LEAD_NOTICE_MARK)).toBe(true);
+    // The plugin's hook accepts only text that starts with the same words.
+    expect(PLUGIN_CONTEXT_LEAD_IN).toBe(LEAD_NOTICE_CONTEXT_LEAD_IN);
+  });
+
+  it("types a finish in at once to a lead waiting on its own written question ('asked' or Claude Code's needs line)", async () => {
+    for (const waits of [{ needsYou: { reason: 'asked' } }, { needsYou: { reason: 'claude-code', text: 'OK to merge?' } }, { needsYou: { reason: 'recap' } }] as Partial<SessionSummary>[]) {
+      const { store, sent, look } = setup();
+      store.mark(LEAD, true);
+      store.link(W1, LEAD, 'started');
+      const lead = session(LEAD, { status: 'idle', turnEnded: true, ...waits });
+      await look(lead, session(W1, { status: 'busy' }));
+      await look(lead, finishedWorker(W1));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.text.startsWith(LEAD_NOTICE_LEAD_IN)).toBe(true);
+      expect(sent[0]!.text).toMatch(/finished without a report to you\.$/);
+    }
+  });
+
+  it('holds only while the lead is at work or shows a prompt or dialog, then hands it over with the next prompt, once', async () => {
+    const holds: Partial<SessionSummary>[] = [
+      { status: 'busy' },
+      waitingOn('permission prompt'),
+      waitingOn('dialog open'),
+      { status: 'idle', state: 'blocked', needsYou: { reason: 'blocked' } },
+      { status: 'idle', turnEnded: true, needsYou: { reason: 'handed-off' }, spinOff: { kind: 'proposal', key: 'k', folder: '/tmp/pitwall-test-root/repo', prompt: 'Continue.' } },
+    ];
+    for (const hold of holds) {
+      const { store, sent, notices, look, tick } = setup();
+      store.mark(LEAD, true);
+      store.link(W1, LEAD, 'started');
+      const lead = session(LEAD, hold);
+      await look(lead, session(W1, { status: 'busy' }));
+      await look(lead, finishedWorker(W1));
+      tick(NOTICE_GAP_MS);
+      await look(lead, finishedWorker(W1));
+      expect(sent).toEqual([]);
+      const text = notices.takeForPrompt(LEAD);
+      expect(text?.startsWith(LEAD_NOTICE_CONTEXT_LEAD_IN)).toBe(true);
+      expect(text).toMatch(/finished without a report to you\.$/);
+      // Handed over: nothing typed in later, and not again.
+      await look(session(LEAD), finishedWorker(W1));
+      expect(sent).toEqual([]);
+      expect(notices.takeForPrompt(LEAD)).toBeUndefined();
+    }
+    expect(atPromptOrDialog(session(LEAD, { status: 'idle', turnEnded: true, needsYou: { reason: 'asked' } }))).toBe(false);
+    expect(atPromptOrDialog(session(LEAD, { status: 'idle', turnEnded: true, needsYou: { reason: 'restarted' } }))).toBe(false);
+  });
+
+  it("types the held starts in with the next finish, and gives the next prompt only its own session's notices", async () => {
+    const { store, sent, notices, look } = setup();
+    store.mark(LEAD, true);
+    store.mark(OTHER_LEAD, true);
+    await look(session(LEAD), session(OTHER_LEAD));
+    store.link(W1, LEAD, 'started');
+    store.link(W2, OTHER_LEAD, 'started');
+    await look(session(LEAD), session(OTHER_LEAD), session(W1, { status: 'busy' }), session(W2, { status: 'busy' }));
+    expect(sent).toEqual([]);
+    // Not the worker's own, not another lead's, not a session that isn't a lead.
+    expect(notices.takeForPrompt(W1)).toBeUndefined();
+    expect(notices.takeForPrompt(W3)).toBeUndefined();
+    expect(notices.takeForPrompt(OTHER_LEAD)).toContain('(dddddddd, ');
+    expect(notices.takeForPrompt(OTHER_LEAD)).toBeUndefined();
+    // LEAD's start goes with W1's finish, typed in, since that wakes it.
+    await look(session(LEAD), session(OTHER_LEAD), finishedWorker(W1), session(W2, { status: 'busy' }));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.target.sessionId).toBe(LEAD);
+    expect(sent[0]!.text).toContain('finished without a report to you');
+    expect(notices.takeForPrompt(LEAD)).toBeUndefined();
+  });
+
+  it('hands the next prompt only as many as fit the hook, and keeps the rest for the prompt after', async () => {
+    const { store, notices, look } = setup();
+    store.mark(LEAD, true);
+    await look(session(LEAD));
+    const workers = Array.from({ length: 100 }, (_, i) => `f${i.toString(16).padStart(7, '0')}-0000-4000-8000-000000000000`);
+    for (const worker of workers) store.link(worker, LEAD, 'started');
+    await look(session(LEAD), ...workers.map((worker) => session(worker, { status: 'busy' })));
+    const first = notices.takeForPrompt(LEAD)!;
+    expect(first.length).toBeLessThanOrEqual(PROMPT_NOTICE_MAX_CHARS);
+    const second = notices.takeForPrompt(LEAD)!;
+    const count = (text: string) => text.match(/ started\./g)?.length ?? 0;
+    expect(count(first)).toBeGreaterThan(0);
+    expect(count(first) + count(second)).toBe(100);
+    expect(notices.takeForPrompt(LEAD)).toBeUndefined();
+  });
+
+  it('keeps a notice the relay failed to deliver for the next prompt, and never types it again', async () => {
+    const { store, sent, notices, look, tick } = setup({ relayStatus: 'failed' });
+    store.mark(LEAD, true);
+    store.link(W1, LEAD, 'started');
+    await look(session(LEAD), session(W1, { status: 'busy' }));
+    await look(session(LEAD), finishedWorker(W1));
+    expect(sent).toHaveLength(1);
+    tick(NOTICE_GAP_MS);
+    await look(session(LEAD), finishedWorker(W1));
+    expect(sent).toHaveLength(1);
+    expect(notices.takeForPrompt(LEAD)).toMatch(/finished without a report to you\.$/);
+  });
+
+  it('resumes a marked lead whose process has ended with the notice, within the caps', async () => {
+    const calls: { lead: SessionSummary; prompt: string | undefined }[] = [];
+    const { store, sent, outcomes, look, tick } = setup({ resume: (lead, prompt) => (calls.push({ lead, prompt }), resumed()) });
+    store.mark(LEAD, true);
+    store.link(W1, LEAD, 'started');
+    store.link(W2, LEAD, 'started');
+    await look(retired(), session(W1, { status: 'busy' }), session(W2, { status: 'busy' }));
+    await look(retired(), finishedWorker(W1), session(W2, { status: 'busy' }));
+    expect(sent).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.lead.sessionId).toBe(LEAD);
+    expect(calls[0]!.prompt?.startsWith(LEAD_NOTICE_LEAD_IN)).toBe(true);
+    expect(calls[0]!.prompt).toMatch(/finished without a report to you\.$/);
+    expect(outcomes.at(-1)).toEqual({ lead: LEAD, workers: 1, status: 'resumed' });
+    // Still listed as ended a moment later: not resumed again inside NOTICE_GAP_MS.
+    await look(retired(), finishedWorker(W1), finishedWorker(W2));
+    expect(calls).toHaveLength(1);
+    tick(NOTICE_GAP_MS);
+    await look(retired(), finishedWorker(W1), finishedWorker(W2));
+    expect(calls).toHaveLength(2);
+  });
+
+  it("never resumes a lead whose turn ended asking you something, listed `blocked` with no process (a resume starts a copy, W269's live check), and keeps the notice for its next prompt", async () => {
+    const calls: unknown[] = [];
+    const { store, notices, sent, look } = setup({ resume: () => (calls.push(1), resumed()) });
+    store.mark(LEAD, true);
+    store.link(W1, LEAD, 'started');
+    const asking = session(LEAD, { alive: false, pid: undefined, state: 'blocked', status: 'idle', needsYou: { reason: 'claude-code', text: 'OK to continue?' } });
+    await look(asking, session(W1, { status: 'busy' }));
+    await look(asking, finishedWorker(W1));
+    expect(calls).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(notices.takeForPrompt(LEAD)).toMatch(/finished without a report to you\.$/);
+  });
+
+  it('never resumes a lead you stopped, one that failed, an interactive one you ended, or an unmarked one; nor without the resume path', async () => {
+    for (const lead of [retired({ state: 'stopped' }), retired({ state: 'failed' }), session(LEAD, { kind: 'interactive', alive: false, pid: undefined, ended: true })]) {
+      const calls: unknown[] = [];
+      const { store, notices, look } = setup({ resume: () => (calls.push(1), resumed()) });
+      store.mark(LEAD, true);
+      store.link(W1, LEAD, 'started');
+      await look(lead, session(W1, { status: 'busy' }));
+      await look(lead, finishedWorker(W1));
+      expect(calls).toEqual([]);
+      // Kept for its next prompt, when you resume it yourself.
+      expect(notices.takeForPrompt(LEAD)).toMatch(/finished/);
+    }
+    const calls: unknown[] = [];
+    const { store, look } = setup({ resume: () => (calls.push(1), resumed()) });
+    store.link(W1, LEAD, 'started');
+    await look(retired(), session(W1, { status: 'busy' }));
+    await look(retired(), finishedWorker(W1));
+    expect(calls).toEqual([]);
+    const none = setup();
+    none.store.mark(LEAD, true);
+    none.store.link(W1, LEAD, 'started');
+    await none.look(retired(), session(W1, { status: 'busy' }));
+    await none.look(retired(), finishedWorker(W1));
+    expect(none.notices.takeForPrompt(LEAD)).toMatch(/finished/);
+  });
+
+  it('keeps the notice for the next prompt when the resume is refused, and tries again only after "too busy"', async () => {
+    let answer: ResumeOutcome = { status: 409, result: { ok: false, error: "It's running again." } };
+    const calls: unknown[] = [];
+    const { store, notices, outcomes, look, tick } = setup({ resume: () => (calls.push(1), Promise.resolve(answer)) });
+    store.mark(LEAD, true);
+    store.link(W1, LEAD, 'started');
+    await look(retired(), session(W1, { status: 'busy' }));
+    await look(retired(), finishedWorker(W1));
+    expect(calls).toHaveLength(1);
+    expect(outcomes.at(-1)?.status).toBe('resume-failed');
+    tick(NOTICE_GAP_MS);
+    await look(retired(), finishedWorker(W1));
+    expect(calls).toHaveLength(1);
+    expect(notices.takeForPrompt(LEAD)).toMatch(/finished/);
+
+    answer = { status: 429, result: { ok: false, error: 'busy' }, retryAfterSeconds: 2 };
+    store.link(W2, LEAD, 'started');
+    await look(retired(), finishedWorker(W1), session(W2, waitingOn('permission prompt')));
+    expect(calls).toHaveLength(2);
+    expect(outcomes.at(-1)?.status).toBe('busy');
+    await look(retired(), finishedWorker(W1), session(W2, waitingOn('permission prompt')));
+    expect(calls).toHaveLength(2);
+    answer = { status: 200, result: { ok: true, shortId: 'aaaaaaaa' } };
+    tick(2000);
+    await look(retired(), finishedWorker(W1), session(W2, waitingOn('permission prompt')));
+    expect(calls).toHaveLength(3);
+    expect(outcomes.at(-1)?.status).toBe('resumed');
+  });
+
+  it('turns all of it off with the setting or --no-lead-notices: no typing, no resume, nothing for the next prompt', async () => {
+    for (const options of [{ enabled: false }, { off: true }]) {
+      const calls: unknown[] = [];
+      const { store, sent, notices, look, tick } = setup({ ...options, resume: () => (calls.push(1), resumed()) });
+      store.mark(LEAD, true);
+      store.link(W1, LEAD, 'started');
+      store.link(W2, LEAD, 'started');
+      await look(session(LEAD), session(W1, { status: 'busy' }), retired({ sessionId: W2 }));
+      await look(session(LEAD), finishedWorker(W1), session(W2, waitingOn('permission prompt')));
+      tick(NOTICE_GAP_MS);
+      await look(retired(), finishedWorker(W1), session(W2));
+      expect(sent).toEqual([]);
+      expect(calls).toEqual([]);
+      expect(notices.takeForPrompt(LEAD)).toBeUndefined();
+    }
+  });
+
+  it("drops a queued notice when its worker moves to another lead or leaves the tree (W267's re-review, Low)", async () => {
+    const { store, sent, notices, look, tick } = setup();
+    store.mark(LEAD, true);
+    store.mark(OTHER_LEAD, true);
+    store.link(W1, LEAD, 'started');
+    store.link(W2, LEAD, 'started');
+    const busyLead = session(LEAD, { status: 'busy' });
+    await look(busyLead, session(OTHER_LEAD), session(W1, { status: 'busy' }), session(W2, { status: 'busy' }));
+    // Both wait while LEAD is at work: queued, not typed.
+    await look(busyLead, session(OTHER_LEAD), session(W1, waitingOn('permission prompt')), session(W2, waitingOn('permission prompt')));
+    expect(notices.queued().get(LEAD)).toBe(2);
+    // W1 now reports to OTHER_LEAD, and W2 is unlinked.
+    store.link(W1, OTHER_LEAD, 'reported');
+    store.unlink(W2);
+    await look(busyLead, session(OTHER_LEAD), session(W1, waitingOn('permission prompt')), session(W2, waitingOn('permission prompt')));
+    expect(notices.queued().get(LEAD)).toBe(0);
+    tick(NOTICE_GAP_MS);
+    await look(session(LEAD), session(OTHER_LEAD), session(W1, waitingOn('permission prompt')), session(W2, waitingOn('permission prompt')));
+    expect(sent.filter((each) => each.target.sessionId === LEAD)).toEqual([]);
+    expect(notices.takeForPrompt(LEAD)).toBeUndefined();
+    // OTHER_LEAD hears of W1 as its own.
+    expect(sent.filter((each) => each.target.sessionId === OTHER_LEAD).at(-1)?.text).toContain('now reports to you, and is waiting on your user for a permission prompt.');
   });
 });
 

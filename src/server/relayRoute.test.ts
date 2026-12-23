@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import type { Indexer } from '../index/index.js';
-import { flagPath, leadPath, relayPath, snoozePath, spinOffPath, unflagPath, unsnoozePath, workerPath, WS_PATH, type IndexSnapshot, type RelayResult, type ServerMessage, type SessionSummary } from '../shared/protocol.js';
+import { flagPath, HOOK_NOTICES_PATH, LEAD_NOTICE_CONTEXT_LEAD_IN, leadPath, relayPath, snoozePath, spinOffPath, unflagPath, unsnoozePath, workerPath, WS_PATH, type IndexSnapshot, type RelayResult, type ServerMessage, type SessionSummary } from '../shared/protocol.js';
 import type { RunningServer } from './index.js';
 import type { RelayManager, RelaySendOutcome, RelayTarget } from './relay.js';
 import { workerBriefText } from './leadBrief.js';
@@ -103,6 +103,7 @@ function fakeRelay(answer: RelaySendOutcome = { status: 'delivered' }): RelayMan
     off: () => undefined,
     isRelay: () => false,
     sentByRelay: () => false,
+    sentAutomatically: () => false,
     async close() {
       relay.closed = true;
     },
@@ -340,25 +341,36 @@ describe('the relay route: which session', () => {
     expect((await post(INTERACTIVE_ID)).status).toBe(200);
   });
 
-  it('tells a marked lead, through the relay, that a worker now reports to it (W267, the server wiring)', async () => {
+  it("hands a marked lead the news that a worker now reports to it with its next prompt, through the hook route, not the relay (W267, W269, the server wiring)", async () => {
     const LEAD_ID = '55555555-5555-4555-8555-555555555555';
+    const HOOK_TOKEN = 'made-up-hook-token-0123456789abcdefghijklmno';
     const snap = snapshot();
     snap.groups[0]!.sessions.push(session({ sessionId: LEAD_ID, name: 'pitwall-test-lead', pid: 4343, startedAt: '2026-10-19T00:00:01.000Z' }));
     const home = join(tmp, 'lead-notice-home');
     await mkdir(home, { recursive: true });
     const relay = fakeRelay();
-    const server = await startServerWithInternals({ indexer: fakeIndexer(snap), token: TOKEN, webRoot, port: 0, relay, pitwallHome: home }, { leadNoticeIntervalMs: 20 });
+    const server = await startServerWithInternals({ indexer: fakeIndexer(snap), token: TOKEN, webRoot, port: 0, relay, pitwallHome: home }, { leadNoticeIntervalMs: 20, hookToken: HOOK_TOKEN });
     running.push(server);
     const started = { server, apiKey: await apiKeyOf(server.port), relay };
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect((await postAsPage(started, leadPath(LEAD_ID), { on: true })).status).toBe(200);
     expect((await postAsPage(started, workerPath(BG_ID), { lead: LEAD_ID })).status).toBe(200);
+    const ask = (sessionId: string) =>
+      fetch(`http://127.0.0.1:${server.port}${HOOK_NOTICES_PATH}`, { method: 'POST', headers: { authorization: `Bearer ${HOOK_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ session_id: sessionId }) });
     const deadline = Date.now() + 2000;
-    while (relay.sends.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(relay.sends).toHaveLength(1);
-    expect(relay.sends[0]!.target).toMatchObject({ sessionId: LEAD_ID, name: 'pitwall-test-lead', pid: 4343 });
-    expect(relay.sends[0]!.text).toContain(`, http://127.0.0.1:${server.port}/?session=${BG_ID}) now reports to you.`);
-    expect(relay.sends[0]!.text.startsWith("pitwall's automatic notice about your workers")).toBe(true);
+    let answer = await ask(LEAD_ID);
+    while (answer.status === 204 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      answer = await ask(LEAD_ID);
+    }
+    expect(answer.status).toBe(200);
+    const { text } = (await answer.json()) as { text: string };
+    expect(text.startsWith(LEAD_NOTICE_CONTEXT_LEAD_IN)).toBe(true);
+    expect(text).toContain(`, http://127.0.0.1:${server.port}/?session=${BG_ID}) now reports to you.`);
+    // Once, and only to the lead; a start alone types nothing in.
+    expect((await ask(LEAD_ID)).status).toBe(204);
+    expect((await ask(BG_ID)).status).toBe(204);
+    expect(relay.sends).toEqual([]);
   });
 
   it('sends a background session the paragraph the real LeadStore, workerBrief() and live names give, and nothing else (W226’s review)', async () => {
