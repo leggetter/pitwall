@@ -28,6 +28,8 @@
 // never holds a token. Written by rename just before server.json, each time this run writes its own, so the
 // two name the same run but for the moment between the renames (a hook then gets a 401 and does nothing);
 // deleted with it. The token is new each start: a hook reads the file on every event, so nothing caches it.
+// It also holds `"answerKey"` (W263), new each start too: the key pitwall signs an answer to a permission
+// prompt with, and the permission hook checks it with. No request carries it, unlike the token.
 //
 // Everything here fails soft: a home that isn't a private directory of this user's (ensureLaunchDir)
 // or a write that fails leaves no file and never stops pitwall. The hook then adds nothing.
@@ -177,6 +179,8 @@ export interface ServerFileOptions {
   contextLimits?: HookContextLimits;
   /** This run's hook token (W264), written to HOOK_TOKEN_FILE_NAME. None: no file. */
   hookToken?: string;
+  /** This run's answer key (W263), beside the hook token in its file: it signs an answer to a permission prompt, and no request ever carries it. */
+  answerKey?: string;
   /** Default process.pid. */
   pid?: number;
   /** Default isAlive(). */
@@ -233,7 +237,7 @@ export function claimServerFile(options: ServerFileOptions): ServerFileHandle {
   const write = (): void => {
     if (!isServerUrl(options.url) || !isPid(pid)) return;
     // The token first, so a hook that sees this run's server.json finds this run's token beside it.
-    if (options.hookToken !== undefined && !writeWhole(tokenFile, `${JSON.stringify({ v: 1, url: options.url, token: options.hookToken })}\n`)) return;
+    if (options.hookToken !== undefined && !writeWhole(tokenFile, `${JSON.stringify({ v: 1, url: options.url, token: options.hookToken, ...(options.answerKey === undefined ? {} : { answerKey: options.answerKey }) })}\n`)) return;
     writeWhole(file, `${JSON.stringify(mine)}\n`);
   };
 

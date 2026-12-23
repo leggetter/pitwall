@@ -12,9 +12,10 @@
 // - a sub-agent's `agent-<id>.meta.json`, the same way, at most META_MAX_BYTES;
 // - the nudge state: one small file per session or sub-agent under os.tmpdir(), a folder that has to be a
 //   real folder of this user's;
-// - for the state hook, sessionEvent.mjs (W264): `hook-token.json` beside server.json, a 0600 file of this
-//   user's naming the server file's URL. Nothing else is read. The hooks write nothing but the nudge state,
-//   and the state hook's one POST to pitwall's /hooks/event is the only request any of them makes.
+// - for the hooks that post to pitwall: `hook-token.json` beside server.json, a 0600 file of this user's
+//   naming the server file's URL. Nothing else is read. The hooks write nothing but the nudge state, and the
+//   only requests are sessionEvent.mjs' POST to /hooks/event (W264), leadNotices.mjs' to /hooks/notices
+//   (W269) and permissionPrompt.mjs' to /hooks/permission (W263).
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -384,6 +385,42 @@ export function readHookToken(file, url) {
     const value = readJsonRecord(file, 1024, { privateOnly: true });
     if (value === undefined || value.url !== url || typeof value.token !== 'string' || !HOOK_TOKEN.test(value.token)) return undefined;
     return value.token;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The running pitwall's answer key (W263), beside the hook token, by readHookToken()'s checks. It proves an
+ * answer to a permission prompt is pitwall's, so no request may ever carry it.
+ * @param {string} file
+ * @param {string} url
+ * @returns {string | undefined}
+ */
+export function readAnswerKey(file, url) {
+  try {
+    const value = readJsonRecord(file, 1024, { privateOnly: true });
+    return value !== undefined && value.url === url && typeof value.answerKey === 'string' && HOOK_TOKEN.test(value.answerKey) ? value.answerKey : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The pitwall running for this environment, with its hook token and the file it's in, or undefined: the
+ * checks postSessionEvent() makes.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {{ home?: string, alive?: (pid: number) => boolean }} [deps]
+ * @returns {{ url: string, token: string, tokenFile: string } | undefined}
+ */
+export function runningPitwall(env, deps = {}) {
+  try {
+    const home = homeOf(env, deps.home ?? os.homedir());
+    const server = readServer(path.join(home, 'server.json'));
+    if (server === undefined || !(deps.alive ?? isAlive)(server.pid)) return undefined;
+    const tokenFile = path.join(home, HOOK_TOKEN_FILE);
+    const token = readHookToken(tokenFile, server.url);
+    return token === undefined ? undefined : { url: server.url, token, tokenFile };
   } catch {
     return undefined;
   }

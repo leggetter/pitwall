@@ -57,6 +57,7 @@ Recaps and the supervisor send excerpts of your sessions to a model with your Cl
 
 - **Steer and start sessions:** message a running interactive session, drive a background session in a terminal in the page, start a new session in any directory in a workspace, and stop, end or resume sessions.
 - **See which sessions need you, and why:** a permission prompt, a question the session asked you, or what its recap says it's waiting on you for. Snooze a session, or flag one that doesn't need you.
+- **Answer a permission prompt from the page:** with the [pitwall plugin](#add-the-pitwall-plugin-to-your-sessions), a card shows the tool and its exact input, with Allow and Deny. Claude Code's own dialog stays open in the terminal, and the first answer counts.
 - **Run a piece of work as a lead and its workers:** mark one session as the lead. The sessions it starts, or that you assign to it, become its workers and are listed under it, even when they're in other repos. Each worker is told its lead in its first prompt, and reports back to it when it's done.
 - **Ask the supervisor instead of visiting each session:** the supervisor is a Claude Code session that reads your sessions, their recaps and your pull requests. It drafts messages, new sessions and resumes, and sends each one only after you click Send.
 - **Read a recap of any session:** why it started, what's done, what it's working on now, where it is in its plan, and the questions it's waiting on you to answer.

@@ -217,6 +217,8 @@ import { closeMenus } from './Menu.js';
 import { ClonedNotice, CloneDialog } from './CloneDialog.js';
 import { NewSessionDialog } from './NewSessionDialog.js';
 import { SpinOffCards, type CheckedSpinOff } from './SpinOffCards.js';
+import { PermissionPrompts } from './PermissionPrompts.js';
+import { permissionPromptsOf } from '../permissionPrompts.js';
 import { NO_RELATION, PrListFilters, PrListFoot, PrNotices, prSourceBody, RefreshAction } from './PrList.js';
 import { PrView, UnlistedPrView, WaitingPrView, type PrMissing } from './PrView.js';
 import { PreferencesDialog } from './Preferences.js';
@@ -540,6 +542,8 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
   // tabs, and the open tab's for Needs you, its cards and its count. Settled ones, started or dismissed, are the server's (W212).
   const dismissedSpinOffs = useDismissedSpinOffs(useContext(ApiContext));
   const spinOffs = useMemo(() => openSpinOffs(groups, dismissedSpinOffs.set), [groups, dismissedSpinOffs.set]);
+  // The permission prompts you can answer here (W263). Their sessions' rows are in Needs you already, so they add to no count.
+  const tabPrompts = useMemo(() => permissionPromptsOf(shownGroups), [shownGroups]);
   const tabSpinOffs = useMemo(() => openSpinOffs(shownGroups, dismissedSpinOffs.set), [shownGroups, dismissedSpinOffs.set]);
   // Start on a proposal, once the server has checked it: New session, filled in with it.
   const [spinOffStart, setSpinOffStart] = useState<StartingSpinOff>();
@@ -1809,10 +1813,11 @@ export function AppShell({ view, storage = browserStorage, navigation = browserN
     </div>
   );
 
-  // Needs you's notices: each proposal's card (W163), then the supervisor's notice.
+  // Needs you's notices: each permission prompt (W263), each proposal's card (W163), then the supervisor's notice.
   const needsYouNotices =
-    tabSpinOffs.length > 0 || approvals > 0 ? (
+    tabPrompts.length > 0 || tabSpinOffs.length > 0 || approvals > 0 ? (
       <>
+        <PermissionPrompts items={tabPrompts} onOpen={(sessionId) => openSession(sessionId)} />
         <SpinOffCards items={tabSpinOffs} onStart={startSpinOff} onDismiss={dismissedSpinOffs.dismiss}
           onOpen={(sessionId) => openSession(sessionId)}
           onCleared={clearedSpinOff}

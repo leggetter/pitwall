@@ -35,6 +35,7 @@ describe('visibleParts() and visibleString()', () => {
     expect(parts.map((part) => (part.kind === 'text' ? part.text : String.fromCodePoint(part.codePoint))).join('')).toBe(text);
     expect(parts.filter((part) => part.kind === 'hidden').map((part) => part.kind === 'hidden' && part.label)).toEqual(['U+001B', 'U+0007', 'U+00A0', 'U+E0061', 'U+E0062', 'U+E000']);
     expect(visibleString('a​b')).toBe('a[U+200B]b');
+    expect(visibleString('a\u2800b')).toBe('a[U+2800]b');
     expect(visibleParts('⚠️ a\tb\nc')).toEqual([{ kind: 'text', text: '⚠️ a\tb\nc' }]);
   });
 });

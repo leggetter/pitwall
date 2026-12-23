@@ -68,7 +68,7 @@ export const HOOK_NOTIFICATION_TYPES = ['permission_prompt', 'elicitation_dialog
 export type HookNotificationType = (typeof HOOK_NOTIFICATION_TYPES)[number];
 
 /** A session id as Claude Code gives it: a UUID, lower case. */
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const HOOK_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface HookEvent {
   sessionId: string;
@@ -82,7 +82,7 @@ export interface HookEvent {
 export function parseHookEvent(value: unknown): HookEvent | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { session_id: sessionId, event, notification_type: type, at } = value as Record<string, unknown>;
-  if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return undefined;
+  if (typeof sessionId !== 'string' || !HOOK_SESSION_ID.test(sessionId)) return undefined;
   if (!(HOOK_EVENTS as readonly unknown[]).includes(event)) return undefined;
   if (typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0) return undefined;
   const parsed: HookEvent = { sessionId, event: event as HookEventName, at };
@@ -132,6 +132,28 @@ export interface HookEventHandle {
   close(): void;
 }
 
+const refuse = (c: Context, status: 400 | 401 | 403 | 404 | 405 | 413 | 415 | 429) => {
+  c.header('Cache-Control', 'no-store');
+  return c.body(null, status);
+};
+
+/** Every hook route's checks, in this order: no Origin, POST, the hook token, JSON (the header above). W263's route has them too. */
+export function hookChecks(token: string) {
+  return async (c: Context, next: () => Promise<void>) => {
+    if (c.req.header('origin') !== undefined) return refuse(c, 403);
+    if (c.req.method !== 'POST') {
+      c.header('Allow', 'POST');
+      return refuse(c, 405);
+    }
+    const presented = bearerToken(c.req.header('authorization'));
+    const match = tokensMatch(presented ?? '', token);
+    if (presented === undefined || !match) return refuse(c, 401);
+    if (!/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? '')) return refuse(c, 415);
+    await next();
+    return undefined;
+  };
+}
+
 export function registerHookEvents(app: Hono, options: HookEventOptions): HookEventHandle {
   const now = options.now ?? Date.now;
   const settleMs = options.settleMs ?? HOOK_EVENT_SETTLE_MS;
@@ -139,11 +161,6 @@ export function registerHookEvents(app: Hono, options: HookEventOptions): HookEv
   const recent = new Map<string, number[]>();
   let settle: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
-
-  const refuse = (c: Context, status: 400 | 401 | 403 | 404 | 405 | 413 | 415 | 429) => {
-    c.header('Cache-Control', 'no-store');
-    return c.body(null, status);
-  };
 
   /** True while the session is under its rate; counts this event. */
   const allow = (sessionId: string, at: number): boolean => {
@@ -173,19 +190,7 @@ export function registerHookEvents(app: Hono, options: HookEventOptions): HookEv
     settle.unref?.();
   };
 
-  const checks = async (c: Context, next: () => Promise<void>) => {
-    if (c.req.header('origin') !== undefined) return refuse(c, 403);
-    if (c.req.method !== 'POST') {
-      c.header('Allow', 'POST');
-      return refuse(c, 405);
-    }
-    const presented = bearerToken(c.req.header('authorization'));
-    const match = tokensMatch(presented ?? '', options.token);
-    if (presented === undefined || !match) return refuse(c, 401);
-    if (!/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? '')) return refuse(c, 415);
-    await next();
-    return undefined;
-  };
+  const checks = hookChecks(options.token);
   app.use(HOOK_EVENT_PATH, checks);
   app.use(HOOK_NOTICES_PATH, checks);
 
@@ -199,7 +204,7 @@ export function registerHookEvents(app: Hono, options: HookEventOptions): HookEv
       return refuse(c, 400);
     }
     const sessionId = value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>).session_id : undefined;
-    if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return refuse(c, 400);
+    if (typeof sessionId !== 'string' || !HOOK_SESSION_ID.test(sessionId)) return refuse(c, 400);
     const listed = options.indexer.latest()?.groups.some((group) => group.sessions.some((session) => session.sessionId === sessionId)) ?? false;
     if (!listed) return refuse(c, 404);
     const at = now();

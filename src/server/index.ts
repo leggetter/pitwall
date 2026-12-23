@@ -126,6 +126,8 @@ export interface RunningServer {
    * nowhere else: never logged, never sent to the page. It is taken only by POST /hooks/event (hookEvents.ts).
    */
   hookToken: string;
+  /** This run's answer key (W263), for the same file: it signs an answer to a permission prompt. */
+  answerKey: string;
   close(): Promise<void>;
 }
 

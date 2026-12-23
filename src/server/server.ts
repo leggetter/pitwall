@@ -86,6 +86,10 @@
 //                                      Origin, POST, this run's hook token (never the token or the apiKey),
 //                                      JSON, at most 1 KiB, a listed session, a per-session rate. It only
 //                                      asks the index to poll sooner; it sets no state
+//   /hooks/permission                   the same checks (W263), then permissionPrompts.ts: a session's
+//                                      permission prompt, held until you answer it on the page. The hook
+//                                      token only asks: POST /api/sessions/:sessionId/permission-prompts/:id,
+//                                      with the apiKey, is the one way to answer
 //
 // The token can read the API, for scripts. The apiKey, which only a client
 // that answered a challenge gets, can read it too, and is the only credential
@@ -126,6 +130,7 @@ import { registerEndSession, type EndOptions } from './end.js';
 import type { RunningServer, ServerOptions } from './index.js';
 import { registerMcp } from './mcp.js';
 import { registerHookEvents, type HookEventHandle } from './hookEvents.js';
+import { createPermissionPrompts, createPermissionView, registerPermissionPrompts, type PermissionPromptsOptions } from './permissionPrompts.js';
 import { createSupervisorTools } from './mcpTools.js';
 import { readStatesDoc } from './referenceDocs.js';
 import { PrDismissalStore, registerPrDismissals, withDismissals } from './prDismissals.js';
@@ -254,6 +259,10 @@ export interface ServerInternals {
   relayWorkerText?: (sessionId: string) => string | undefined;
   /** The hook token (W264); tests pass their own. Default randomSecret(). */
   hookToken?: string;
+  /** The key that signs an answer to a permission prompt (W263). Default a new one. */
+  answerKey?: string;
+  /** Stand-in timings for the held permission prompts (W263). */
+  permissionPrompts?: Omit<PermissionPromptsOptions, 'indexer'>;
   /** The hook route's clock and settle poll (W264); tests pass a clock and a short settle. */
   hookEvents?: { now?: () => number; settleMs?: number; notices?: (sessionId: string) => string | undefined };
   /** Clear and continue's waits (W168): tests shorten them. */
@@ -318,6 +327,7 @@ export async function startServerWithInternals(
   // The plugin's state hooks' own token (W264): new each start, written only to $PITWALL_HOME/hook-token.json
   // by the CLI (serverFile.ts), never logged, never sent to the page. It lets a hook ask for a poll, nothing else.
   const hookToken = internals.hookToken ?? randomSecret();
+  const answerKey = internals.answerKey ?? randomSecret();
   let hookEvents: HookEventHandle | undefined;
   // The one-time codes that let a tab opened at a pitwall link get the token from a tab that has it (W175).
   const linkCodes = new LinkCodes();
@@ -557,7 +567,11 @@ export async function startServerWithInternals(
     ...(internals.autoContinue ?? {}),
   });
   // The snapshot clients get: with each session's AutoContinueNote, for the cards and the toast.
-  const clientSnapshots = createAutoContinueView(snapshots, autoContinue);
+  const continuedSnapshots = createAutoContinueView(snapshots, autoContinue);
+  // The permission prompts the page can answer (W263), last: every other reader on the server, the
+  // supervisor's tools and the diagnostics included, reads a view without their inputs.
+  const permissionPrompts = createPermissionPrompts({ indexer, ...internals.permissionPrompts });
+  const clientSnapshots = createPermissionView(continuedSnapshots, permissionPrompts);
   // The relay, for the page's messages and a flag's: a message it sends starts the session's count of
   // automatic continues in a row again, as the server recorded it, not as the transcript names a sender (L3).
   const recordedRelay: Pick<typeof relay, 'send'> = {
@@ -605,6 +619,7 @@ export async function startServerWithInternals(
     registerSupervisor(app, supervisor, supervisorActions);
     registerMcp(app, mcp);
     hookEvents = registerHookEvents(app, { token: hookToken, indexer, notices: (id) => leadNotices.takeForPrompt(id), ...internals.hookEvents });
+    registerPermissionPrompts(app, { hookToken, answerKey, indexer, prompts: permissionPrompts });
     registerUsage(app, options.usage);
     registerContextLimits(app, contextLimits);
     registerLeadNotices(app, leadNoticeSetting);
@@ -722,7 +737,10 @@ export async function startServerWithInternals(
     url: `http://${LOOPBACK_HOST}:${port}`,
     port,
     hookToken,
+    answerKey,
     close() {
+      // The held prompts first, while their hooks can still be told to leave them to the terminal (W263).
+      permissionPrompts.close();
       // The supervisor's drafts denied first, while their calls can still be answered (W115).
       supervisor?.approvals().cancelAll("pitwall is closing, so this wasn't sent.");
       offRecipients?.();
@@ -733,6 +751,7 @@ export async function startServerWithInternals(
       autoContinue.close();
       hookEvents?.close();
       clientSnapshots.stop();
+      continuedSnapshots.stop();
       snapshots.stop();
       supervised?.stop();
       led.stop();

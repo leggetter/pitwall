@@ -14,7 +14,7 @@
 //                       character that shows, which only picks a text or emoji style for it, as in ⚠️
 //   visibleParts()      a text cut into what shows as it is and what doesn't: each character
 //                       hiddenCharacter() would refuse, and also private-use and unassigned code
-//                       points and spaces other than U+0020, which may draw as nothing or as a
+//                       points, spaces other than U+0020 and U+2800, which may draw as nothing or as a
 //                       space, is its own part, for the card to draw as its code (U+200B)
 //   stripInvisible()    text without the tag and zero-width characters and the other
 //                       default-ignorables, for untrusted text pitwall passes on to a model
@@ -23,8 +23,8 @@
 
 /** Characters a proposal can't contain, but the variation selectors' exception (above). */
 const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
-/** Characters the card also shows by their code: private use, unassigned, and spaces but U+0020. */
-const UNUSUAL = /[\p{Co}\p{Cn}\p{Zs}]/u;
+/** Characters the card also shows by their code: private use, unassigned, spaces but U+0020, and the blank braille pattern, drawn as nothing. */
+const UNUSUAL = /[\p{Co}\p{Cn}\p{Zs}\u2800]/u;
 /** Emoji and text presentation selectors, allowed straight after a character that shows. */
 const PRESENTATION = new Set([0xfe0e, 0xfe0f]);
 
@@ -56,6 +56,7 @@ const NAMES: Readonly<Record<number, string>> = {
   0x2067: 'RIGHT-TO-LEFT ISOLATE',
   0x2068: 'FIRST STRONG ISOLATE',
   0x2069: 'POP DIRECTIONAL ISOLATE',
+  0x2800: 'BRAILLE PATTERN BLANK',
   0xfeff: 'ZERO WIDTH NO-BREAK SPACE',
 };
 
