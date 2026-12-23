@@ -26,8 +26,10 @@ export const COST_LABEL = "API list price, a stand-in: how your plan's usage lim
 // caching multipliers on top, so 2x every rate), "Long context pricing" (Haiku 5.5 over 100,000
 // prompt tokens) and "Data residency" (US-only inference_geo is 1.1x on 4.6 and later models).
 // Added 2026-12-23 (W270), from the claude-api skill's model table of 2026-12-10: Opus 5.6 and
-// Sonnet 5.6 at the 5.5 models' prices, with no fast mode on Opus 5.6; Fable 5.2 at $8/$40, cache
-// reads $0.20, fast mode $16/$80.
+// Sonnet 5.6 at the 5.5 models' prices; Fable 5.2 at $8/$40, cache reads $0.20, fast mode $16/$80.
+// Opus 5.6's fast mode from the pricing page's "Fast mode pricing", fetched 2026-12-23: $8/$40, 2x,
+// offered on Google Cloud; on the Anthropic API Claude Code runs fast mode on Opus 5.5 instead
+// (https://code.claude.com/docs/en/fast-mode). The cost follows the transcript's usage.speed either way.
 const rates = (input: number, cacheWrite5m: number, cacheWrite1h: number, cacheRead: number, output: number): Rates => ({
   input,
   cacheWrite5m,
@@ -42,7 +44,7 @@ export const PRICES: Readonly<Record<string, ModelPrice>> = {
   'claude-mythos-5-1': rates(10, 12.5, 20, 0.25, 50),
   'claude-fable-5': rates(10, 12.5, 20, 1, 50),
   'claude-mythos-5': rates(10, 12.5, 20, 1, 50),
-  'claude-opus-5-6': rates(4, 5, 8, 0.2, 20),
+  'claude-opus-5-6': { ...rates(4, 5, 8, 0.2, 20), fastMultiplier: 2 },
   'claude-opus-5-5': { ...rates(4, 5, 8, 0.2, 20), fastMultiplier: 2 },
   'claude-opus-5': { ...rates(5, 6.25, 10, 0.5, 25), fastMultiplier: 2 },
   'claude-opus-4-8': { ...rates(5, 6.25, 10, 0.5, 25), fastMultiplier: 2 },

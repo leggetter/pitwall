@@ -25,12 +25,14 @@
 //   `maxEffortLevel`; env-vars): CLAUDE_CODE_EFFORT_LEVEL, `auto` or `unset` for none sent; then
 //   per model, the highest file setting `modelSettings.<model>.effortLevel`, or a top-level
 //   `effortLevel` that applies to it, the model's entry first within a file (a user file's top-level
-//   one no longer applies from Opus 5.5 on); then the model's own: `medium` on Opus, Sonnet and Haiku
-//   5.5, `xhigh` on Opus 4.7, `high` on the others that take effort. The lowest `maxEffortLevel`
-//   caps it.
-// - Aliases (model-config, "Model aliases"): on the Anthropic API, opus, sonnet and haiku are the 5.5
-//   models and fable Fable 5.1, unless ANTHROPIC_DEFAULT_<ALIAS>_MODEL pins one. On another provider
-//   (CLAUDE_CODE_USE_BEDROCK and the like) they're left unresolved.
+//   one no longer applies from Opus 5.5 and Fable 5.2 on); then the model's own: `medium` on Fable
+//   5.2, Opus and Sonnet 5.5 and later, and Haiku 5.5, `xhigh` on Opus 4.7, `high` on the others that
+//   take effort. The lowest `maxEffortLevel` caps it.
+// - Aliases (model-config, "Model aliases"): on the Anthropic API, opus is Opus 5.6, sonnet Sonnet
+//   5.6, haiku Haiku 5.5 and fable Fable 5.2, unless ANTHROPIC_DEFAULT_<ALIAS>_MODEL pins one. On
+//   another provider (CLAUDE_CODE_USE_BEDROCK and the like) they're left unresolved. With fast mode
+//   on, Claude Code starts opus on Opus 5.5 instead (fast-mode, "Opus 5.6 and fast mode"), which
+//   pitwall can't see, so a session can run Opus 5.5 while Preferences names Opus 5.6.
 // - What each kind loads: a session (`claude --bg`) every file and its environment, as `claude` in
 //   that directory (agent-view); the supervisor, recaps and the relay (`claude -p --setting-sources
 //   ""`) the managed settings alone, since `--setting-sources` lists only user, project and local.
