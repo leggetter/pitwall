@@ -251,7 +251,21 @@ export interface IndexerDeps {
    * is listed as `stopped`. Without one, only pitwall's own Stop is known.
    */
   daemonLog?: DaemonLogReader;
+  /** Waits `ms`: the short wait for the daemon's log after a job loses its process (W268). Default setTimeout. */
+  sleep?: (ms: number) => Promise<void>;
 }
+
+/**
+ * How long a poll waits for the daemon's log to say how a job ended, once the job has lost its process
+ * since the last poll and the log has no end for it yet, and how often it reads the log meanwhile (W268's
+ * live check, Claude Code 2.1.357): `claude stop` takes the pid out of the listing about 0.8 s before the
+ * log writes `bg settled <id> (killed)`, so a poll between the two listed the job `done`, and W267 (a lead
+ * hears when its worker starts, waits on you, or finishes) could tell a lead its worker finished just after
+ * the lead stopped it. A lead's `claude stop` fires its PostToolUse hook, whose sooner poll (W264) lands in
+ * that gap. Waiting holds back the whole poll, so it's short and only for a job that has just ended.
+ */
+export const DAEMON_SETTLE_WAIT_MS = 2_000;
+export const DAEMON_SETTLE_STEP_MS = 250;
 
 /**
  * Polls `claude agents --json --all` every `intervalMs`, keeps the sessions whose
@@ -305,6 +319,8 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
   const restarts = new Map<string, number>();
   /** Session ids whose job pitwall's Stop ended (noteStopped, W252), kept across restarts in deps.stopNotes (W268). */
   const stops = new Map<string, number>(calls(() => deps.stopNotes?.load(deps.now()), undefined) ?? []);
+  /** Short ids of the background jobs the last poll listed with a process, to see one that has just ended (W268). */
+  const alive = new Set<string>();
   /** What deps.stopNotes last held, so it's written only when the notes change. */
   let savedStops = stopsKey(stops);
   const saveStops = () => {
@@ -323,7 +339,7 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
       let rows: readonly AgentRow[] | undefined;
       let texts: Map<string, JobText> | undefined;
       try {
-        ({ snapshot, facts, rows, jobTexts: texts } = await poll(options, deps, latest, restarts, stops));
+        ({ snapshot, facts, rows, jobTexts: texts } = await poll(options, deps, latest, restarts, stops, alive));
       } catch (err) {
         // poll() handles every expected failure itself; this guards against bugs.
         const message = oneLine(err instanceof Error ? err.message : String(err));
@@ -532,6 +548,7 @@ async function poll(
   previous: IndexSnapshot | undefined,
   restarts: Map<string, number>,
   stops: Map<string, number> = new Map(),
+  alive: Set<string> = new Set(),
 ): Promise<{ snapshot: IndexSnapshot; facts?: Map<string, SessionFacts>; rows?: readonly AgentRow[]; jobTexts?: Map<string, JobText> }> {
   const resolvedRoots = await resolveRoots(options.roots, deps.realpath);
   const result = await deps.agents.list();
@@ -549,7 +566,18 @@ async function poll(
   const facts = new Map<string, SessionFacts>();
   const jobTexts = new Map<string, JobText>();
   // W268: how each job's process last ended, by the daemon's log; none when there's no reader or it fails.
-  const settles = await settlesOf(deps.daemonLog);
+  let settles = await settlesOf(deps.daemonLog);
+  // A job that lost its process since the last poll, with no end in the log yet: wait a little for the log.
+  const justEnded = result.rows.filter(
+    (row) => row.kind === 'background' && row.state === 'done' && row.pid === undefined && row.shortId !== undefined && alive.has(row.shortId),
+  );
+  const unsettled = () => justEnded.some((row) => !settledSince(row, settles));
+  for (let waited = 0; deps.daemonLog !== undefined && waited < DAEMON_SETTLE_WAIT_MS && unsettled(); waited += DAEMON_SETTLE_STEP_MS) {
+    await (deps.sleep ?? sleep)(DAEMON_SETTLE_STEP_MS);
+    settles = await settlesOf(deps.daemonLog);
+  }
+  alive.clear();
+  for (const row of result.rows) if (row.kind === 'background' && row.pid !== undefined && row.shortId !== undefined) alive.add(row.shortId);
 
   // Every session `claude agents --all` lists, those left out below included, and those in rows
   // parseAgentRows() skipped, such as one with an unknown kind (W81): none of them has ended.
@@ -812,6 +840,18 @@ export function stoppedElsewhere(row: AgentRow, settles: ReadonlyMap<string, Dae
   const activity = lastActivityAt === undefined ? Number.NaN : Date.parse(lastActivityAt);
   if (Number.isFinite(activity) && activity > settle.atMs) return row;
   return { ...row, state: 'stopped' };
+}
+
+/** The daemon's log has an end for `row`'s job since its latest start (the listing's `startedAt`). */
+function settledSince(row: AgentRow, settles: ReadonlyMap<string, DaemonSettle>): boolean {
+  const settle = row.shortId === undefined ? undefined : settles.get(row.shortId);
+  if (settle === undefined) return false;
+  const started = Date.parse(row.startedAt);
+  return !Number.isFinite(started) || settle.atMs >= started;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function settlesOf(reader: DaemonLogReader | undefined): Promise<ReadonlyMap<string, DaemonSettle>> {

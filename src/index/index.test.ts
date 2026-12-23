@@ -7,7 +7,7 @@ import { DEFAULT_POLL_INTERVAL_MS, type IndexSnapshot, type PrLink, type RelayAl
 import { createAgentsSource, type AgentRow, type AgentsResult } from './agents.js';
 import { createEndedScanner, type EndedScanner, type EndedSession } from './ended.js';
 import { createGroupResolver } from './grouping.js';
-import { createIndexer, startIndexer, stoppedElsewhere, stoppedHere, type IndexerDeps, withJobLinks } from './index.js';
+import { createIndexer, DAEMON_SETTLE_STEP_MS, DAEMON_SETTLE_WAIT_MS, startIndexer, stoppedElsewhere, stoppedHere, type IndexerDeps, withJobLinks } from './index.js';
 import { createStopNoteStore, STOP_NOTES_MAX_BYTES } from './stopNotes.js';
 import { createJobReader, type JobNeeds } from './jobs.js';
 import { createSubagentTracker } from './subagents.js';
@@ -2395,6 +2395,48 @@ describe('stopped jobs across restarts and from a terminal (W268)', () => {
     const indexer = createIndexer({ roots: ['/work'] }, { ...deps, daemonLog: { settles: async () => new Map([[SHORT, { how: 'killed' as const, atMs: STOP_AT }]]) } });
     await flush();
     expect(stateOf(indexer)).toBe('stopped');
+    indexer.stop();
+  });
+
+  it("waits for the daemon's log when a job has just lost its process, so a stop isn't read as done (W268's live check)", async () => {
+    const { state, deps } = harness();
+    state.result = { ok: true, rows: [done({ pid: 4000, status: 'idle' })] };
+    // The log writes the stop's end line on its third read, as it does about 0.8 s after the pid goes.
+    let reads = 0;
+    const killedAt = NOW - 1_000;
+    const daemonLog = { settles: async () => (++reads >= 3 ? new Map([[SHORT, { how: 'killed' as const, atMs: killedAt }]]) : new Map()) };
+    const waits: number[] = [];
+    const sleep = async (ms: number) => {
+      waits.push(ms);
+    };
+    const indexer = createIndexer({ roots: ['/work'] }, { ...deps, daemonLog, sleep });
+    await flush();
+    expect(stateOf(indexer)).toBe('done');
+    expect(waits).toEqual([]);
+    state.result = { ok: true, rows: [done()] };
+    indexer.pollSoon();
+    await flush();
+    expect(waits).toEqual([DAEMON_SETTLE_STEP_MS]);
+    expect(stateOf(indexer)).toBe('stopped');
+    // A job that was already ended at the last poll isn't waited for again.
+    reads = 0;
+    indexer.pollSoon();
+    await flush();
+    expect(waits).toEqual([DAEMON_SETTLE_STEP_MS]);
+    indexer.stop();
+  });
+
+  it("waits at most DAEMON_SETTLE_WAIT_MS for the daemon's log, then lists the job as Claude Code does", async () => {
+    const { state, deps } = harness();
+    state.result = { ok: true, rows: [done({ pid: 4000, status: 'idle' })] };
+    const waits: number[] = [];
+    const indexer = createIndexer({ roots: ['/work'] }, { ...deps, daemonLog: { settles: async () => new Map() }, sleep: async (ms) => void waits.push(ms) });
+    await flush();
+    state.result = { ok: true, rows: [done()] };
+    indexer.pollSoon();
+    await flush();
+    expect(waits.reduce((a, b) => a + b, 0)).toBe(DAEMON_SETTLE_WAIT_MS);
+    expect(stateOf(indexer)).toBe('done');
     indexer.stop();
   });
 
