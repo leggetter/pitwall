@@ -1914,7 +1914,7 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
     expect(read.status).toBe(200);
     expect(read.headers['cache-control']).toBe('no-store');
     expect(read.json).toMatchObject({
-      builtIn: { session: {}, subagents: {}, supervisor: { model: 'claude-opus-5-5' }, recaps: { model: 'claude-haiku-5-5' }, relay: { model: 'haiku' } },
+      builtIn: { session: {}, subagents: {}, supervisor: { model: 'claude-opus-5-6' }, recaps: { model: 'claude-haiku-5-5' }, relay: { model: 'haiku' } },
       config: { session: { model: 'opus', effort: 'high' }, subagents: { model: 'haiku' } },
       overrides: { session: {}, subagents: {}, supervisor: {}, recaps: {}, relay: {} },
       effective: { session: { model: 'opus', effort: 'high' }, recaps: { model: 'claude-haiku-5-5' } },
@@ -1928,7 +1928,7 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
     });
     // The whole set replaces the last.
     const cleared = await postAsPage(started, WORK_PATH, { overrides: {} });
-    expect((cleared.json as { effective: { supervisor: unknown } }).effective.supervisor).toEqual({ model: 'claude-opus-5-5' });
+    expect((cleared.json as { effective: { supervisor: unknown } }).effective.supervisor).toEqual({ model: 'claude-opus-5-6' });
   });
 
   describe('work profiles (W155)', () => {
@@ -1947,7 +1947,7 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
       const started = await startWith(profiled());
       expect((await spawnAsPage(started, { cwd: repo, prompt: 'go', profile: 'Security review' })).status).toBe(201);
       const [call] = started.run.calls;
-      expect(call?.args).toEqual(['--bg', '--model', 'claude-opus-5-5', '--effort', 'xhigh', '--', 'go']);
+      expect(call?.args).toEqual(['--bg', '--model', 'claude-opus-5-6', '--effort', 'xhigh', '--', 'go']);
       expect(call?.options.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe('opus');
       expect(Object.keys(call?.options.env ?? {}).some((name) => /FORCE/i.test(name))).toBe(false);
     });
@@ -2017,7 +2017,7 @@ describe('model and effort for sessions and their sub-agents (W119)', () => {
       expect((await spawnAsPage(started, { cwd: repo, prompt: 'go', profile: 'Build', ...evil })).status).toBe(201);
       expect((await spawnAsPage(started, { cwd: repo, prompt: 'go', profile: 'Review', ...evil, skill: 'handoff' })).status).toBe(201);
       expect(started.run.calls.map((call) => call.args)).toEqual([
-        ['--bg', '--model', 'claude-opus-5-5', '--effort', 'high', '--', 'go'],
+        ['--bg', '--model', 'claude-opus-5-6', '--effort', 'high', '--', 'go'],
         ['--bg', '--model', 'sonnet', '--effort', 'high', '--', '/agent-roles:role-reviewer go'],
       ]);
       expect(started.run.calls[0]?.options.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe('sonnet');

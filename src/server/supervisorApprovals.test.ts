@@ -460,7 +460,7 @@ describe('a new session, behind your click', () => {
     expect(JSON.parse(started.text)).toEqual({ started: true, name: 'pitwall-test-new', shortId: 'c0ffee12', directory: repo, profile: 'Build' });
     expect(queue.handoffs()).toEqual([{ id: expect.any(String), kind: 'spawn', name: 'pitwall-test-new', shortId: 'c0ffee12', at: new Date(NOW).toISOString() }]);
     expect(runs).toHaveLength(1);
-    expect(runs[0]!.args).toEqual(['--bg', '--name', 'pitwall-test-new', '--model', 'claude-opus-5-5', '--effort', 'high', '--', 'Write the release notes for 1.2.']);
+    expect(runs[0]!.args).toEqual(['--bg', '--name', 'pitwall-test-new', '--model', 'claude-opus-5-6', '--effort', 'high', '--', 'Write the release notes for 1.2.']);
     expect(runs[0]!.options.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe('sonnet');
     expect(runs[0]!.options.cwd).toBe(repo);
     // Once, with its tool_use_id or without.
@@ -546,9 +546,9 @@ describe('a new session, behind your click', () => {
 
 // W156: the supervisor proposes sessions with a work profile, which the card shows and you can change.
 const BUILT_INS = [
-  { name: 'Build', model: 'claude-opus-5-5', effort: 'high', subagentModel: 'sonnet' },
+  { name: 'Build', model: 'claude-opus-5-6', effort: 'high', subagentModel: 'sonnet' },
   { name: 'Review', model: 'sonnet', effort: 'high', subagentModel: 'sonnet' },
-  { name: 'Security review', model: 'claude-opus-5-5', effort: 'xhigh', subagentModel: 'opus' },
+  { name: 'Security review', model: 'claude-opus-5-6', effort: 'xhigh', subagentModel: 'opus' },
   { name: 'Docs', model: 'sonnet', effort: 'medium', subagentModel: 'sonnet' },
 ];
 
@@ -795,9 +795,9 @@ describe('a finished session resumed with a message, behind your click (W127)', 
     await decide(server.port, apiKey, queue.list()[0]!.id, { decision: 'send', profile: 'Security review' });
     expect(await ended).toEqual({ behavior: 'allow', updatedInput: { id: FINISHED_ID, message: 'Go on.', profile: 'Security review' } });
     await callTool(server.port, 'resume_session', { id: FINISHED_ID, message: 'Go on.', profile: 'Security review' }, { 'claudecode/toolUseId': 'toolu_resume_pick' });
-    expect(resumeRuns(runs)[1]!.args).toEqual(['--resume', FINISHED_ID, '--bg', '--model', 'claude-opus-5-5', '--effort', 'xhigh', '--', 'Go on.']);
+    expect(resumeRuns(runs)[1]!.args).toEqual(['--resume', FINISHED_ID, '--bg', '--model', 'claude-opus-5-6', '--effort', 'xhigh', '--', 'Go on.']);
     expect(resumeRuns(runs)[1]!.options.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe('opus');
-    expect(launches.lookup({ sessionId: FINISHED_ID })?.launch).toEqual({ profile: 'Security review', model: 'claude-opus-5-5', effort: 'xhigh', subagentModel: 'opus' });
+    expect(launches.lookup({ sessionId: FINISHED_ID })?.launch).toEqual({ profile: 'Security review', model: 'claude-opus-5-6', effort: 'xhigh', subagentModel: 'opus' });
     ws.close();
   });
 

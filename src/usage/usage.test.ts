@@ -137,6 +137,8 @@ describe('the usage report', () => {
     // Costs at list price: msg_3 is fast mode, twice the rate.
     const fast = costOf({ model: 'claude-opus-5-5', input: 100, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 10, speed: 'fast' }) ?? 0;
     expect(fast).toBeCloseTo(((100 * 4 + 10 * 20) / 1e6) * 2, 12);
+    // Opus 5.6's fast mode is 2x too, $8/$40 on the pricing page (W270).
+    expect(costOf({ model: 'claude-opus-5-6', input: 100, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 10, speed: 'fast' })).toBeCloseTo(fast, 12);
     expect(r.totals.cost).toBeGreaterThan(fast);
 
     // Nothing from a message, a tool's input or output, a title or a sub-agent's description.

@@ -25,6 +25,11 @@ export const COST_LABEL = "API list price, a stand-in: how your plan's usage lim
 // refreshes, output), "Fast mode pricing" (Opus 5.5 $8/$40, Opus 5 and Opus 4.8 $10/$50, with the
 // caching multipliers on top, so 2x every rate), "Long context pricing" (Haiku 5.5 over 100,000
 // prompt tokens) and "Data residency" (US-only inference_geo is 1.1x on 4.6 and later models).
+// Added 2026-12-23 (W270), from the claude-api skill's model table of 2026-12-10: Opus 5.6 and
+// Sonnet 5.6 at the 5.5 models' prices; Fable 5.2 at $8/$40, cache reads $0.20, fast mode $16/$80.
+// Opus 5.6's fast mode from the pricing page's "Fast mode pricing", fetched 2026-12-23: $8/$40, 2x,
+// offered on Google Cloud; on the Anthropic API Claude Code runs fast mode on Opus 5.5 instead
+// (https://code.claude.com/docs/en/fast-mode). The cost follows the transcript's usage.speed either way.
 const rates = (input: number, cacheWrite5m: number, cacheWrite1h: number, cacheRead: number, output: number): Rates => ({
   input,
   cacheWrite5m,
@@ -34,10 +39,12 @@ const rates = (input: number, cacheWrite5m: number, cacheWrite1h: number, cacheR
 });
 
 export const PRICES: Readonly<Record<string, ModelPrice>> = {
+  'claude-fable-5-2': { ...rates(8, 10, 16, 0.2, 40), fastMultiplier: 2 },
   'claude-fable-5-1': rates(10, 12.5, 20, 0.25, 50),
   'claude-mythos-5-1': rates(10, 12.5, 20, 0.25, 50),
   'claude-fable-5': rates(10, 12.5, 20, 1, 50),
   'claude-mythos-5': rates(10, 12.5, 20, 1, 50),
+  'claude-opus-5-6': { ...rates(4, 5, 8, 0.2, 20), fastMultiplier: 2 },
   'claude-opus-5-5': { ...rates(4, 5, 8, 0.2, 20), fastMultiplier: 2 },
   'claude-opus-5': { ...rates(5, 6.25, 10, 0.5, 25), fastMultiplier: 2 },
   'claude-opus-4-8': { ...rates(5, 6.25, 10, 0.5, 25), fastMultiplier: 2 },
@@ -46,6 +53,7 @@ export const PRICES: Readonly<Record<string, ModelPrice>> = {
   'claude-opus-4-5': rates(5, 6.25, 10, 0.5, 25),
   'claude-opus-4-1': rates(15, 18.75, 30, 1.5, 75),
   'claude-opus-4': rates(15, 18.75, 30, 1.5, 75),
+  'claude-sonnet-5-6': rates(2, 2.5, 4, 0.1, 10),
   'claude-sonnet-5-5': rates(2, 2.5, 4, 0.1, 10),
   'claude-sonnet-5': rates(2, 2.5, 4, 0.2, 10),
   'claude-sonnet-4-6': rates(3, 3.75, 6, 0.3, 15),

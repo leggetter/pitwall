@@ -37,7 +37,7 @@ import {
 import { isBuiltInCommand } from '../shared/builtInCommands.js';
 import { EFFORT_PROBLEM, modelProblem } from './work.js';
 
-/** Opus 5.5, by its full name, as the supervisor's: an alias would follow the next Opus. */
+/** Opus 5.6, by its full name, as the supervisor's: an alias would follow the next Opus (W270, Phil, 2026-12-23). */
 const OPUS = SUPERVISOR_MODEL;
 
 /** pitwall's own profiles (Phil, 2026-11-06), in the order New session lists them. */

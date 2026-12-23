@@ -1836,7 +1836,7 @@ The session view's [message box](#message-box) in look and keys, "Message the su
     - Too big, before it's read, by its size, so a big file is never read whole: n bytes of UTF-8 are at least (n − 3) / 3 characters. "At 391 KB, it's longer than a message can be: the limit is 100,000 characters.", or, with text in the box, "… longer than the 55,012 characters left in this message: the limit is 100,000."
     - Too long, once read, with what's in the box, as the count counts it: "With it, the message would be 124 characters over the 100,000 limit."
     - The browser couldn't read it, as when it was moved after it was chosen: "The browser couldn't read it."
-- **Its note,** behind the info button: "Starts a turn on the supervisor's model, Opus 5.5, which counts against your plan's usage. It reads your sessions' recaps, and a session's conversation when you ask about it, and sends or starts nothing without your click. It keeps this conversation, long pastes included, until you start a new one." The last sentence is W136's: every message, a long paste too, is read again on every later turn, until New conversation.
+- **Its note,** behind the info button: "Starts a turn on the supervisor's model, Opus 5.6, which counts against your plan's usage. It reads your sessions' recaps, and a session's conversation when you ask about it, and sends or starts nothing without your click. It keeps this conversation, long pastes included, until you start a new one." The last sentence is W136's: every message, a long paste too, is read again on every later turn, until New conversation.
 
 #### The app strip
 

@@ -80,7 +80,7 @@ describe('the built-in profiles (Phil, 2026-11-06)', () => {
       { name: 'Security review', model: SUPERVISOR_MODEL, effort: 'xhigh', subagentModel: 'opus', source: 'built-in' },
       { name: 'Docs', model: 'sonnet', effort: 'medium', subagentModel: 'sonnet', source: 'built-in' },
     ]);
-    expect(SUPERVISOR_MODEL).toBe('claude-opus-5-5');
+    expect(SUPERVISOR_MODEL).toBe('claude-opus-5-6');
     expect(BUILT_IN_PROFILES[0]?.name).toBe(DEFAULT_PROFILE);
   });
 

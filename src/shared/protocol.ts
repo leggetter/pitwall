@@ -3115,8 +3115,8 @@ export interface ApprovalProfile {
  */
 export type SupervisorDecision = { decision: 'send'; profile?: string | null } | { decision: 'edit'; text: string; profile?: string | null } | { decision: 'decline' };
 
-/** The supervisor's model (Phil, 2026-10-29), at its default effort. */
-export const SUPERVISOR_MODEL = 'claude-opus-5-5';
+/** The supervisor's model (Phil, 2026-10-29; Opus 5.6 since W270, Phil, 2026-12-23), at its default effort. */
+export const SUPERVISOR_MODEL = 'claude-opus-5-6';
 
 /** An approval you don't answer is declined after this, inside the 30 minutes pitwall gives the supervisor's MCP calls (W115). */
 export const SUPERVISOR_APPROVAL_TIMEOUT_MS = 29 * 60 * 1000;
