@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { readRecentCalls, type RecentCalls } from './recentCalls.js';
 import {
   DEFAULT_POLL_INTERVAL_MS,
   type ConversationPage,
@@ -29,6 +30,7 @@ export { isSafeSessionId } from './transcripts.js';
 export { isSafeAgentId } from './subagents.js';
 export { ConversationCursorError, isWellFormedCursor } from './conversation.js';
 export type { AgentRow } from './agents.js';
+export type { RecentCall, RecentCalls } from './recentCalls.js';
 export type { AwaySummary } from './transcripts.js';
 
 /**
@@ -158,6 +160,12 @@ export interface Indexer {
    * supervisor's search_transcripts only. Undefined for a session not listed or with none. Never throws.
    */
   transcriptFile?(sessionId: string): string | undefined;
+  /**
+   * The newest tool calls and results in a listed session's transcript, or in its sub-agent's (W263), read
+   * afresh: what a permission prompt is checked against. Undefined for a session not listed, a sub-agent
+   * that isn't its own, and a transcript that can't be read. Optional, so a stand-in can leave it out. Never rejects.
+   */
+  recentCalls?(sessionId: string, agentId?: string): Promise<RecentCalls | undefined>;
   /**
    * Polls again as soon as it can: now, or straight after the poll that's running. For a change
    * pitwall made itself, such as resuming an ended session, so the snapshot shows it within a poll
@@ -476,6 +484,20 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
       if (found.file === undefined) return before === undefined ? { sessionId, entries: [] } : undefined;
       const subagents = await labelsOf(sessionId);
       return readPage(found.file, sessionId, before, { sidechain: true, noFollow: true, ...(subagents === undefined ? {} : { subagents }) });
+    },
+    async recentCalls(sessionId, agentId) {
+      if (!current.has(sessionId)) return undefined;
+      try {
+        if (agentId === undefined) {
+          const file = transcriptFile(deps, sessionId);
+          return file === undefined ? undefined : await readRecentCalls(file, false);
+        }
+        if (!isSafeAgentId(agentId)) return undefined;
+        const file = (await deps.subagents?.transcript(sessionId, agentId))?.file;
+        return file === undefined ? undefined : await readRecentCalls(file, true);
+      } catch {
+        return undefined;
+      }
     },
     pollSoon,
     async turnState(sessionId) {

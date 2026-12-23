@@ -315,6 +315,8 @@ export interface SessionSummary {
   status?: ProcessStatus;
   state?: BackgroundState;
   waitingFor?: WaitingFor;
+  /** The permission prompts it's showing that the page can answer (W263), oldest first. Added by the server, never by the index. */
+  permissionPrompts?: PermissionPrompt[];
   /**
    * Whether Clear and continue may type into this running background job now, and if not, why (W232, W254):
    * clearVerdict() in src/shared/handoff.ts, from the listing row and the job's `state.json`, the rule the
@@ -3904,3 +3906,45 @@ export const RUN_RATE_CHART_GAP_MS = 90 * 60_000;
 export function resumeIdOf(session: Pick<SessionSummary, 'sessionId' | 'listedSessionId'>): string {
   return session.listedSessionId ?? session.sessionId;
 }
+
+// --- Answering a permission prompt from the page (W263) ----------------------
+
+/**
+ * POST a permission prompt Claude Code is showing in a session, with the hook token, and wait for your click
+ * (W263, plugin/hooks/permissionPrompt.mjs, src/server/permissionPrompts.ts). The hook token only asks: the
+ * answer comes from permissionAnswerPath(), which takes the apiKey alone.
+ */
+export const HOOK_PERMISSION_PATH = '/hooks/permission';
+
+/** The longest `tool_input` pitwall holds, in UTF-8 bytes of its JSON; a longer one is answered in the terminal. */
+export const PERMISSION_INPUT_MAX_BYTES = 64 * 1024;
+
+/**
+ * A permission prompt a session is showing now, which the page can answer (W263): on the snapshot only
+ * once the session's own transcript has a pending call with this tool and exactly this input, and while
+ * Claude Code lists the session as waiting.
+ */
+export interface PermissionPrompt {
+  /** The server's own, random, for this one prompt: what a click answers. Never from the hook or the transcript. */
+  id: string;
+  /** When the hook asked, ISO 8601. */
+  at: string;
+  /** The tool's name, as the transcript has it. */
+  toolName: string;
+  /** The tool's whole input, untrusted: exactly what Allow allows. */
+  input: Record<string, unknown>;
+  /** A sub-agent of the session asks, not the session itself. */
+  subagent?: true;
+}
+
+/** POST your answer to a session's permission prompt: the body is a PermissionAnswer. The apiKey and Origin checks hold, as for every state-changing request. */
+export function permissionAnswerPath(sessionId: string, promptId: string): string {
+  return `/api/sessions/${encodeURIComponent(sessionId)}/permission-prompts/${encodeURIComponent(promptId)}`;
+}
+
+export interface PermissionAnswer {
+  behavior: 'allow' | 'deny';
+}
+
+/** The answer to a POST to permissionAnswerPath(). 404 when it's no longer waiting. */
+export type PermissionAnswerResult = { ok: true } | { ok: false; error: string };

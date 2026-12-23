@@ -1,0 +1,395 @@
+// Answering a session's permission prompt from the page (W263, spike 027).
+//
+//   POST /hooks/permission      the plugin's PermissionRequest hook (plugin/hooks/permissionPrompt.mjs) asks,
+//                               and the request is held until you answer. hookEvents.ts' checks in the same
+//                               order (Host, any Origin 403, POST, the hook token, JSON), a body of at most
+//                               PERMISSION_BODY_MAX_BYTES, else 413; the fields of parseAsk(), else 400; a
+//                               session the index lists, else 404; a free place, else 429. No rate limit:
+//                               the caps bound it, so a burst of other events never refuses a prompt.
+//                               200 { behavior, proof } after your click, and 204 for every other end:
+//                               Claude Code's own dialog, which is on screen all along, then decides.
+//   POST permissionAnswerPath() your click, under /api/*, so server.ts has checked Host, Origin and the
+//                               apiKey: { behavior: 'allow' | 'deny' }, nothing else. 404 when that prompt
+//                               isn't waiting in that session.
+//
+// Who can allow: only answer(), which only the /api route calls. The hook token asks and can't answer, the
+// page's token is refused for any POST, and the supervisor's MCP tools have no way here (D4).
+//
+// What a hook says is only a claim, since every session's hook shares one token (W264's security review):
+//
+// - The id is the server's own, random, for one held connection. A click answers that connection alone, so
+//   no other hook's request, earlier or later, can get it, and an id is dropped before its answer is sent.
+// - A prompt shows only when the named session's own transcript (or its sub-agent's) has a call with that
+//   tool and exactly that input, and no result yet. Claude Code gives the hook no tool_use_id, so the
+//   transcript's own is the one the prompt is held to; one call is never held to two prompts.
+// - And only while Claude Code lists the session as waiting. A `claude -p` run is never listed so: with
+//   nobody to ask, Claude Code denies its call once the hook ends, which it does within WAITING_GRACE_MS.
+//
+// When it goes, unanswered: the call has a result, the session no longer waits (two listings running, since
+// one can fall between two prompts), it left the list or ended, the hook's connection closed, HOLD_MS
+// passed, or pitwall closes. None of them is ever an allow.
+//
+// Everything is in memory, gone with the prompt, and never logged: not in the diagnostics, a recap's input
+// or what the supervisor reads, which all come from the snapshot below this view.
+import { createHmac } from 'node:crypto';
+import type { ServerResponse } from 'node:http';
+import type { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { isSafeAgentId, type Indexer, type RecentCalls } from '../index/index.js';
+import {
+  HOOK_PERMISSION_PATH,
+  PERMISSION_INPUT_MAX_BYTES,
+  permissionAnswerPath,
+  type IndexSnapshot,
+  type PermissionAnswer,
+  type PermissionAnswerResult,
+  type PermissionPrompt,
+  type SessionSummary,
+} from '../shared/protocol.js';
+import { LOOKUP_ERRORS } from './actions.js';
+import { hookChecks, HOOK_SESSION_ID } from './hookEvents.js';
+import { randomSecret } from './security.js';
+import { findSession, resolveSession } from './sessions.js';
+import type { SnapshotView } from './snapshotLinks.js';
+import { createDecoratedView } from './snapshotRecaps.js';
+
+/** The most a hook's body may hold: the input, and room for the rest. */
+export const PERMISSION_BODY_MAX_BYTES = PERMISSION_INPUT_MAX_BYTES + 2048;
+
+/** The most prompts held at once, for one session and in all. Parallel calls and sub-agents can each show one. */
+export const PERMISSION_SESSION_MAX = 8;
+export const PERMISSION_TOTAL_MAX = 32;
+
+/** The deepest input held: a deeper one would overflow the stack of whatever serialises the snapshot. */
+export const PERMISSION_INPUT_DEPTH_MAX = 64;
+
+/** How long the call may take to reach the transcript, and how often it's looked for: 0.1 to 1 s in W263's check. */
+export const VERIFY_MS = 5_000;
+export const VERIFY_STEP_MS = 250;
+
+/** How long Claude Code may take to list the session as waiting, before the prompt is let go. */
+export const WAITING_GRACE_MS = 10_000;
+
+/** How long a prompt is held in all: under the hook's own timeout, 600 s in hooks.json, so pitwall ends it first. */
+export const HOLD_MS = 580_000;
+
+/**
+ * Tools whose dialog asks for more than yes or no: a question's answers, and how to go on from a plan.
+ * An allow alone would answer them wrongly, so they stay in the terminal. The hook leaves them out too.
+ */
+export const NOT_FOR_THE_PAGE: ReadonlySet<string> = new Set(['AskUserQuestion', 'ExitPlanMode']);
+
+const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,200}$/;
+const NONCE = /^[A-Za-z0-9_-]{43}$/;
+
+export interface PermissionAsk {
+  sessionId: string;
+  agentId?: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  /** The hook's own, random, for this one request: the answer's proof covers it. */
+  nonce: string;
+}
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Whether `value`, parsed JSON, nests at most `max` deep. */
+function withinDepth(value: unknown, max: number): boolean {
+  if (value === null || typeof value !== 'object') return true;
+  if (max === 0) return false;
+  return Object.values(value).every((each) => withinDepth(each, max - 1));
+}
+
+/** The request in `value`, or undefined when a field isn't one of the shapes above. Other fields are ignored. */
+export function parseAsk(value: unknown): PermissionAsk | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const { session_id: sessionId, agent_id: agentId, tool_name: toolName, tool_input: input, nonce } = value;
+  if (typeof sessionId !== 'string' || !HOOK_SESSION_ID.test(sessionId)) return undefined;
+  if (agentId !== undefined && (typeof agentId !== 'string' || !isSafeAgentId(agentId))) return undefined;
+  if (typeof toolName !== 'string' || !TOOL_NAME.test(toolName) || NOT_FOR_THE_PAGE.has(toolName)) return undefined;
+  if (!isPlainRecord(input) || !withinDepth(input, PERMISSION_INPUT_DEPTH_MAX)) return undefined;
+  if (typeof nonce !== 'string' || !NONCE.test(nonce)) return undefined;
+  return { sessionId, toolName, input, nonce, ...(agentId === undefined ? {} : { agentId }) };
+}
+
+/** Whether two parsed JSON values are the same: every key and value, whatever the keys' order, which Claude Code changes between the hook and the transcript. */
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((each, i) => sameJson(each, b[i]));
+  const [left, right] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
+}
+
+/**
+ * The pending call the request is for: this tool, this input, no result, not already held to another
+ * prompt. Of the newest message that has one, its first: parallel calls prompt in order, and an older
+ * message's call with no result was left behind by a turn that was cut off.
+ */
+export function pendingCall(recent: RecentCalls, ask: Pick<PermissionAsk, 'toolName' | 'input'>, taken: ReadonlySet<string>): string | undefined {
+  const matches = recent.calls.filter((call) => call.name === ask.toolName && !recent.answered.has(call.id) && sameJson(call.input, ask.input));
+  const newest = matches.at(-1);
+  return matches.find((call) => call.messageId === newest?.messageId && !taken.has(call.id))?.id;
+}
+
+/** Proves to the hook that this run of pitwall answered its request: only a holder of the answer key, which no request carries, can make it. */
+export function answerProof(answerKey: string, nonce: string, behavior: PermissionAnswer['behavior']): string {
+  return createHmac('sha256', answerKey).update(`pitwall-permission-answer\n${nonce}\n${behavior}`, 'utf8').digest('base64url');
+}
+
+interface Held {
+  id: string;
+  ask: PermissionAsk;
+  at: number;
+  /** The call in the transcript it's held to, once found. */
+  callId?: string;
+  /** Claude Code has listed the session as waiting since it came. */
+  waited: boolean;
+  /** The last listing had it no longer waiting. */
+  missed: boolean;
+  checking: boolean;
+  timers: Set<ReturnType<typeof setTimeout>>;
+  settle: (behavior: PermissionAnswer['behavior'] | undefined) => void;
+}
+
+export interface PermissionPromptsOptions {
+  indexer: Pick<Indexer, 'latest' | 'subscribe' | 'pollSoon' | 'recentCalls'>;
+  now?: () => number;
+  verifyMs?: number;
+  verifyStepMs?: number;
+  graceMs?: number;
+  holdMs?: number;
+}
+
+export interface PermissionPrompts {
+  /**
+   * Holds `ask` until it's answered or goes: 'full' when there's no place for it, else the end, undefined
+   * for none, and cancel(), for when its connection closes.
+   */
+  hold(ask: PermissionAsk): 'full' | { answered: Promise<PermissionAnswer['behavior'] | undefined>; cancel(): void };
+  /** Your click. 'gone' when that prompt isn't waiting in that session, or has been answered in the terminal. */
+  answer(sessionId: string, id: string, behavior: PermissionAnswer['behavior']): Promise<'answered' | 'gone'>;
+  decorate(snapshot: IndexSnapshot): IndexSnapshot;
+  version(): number;
+  subscribe(listener: () => void): () => void;
+  /** Lets every prompt go unanswered, and holds no more. */
+  close(): void;
+}
+
+export function createPermissionPrompts(options: PermissionPromptsOptions): PermissionPrompts {
+  const { indexer } = options;
+  const now = options.now ?? Date.now;
+  const verifyMs = options.verifyMs ?? VERIFY_MS;
+  const stepMs = options.verifyStepMs ?? VERIFY_STEP_MS;
+  const graceMs = options.graceMs ?? WAITING_GRACE_MS;
+  const held = new Map<string, Held>();
+  const listeners = new Set<() => void>();
+  let version = 0;
+  let closed = false;
+
+  const changed = () => {
+    version += 1;
+    for (const listener of [...listeners]) listener();
+  };
+  const shown = (each: Held) => each.callId !== undefined && each.waited;
+  const after = (each: Held, ms: number, run: () => void) => {
+    const timer = setTimeout(() => {
+      each.timers.delete(timer);
+      run();
+    }, ms);
+    timer.unref?.();
+    each.timers.add(timer);
+  };
+  const recentCalls = async (each: Held): Promise<RecentCalls | undefined> => {
+    try {
+      return await indexer.recentCalls?.(each.ask.sessionId, each.ask.agentId);
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** Looks for its call in the transcript until it's there, or until `verifyMs` after it came: then it goes. */
+  const verify = async (each: Held): Promise<void> => {
+    const recent = await recentCalls(each);
+    if (held.get(each.id) !== each) return;
+    const taken = new Set([...held.values()].flatMap((other) => (other.callId === undefined ? [] : [other.callId])));
+    const callId = recent === undefined ? undefined : pendingCall(recent, each.ask, taken);
+    if (callId !== undefined) {
+      each.callId = callId;
+      if (shown(each)) changed();
+      return;
+    }
+    if (now() - each.at >= verifyMs) return each.settle(undefined);
+    after(each, stepMs, () => void verify(each));
+  };
+
+  /** Lets it go once its call has a result: it was answered in the terminal, or its turn was interrupted. */
+  const recheck = async (each: Held): Promise<void> => {
+    if (each.callId === undefined || each.checking) return;
+    each.checking = true;
+    const recent = await recentCalls(each);
+    each.checking = false;
+    if (held.get(each.id) === each && recent?.answered.has(each.callId) === true) each.settle(undefined);
+  };
+
+  /** What a listing says of it: waiting, or no longer, or not there. */
+  const look = (each: Held, row: SessionSummary | undefined): void => {
+    if (row === undefined || row.finished || row.ended === true) return each.settle(undefined);
+    if (row.status === 'waiting') {
+      each.missed = false;
+      if (!each.waited) {
+        each.waited = true;
+        if (shown(each)) changed();
+      }
+    } else if (each.waited) {
+      if (each.missed) return each.settle(undefined);
+      // Between two prompts the session can be listed as busy for a moment: look once more, at once.
+      each.missed = true;
+      indexer.pollSoon();
+    }
+    void recheck(each);
+  };
+
+  const off = indexer.subscribe((snapshot) => {
+    for (const each of [...held.values()]) look(each, findSession(snapshot, each.ask.sessionId));
+  });
+
+  return {
+    hold(ask) {
+      const mine = [...held.values()].filter((each) => each.ask.sessionId === ask.sessionId).length;
+      if (closed || held.size >= PERMISSION_TOTAL_MAX || mine >= PERMISSION_SESSION_MAX) return 'full';
+      let resolve!: (behavior: PermissionAnswer['behavior'] | undefined) => void;
+      const answered = new Promise<PermissionAnswer['behavior'] | undefined>((done) => (resolve = done));
+      const each: Held = {
+        id: randomSecret(),
+        ask,
+        at: now(),
+        waited: false,
+        missed: false,
+        checking: false,
+        timers: new Set(),
+        settle: (behavior) => {
+          // Dropped first, so it can end only once, one way.
+          if (!held.delete(each.id)) return;
+          for (const timer of each.timers) clearTimeout(timer);
+          resolve(behavior);
+          if (shown(each)) changed();
+        },
+      };
+      held.set(each.id, each);
+      after(each, options.holdMs ?? HOLD_MS, () => each.settle(undefined));
+      after(each, graceMs, () => {
+        if (!each.waited) each.settle(undefined);
+      });
+      void verify(each);
+      // The listing says it's waiting a moment after the hook starts: ask each second until it does.
+      const poll = () => {
+        if (each.waited) return;
+        indexer.pollSoon();
+        after(each, 1000, poll);
+      };
+      poll();
+      return { answered, cancel: () => each.settle(undefined) };
+    },
+    async answer(sessionId, id, behavior) {
+      const each = held.get(id);
+      if (each === undefined || each.ask.sessionId !== sessionId || each.callId === undefined || !shown(each)) return 'gone';
+      // A fresh look, so a prompt you have just answered in the terminal doesn't read as answered here.
+      const recent = await recentCalls(each);
+      if (held.get(id) !== each) return 'gone';
+      if (recent?.answered.has(each.callId) === true) {
+        each.settle(undefined);
+        return 'gone';
+      }
+      // Never an allow for a call pitwall can't see pending any more.
+      if (recent === undefined && behavior === 'allow') return 'gone';
+      each.settle(behavior);
+      indexer.pollSoon();
+      return 'answered';
+    },
+    decorate(snapshot) {
+      const bySession = new Map<string, PermissionPrompt[]>();
+      for (const each of held.values()) {
+        if (!shown(each)) continue;
+        const { sessionId, toolName, input, agentId } = each.ask;
+        const prompt: PermissionPrompt = { id: each.id, at: new Date(each.at).toISOString(), toolName, input, ...(agentId === undefined ? {} : { subagent: true }) };
+        bySession.set(sessionId, [...(bySession.get(sessionId) ?? []), prompt]);
+      }
+      if (bySession.size === 0) return snapshot;
+      const add = (session: SessionSummary): SessionSummary => {
+        const permissionPrompts = bySession.get(session.sessionId);
+        return permissionPrompts === undefined ? session : { ...session, permissionPrompts };
+      };
+      return { ...snapshot, groups: snapshot.groups.map((group) => ({ ...group, sessions: group.sessions.map(add) })) };
+    },
+    version: () => version,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    close() {
+      closed = true;
+      off();
+      for (const each of [...held.values()]) each.settle(undefined);
+    },
+  };
+}
+
+/** `source`'s snapshots with the prompts the page can answer: the last view, so nothing on the server reads their inputs. */
+export function createPermissionView(source: Pick<SnapshotView, 'latest' | 'subscribe'>, prompts: PermissionPrompts): SnapshotView {
+  return createDecoratedView(source, prompts);
+}
+
+const ANSWER_ROUTE = decodeURIComponent(permissionAnswerPath(':sessionId', ':promptId'));
+
+/** What the page says when the prompt isn't waiting any more. */
+export const PROMPT_GONE = "It's no longer waiting here: it was answered in the terminal or another tab, or its time in pitwall ran out. If the session still waits, answer it in its terminal.";
+
+export function registerPermissionPrompts(
+  app: Hono,
+  options: { hookToken: string; answerKey: string; indexer: Pick<Indexer, 'latest'>; prompts: PermissionPrompts },
+): void {
+  const { indexer, prompts } = options;
+  app.use(HOOK_PERMISSION_PATH, hookChecks(options.hookToken));
+  app.post(HOOK_PERMISSION_PATH, bodyLimit({ maxSize: PERMISSION_BODY_MAX_BYTES, onError: (c) => c.body(null, 413) }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    let value: unknown;
+    try {
+      value = JSON.parse(await c.req.text());
+    } catch {
+      return c.body(null, 400);
+    }
+    const ask = parseAsk(value);
+    if (ask === undefined) return c.body(null, 400);
+    if (!resolveSession(indexer, ask.sessionId).ok) return c.body(null, 404);
+    const holding = prompts.hold(ask);
+    if (holding === 'full') return c.body(null, 429);
+    // The hook went: killed at its timeout, or with its session.
+    const response = (c.env as { outgoing?: ServerResponse } | undefined)?.outgoing;
+    response?.once('close', holding.cancel);
+    if (response?.destroyed === true) holding.cancel();
+    const behavior = await holding.answered;
+    if (behavior === undefined) return c.body(null, 204);
+    return c.json({ behavior, proof: answerProof(options.answerKey, ask.nonce, behavior) });
+  });
+
+  app.post(ANSWER_ROUTE, bodyLimit({ maxSize: 1024, onError: (c) => c.json({ ok: false, error: 'That answer is too long.' } satisfies PermissionAnswerResult, 413) }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const answer = (result: PermissionAnswerResult, status: 200 | 400 | 404 | 415 | 503) => c.json(result, status);
+    if (!/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? '')) return answer({ ok: false, error: 'The answer has to be JSON.' }, 415);
+    let body: unknown;
+    try {
+      body = JSON.parse(await c.req.text());
+    } catch {
+      body = undefined;
+    }
+    if (!isPlainRecord(body) || Object.keys(body).length !== 1 || (body.behavior !== 'allow' && body.behavior !== 'deny')) {
+      return answer({ ok: false, error: 'The answer has to be allow or deny.' }, 400);
+    }
+    const lookup = resolveSession(indexer, c.req.param('sessionId'));
+    if (!lookup.ok) return answer({ ok: false, error: LOOKUP_ERRORS[lookup.status] }, lookup.status);
+    const outcome = await prompts.answer(lookup.session.sessionId, c.req.param('promptId') ?? '', body.behavior);
+    return outcome === 'answered' ? answer({ ok: true }, 200) : answer({ ok: false, error: PROMPT_GONE }, 404);
+  });
+}
