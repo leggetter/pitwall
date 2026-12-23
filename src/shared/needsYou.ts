@@ -45,9 +45,11 @@ export function indexNeedsYou(session: SessionSummary): boolean {
  * activity is at most 7 days old (SessionSummary.finishedRecently, the cutoff a blocked job goes stale at,
  * W252's review), so one rule says when an old job stops asking for you. `claude stop` leaves a `done` job
  * at `done` (W252's check, Claude Code 2.1.345), so a job pitwall's Stop ended is listed as `stopped` by
- * the index instead (Indexer.noteStopped()); one stopped from a terminal can't be told apart, and keeps
- * its reasons until you snooze it or remove it, or the 7 days pass. Flag can't clear it: flagging needs
- * a running process. Never stale or ended. Not a stopped or failed job.
+ * the index instead (Indexer.noteStopped(), kept across restarts since W268), and so is one `claude stop`
+ * ended from a terminal while its process ran, by the daemon's log (W268, stoppedElsewhere()). One stopped
+ * from a terminal after its process had already ended can't be told apart (`claude stop` writes nothing
+ * then), and keeps its reasons until you snooze it or remove it, or the 7 days pass. Flag can't clear it:
+ * flagging needs a running process. Never stale or ended. Not a stopped or failed job.
  */
 export function keepsOwnNeeds(session: SessionSummary): boolean {
   return (

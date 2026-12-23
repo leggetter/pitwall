@@ -16,11 +16,13 @@ import { createEndedScanner, type EndedScanner, type EndedSession } from './ende
 import { oneLine } from './exec.js';
 import { createGroupResolver, groupLabel, type GroupResolver } from './grouping.js';
 import { clearVerdict } from '../shared/handoff.js';
+import { createDaemonLogReader, type DaemonLogReader, type DaemonSettle } from './daemonLog.js';
 import { createJobReader, type JobNeeds, type JobReader, type JobState, type JobText } from './jobs.js';
 import { inspectCwd, matchRoot, resolveRoots, type Realpath } from './roots.js';
 import { createSubagentTracker, isSafeAgentId, type SubagentLabels, type SubagentTracker } from './subagents.js';
 import { buildGroups, isFinished, restartHolds, toSessionSummary, type PlacedSession } from './summaries.js';
 import { createTranscriptReader, isSafeSessionId, readNewestEntries, type AwaySummary, type TranscriptInfo, type TranscriptReader } from './transcripts.js';
+import { createStopNoteStore, type StopNoteStore } from './stopNotes.js';
 import { createWorkedInScanner, type WorkedInScanner } from './workedIn.js';
 
 export { isSafeSessionId } from './transcripts.js';
@@ -86,6 +88,11 @@ export interface IndexerOptions {
    * listing a new session id. A hook that throws is ignored.
    */
   listing?: (result: Extract<AgentsResult, { ok: true }>) => void;
+  /**
+   * Where pitwall's own Stop notes are kept across restarts (W268, stopNotes.ts), such as
+   * `$PITWALL_HOME/stop-notes.json`. Without it, they're kept in memory for the run, as W252 had them.
+   */
+  stopNotesFile?: string;
 }
 
 /** A session's own words the snapshot doesn't carry (W241), for the supervisor's search: untrusted text. */
@@ -168,8 +175,9 @@ export interface Indexer {
   /**
    * Records that pitwall's Stop ended the session's job (W252), and polls soon. `claude stop` leaves a
    * job Claude Code calls `done` at `done`, so while its process stays gone the index lists it as
-   * `stopped`, and it leaves Needs you as a stopped job does. Kept in memory only, so it ends when pitwall
-   * does; dropped once a process started after `atMs` runs it again (a resume) or it's no longer listed. An unsafe id is ignored. Never throws.
+   * `stopped`, and it leaves Needs you as a stopped job does. Kept across restarts in the deps'
+   * `stopNotes` (W268), or in memory for the run without one; dropped once a process started after `atMs`
+   * runs it again (a resume), its transcript has activity after it, or it's no longer listed. An unsafe id is ignored. Never throws.
    */
   noteStopped?(sessionId: string, atMs: number): void;
   /**
@@ -232,7 +240,32 @@ export interface IndexerDeps {
    * Without one, no session has subagentsRunning, and every list is empty.
    */
   subagents?: SubagentTracker;
+  /**
+   * pitwall's own Stop notes on disk (W268, stopNotes.ts): loaded when the index starts, saved when they
+   * change. Without one, they're kept in memory for the run.
+   */
+  stopNotes?: StopNoteStore;
+  /**
+   * How each background job's process last ended, from Claude Code's daemon log (W268, daemonLog.ts),
+   * read on every poll: a `done` job with no process that `claude stop` ended, from pitwall or a terminal,
+   * is listed as `stopped`. Without one, only pitwall's own Stop is known.
+   */
+  daemonLog?: DaemonLogReader;
+  /** Waits `ms`: the short wait for the daemon's log after a job loses its process (W268). Default setTimeout. */
+  sleep?: (ms: number) => Promise<void>;
 }
+
+/**
+ * How long a poll waits for the daemon's log to say how a job ended, once the job has lost its process
+ * since the last poll and the log has no end for it yet, and how often it reads the log meanwhile (W268's
+ * live check, Claude Code 2.1.357): `claude stop` takes the pid out of the listing about 0.8 s before the
+ * log writes `bg settled <id> (killed)`, so a poll between the two listed the job `done`, and W267 (a lead
+ * hears when its worker starts, waits on you, or finishes) could tell a lead its worker finished just after
+ * the lead stopped it. A lead's `claude stop` fires its PostToolUse hook, whose sooner poll (W264) lands in
+ * that gap. Waiting holds back the whole poll, so it's short and only for a job that has just ended.
+ */
+export const DAEMON_SETTLE_WAIT_MS = 2_000;
+export const DAEMON_SETTLE_STEP_MS = 250;
 
 /**
  * Polls `claude agents --json --all` every `intervalMs`, keeps the sessions whose
@@ -255,6 +288,8 @@ export function startIndexer(options: IndexerOptions): Indexer {
     ended: createEndedScanner({ now }),
     jobs: createJobReader(),
     subagents: createSubagentTracker({ now }),
+    daemonLog: createDaemonLogReader(),
+    ...(options.stopNotesFile === undefined ? {} : { stopNotes: createStopNoteStore(options.stopNotesFile) }),
     now,
     home: os.homedir(),
     concurrency: 8,
@@ -282,8 +317,18 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
   let soon = false;
   /** Session id to when you resumed it or confirmed its restart, in this run (noteRestart). */
   const restarts = new Map<string, number>();
-  /** Session ids whose job pitwall's Stop ended, in this run (noteStopped, W252). */
-  const stops = new Map<string, number>();
+  /** Session ids whose job pitwall's Stop ended (noteStopped, W252), kept across restarts in deps.stopNotes (W268). */
+  const stops = new Map<string, number>(calls(() => deps.stopNotes?.load(deps.now()), undefined) ?? []);
+  /** Short ids of the background jobs the last poll listed with a process, to see one that has just ended (W268). */
+  const alive = new Set<string>();
+  /** What deps.stopNotes last held, so it's written only when the notes change. */
+  let savedStops = stopsKey(stops);
+  const saveStops = () => {
+    const key = stopsKey(stops);
+    if (key === savedStops || deps.stopNotes === undefined) return;
+    // A failed write keeps the notes in memory and tries again on the next change.
+    if (calls(() => deps.stopNotes?.save(stops, deps.now()), false)) savedStops = key;
+  };
 
   async function tick(): Promise<void> {
     if (running || stopped) return;
@@ -294,7 +339,7 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
       let rows: readonly AgentRow[] | undefined;
       let texts: Map<string, JobText> | undefined;
       try {
-        ({ snapshot, facts, rows, jobTexts: texts } = await poll(options, deps, latest, restarts, stops));
+        ({ snapshot, facts, rows, jobTexts: texts } = await poll(options, deps, latest, restarts, stops, alive));
       } catch (err) {
         // poll() handles every expected failure itself; this guards against bugs.
         const message = oneLine(err instanceof Error ? err.message : String(err));
@@ -306,6 +351,7 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
         };
       }
       if (stopped) return;
+      saveStops();
       const alert = calls(() => options.relayAlert?.(), undefined);
       if (alert !== undefined) snapshot.relayAlert = alert;
       const off = calls(() => options.relayOff?.(), undefined);
@@ -454,6 +500,7 @@ export function createIndexer(options: IndexerOptions, deps: IndexerDeps): Index
     noteStopped(sessionId, atMs) {
       if (stopped || !isSafeSessionId(sessionId) || !Number.isFinite(atMs)) return;
       stops.set(sessionId, atMs);
+      saveStops();
       pollSoon();
     },
     noteRestart(sessionId, atMs) {
@@ -501,11 +548,14 @@ async function poll(
   previous: IndexSnapshot | undefined,
   restarts: Map<string, number>,
   stops: Map<string, number> = new Map(),
+  alive: Set<string> = new Set(),
 ): Promise<{ snapshot: IndexSnapshot; facts?: Map<string, SessionFacts>; rows?: readonly AgentRow[]; jobTexts?: Map<string, JobText> }> {
   const resolvedRoots = await resolveRoots(options.roots, deps.realpath);
   const result = await deps.agents.list();
   const nowMs = deps.now();
   const generatedAt = new Date(nowMs).toISOString();
+  /** A note stoppedHere() drops for the job's own reason, which the notes file mustn't bring back (W268). */
+  const forgetStop = (sessionId: string, atMs: number) => calls(() => deps.stopNotes?.forget(sessionId, atMs), undefined);
 
   if (!result.ok) {
     // Keep the last known sessions, flagged by the source error, rather than
@@ -515,6 +565,19 @@ async function poll(
   }
   const facts = new Map<string, SessionFacts>();
   const jobTexts = new Map<string, JobText>();
+  // W268: how each job's process last ended, by the daemon's log; none when there's no reader or it fails.
+  let settles = await settlesOf(deps.daemonLog);
+  // A job that lost its process since the last poll, with no end in the log yet: wait a little for the log.
+  const justEnded = result.rows.filter(
+    (row) => row.kind === 'background' && row.state === 'done' && row.pid === undefined && row.shortId !== undefined && alive.has(row.shortId),
+  );
+  const unsettled = () => justEnded.some((row) => !settledSince(row, settles));
+  for (let waited = 0; deps.daemonLog !== undefined && waited < DAEMON_SETTLE_WAIT_MS && unsettled(); waited += DAEMON_SETTLE_STEP_MS) {
+    await (deps.sleep ?? sleep)(DAEMON_SETTLE_STEP_MS);
+    settles = await settlesOf(deps.daemonLog);
+  }
+  alive.clear();
+  for (const row of result.rows) if (row.kind === 'background' && row.pid !== undefined && row.shortId !== undefined) alive.add(row.shortId);
 
   // Every session `claude agents --all` lists, those left out below included, and those in rows
   // parseAgentRows() skipped, such as one with an unknown kind (W81): none of them has ended.
@@ -547,7 +610,7 @@ async function poll(
         return { row: listedRow, transcript: await deps.transcripts.read(listedRow.sessionId, [listedRow.cwd, cwd]), state };
       })(),
     ]);
-    const row = stoppedHere(stops, foundRow, listedRow.sessionId, transcript.lastActivityAt);
+    const row = stoppedElsewhere(stoppedHere(stops, foundRow, listedRow.sessionId, transcript.lastActivityAt, forgetStop), settles, transcript.lastActivityAt);
     const job = await readJob(deps, row, state);
     if (state?.text !== undefined) jobTexts.set(row.sessionId, state.text);
     const restartedAtMs = restarts.get(row.sessionId);
@@ -594,6 +657,8 @@ async function poll(
   // A restart is noted only for a session in the snapshot, so one no longer listed won't come back.
   const keptIds = new Set(kept.map((p) => p.summary.sessionId));
   for (const id of restarts.keys()) if (!keptIds.has(id)) restarts.delete(id);
+  // Not forgotten in the notes file: a pitwall with other roots doesn't list the job, so the one that does
+  // keeps its note (W268's review).
   for (const id of stops.keys()) if (!keptIds.has(id)) stops.delete(id);
 
   for (const id of facts.keys()) if (!keptIds.has(id)) facts.delete(id);
@@ -734,23 +799,72 @@ function addSubagentsRunning(kept: PlacedSession[], deps: IndexerDeps): void {
  * while its process stays gone it's `stopped`. A process started after the stop (a resume; the listing's
  * `startedAt` is its start) drops the note; one listed with an older start is the stopped one still exiting.
  * So does transcript activity after the stop (`lastActivityAt`, W252's review): the job took a turn since,
- * so the stop no longer says what it left for you.
+ * so the stop no longer says what it left for you. Each note dropped for one of these reasons goes to
+ * `forget`, so the notes file doesn't bring it back (W268); a note pruned because the job isn't listed doesn't.
  */
-export function stoppedHere(stops: Map<string, number>, row: AgentRow, listedId: string, lastActivityAt?: string): AgentRow {
+export function stoppedHere(stops: Map<string, number>, row: AgentRow, listedId: string, lastActivityAt?: string, forget?: (sessionId: string, atMs: number) => void): AgentRow {
   const id = stops.has(row.sessionId) ? row.sessionId : stops.has(listedId) ? listedId : undefined;
   if (id === undefined) return row;
   const stoppedAt = stops.get(id) ?? 0;
   const activity = lastActivityAt === undefined ? Number.NaN : Date.parse(lastActivityAt);
-  if (Number.isFinite(activity) && activity > stoppedAt) {
+  const drop = () => {
     stops.delete(id);
+    forget?.(id, stoppedAt);
+  };
+  if (Number.isFinite(activity) && activity > stoppedAt) {
+    drop();
     return row;
   }
   if (row.pid !== undefined) {
     const started = Date.parse(row.startedAt);
-    if (!Number.isFinite(started) || started > stoppedAt) stops.delete(id);
+    if (!Number.isFinite(started) || started > stoppedAt) drop();
     return row;
   }
   return row.state === 'done' ? { ...row, state: 'stopped' } : row;
+}
+
+/**
+ * The row as the index lists it once `claude stop` ended its job, from pitwall or a terminal (W268), by
+ * the daemon's log (daemonLog.ts): a background job Claude Code lists as `done`, with no process, whose
+ * last end since its latest start (the listing's `startedAt`) is `killed` is `stopped`, so it leaves Needs
+ * you as a stopped job does. Not when its transcript has activity after that end: the stop no longer says
+ * what it left for you. One that ended any other way, such as the daemon's idle exit, stays `done` and
+ * keeps its own Needs you reasons (W252).
+ */
+export function stoppedElsewhere(row: AgentRow, settles: ReadonlyMap<string, DaemonSettle>, lastActivityAt?: string): AgentRow {
+  if (row.kind !== 'background' || row.state !== 'done' || row.pid !== undefined || row.shortId === undefined) return row;
+  const settle = settles.get(row.shortId);
+  if (settle?.how !== 'killed') return row;
+  const started = Date.parse(row.startedAt);
+  if (Number.isFinite(started) && settle.atMs < started) return row;
+  const activity = lastActivityAt === undefined ? Number.NaN : Date.parse(lastActivityAt);
+  if (Number.isFinite(activity) && activity > settle.atMs) return row;
+  return { ...row, state: 'stopped' };
+}
+
+/** The daemon's log has an end for `row`'s job since its latest start (the listing's `startedAt`). */
+function settledSince(row: AgentRow, settles: ReadonlyMap<string, DaemonSettle>): boolean {
+  const settle = row.shortId === undefined ? undefined : settles.get(row.shortId);
+  if (settle === undefined) return false;
+  const started = Date.parse(row.startedAt);
+  return !Number.isFinite(started) || settle.atMs >= started;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function settlesOf(reader: DaemonLogReader | undefined): Promise<ReadonlyMap<string, DaemonSettle>> {
+  try {
+    return (await reader?.settles()) ?? new Map();
+  } catch {
+    return new Map();
+  }
+}
+
+/** The notes as one string, to tell whether they changed. */
+function stopsKey(stops: ReadonlyMap<string, number>): string {
+  return [...stops].map(([id, at]) => `${id}=${at}`).sort().join(',');
 }
 
 /**
