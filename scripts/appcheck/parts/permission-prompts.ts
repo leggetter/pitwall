@@ -11,6 +11,8 @@ const LONG = `cat > notes.md <<'EOF'\n${Array.from({ length: 40 }, (_, i) => `Ma
 const at = () => new Date(Date.now() - 20_000).toISOString();
 const short = (): PermissionPrompt => ({ id: 'made-up-prompt-1', at: at(), toolName: 'Bash', input: { command: 'npm run deploy -- --dry-run', description: 'Check the deploy', timeout: 60000 }, inTranscript: true });
 const long = (): PermissionPrompt => ({ id: 'made-up-prompt-2', at: at(), toolName: 'Bash', input: { command: `${LONG} # \u202egnp.exe\u200b`, description: 'Write the notes' }, inTranscript: false, subagent: true });
+/** An Edit taller than half a window. */
+const edit = (id: string, file: string): PermissionPrompt => ({ id, at: at(), toolName: 'Edit', input: { file_path: file, old_string: LONG, new_string: LONG, replace_all: false }, inTranscript: true });
 
 const card = (id: string, root = 'document') => `${root}?.querySelector('[data-permission-prompt=${q(id)}]')`;
 const button = (id: string, label: string, root?: string) => `[...(${card(id, root)}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === ${q(label)})`;
@@ -73,6 +75,27 @@ const part: Part = {
       await page.click('Deny', button('made-up-prompt-2', 'Deny', VIEW));
       await page.waitFor('the card to go', `!${card('made-up-prompt-2')}`);
       t.expectEqual(server.records.permissionAnswers, [{ name: NAMES.prompting, id: 'made-up-prompt-2', body: { behavior: 'deny' }, status: 200 }], 'one deny, for that prompt');
+    });
+
+    await t.step('two prompts: when the first goes while you read its end, the next shows from its heading, not at its buttons', async () => {
+      const [first, second] = [edit('made-up-prompt-3', 'src/export.ts'), edit('made-up-prompt-4', 'src/retry.ts')];
+      await showing(t, [first, second], '?view=needs-you');
+      await page.waitFor('the first card in Needs you', `!!${card(first.id)}`);
+      await page.settle(300);
+      await page.click('Open session', button(first.id, 'Open session'));
+      await page.waitFor('both cards in the view', `!!${card(second.id, VIEW)}`);
+      const id = await page.evaluate<string>(`new URLSearchParams(location.search).get('session')`);
+      await page.evaluate(`${button(first.id, 'Allow', VIEW)}.scrollIntoView({ block: 'end' })`);
+      server.world.permissionPrompts(id, [second]);
+      server.broadcast();
+      await page.waitFor('the first card to go', `!${card(first.id, VIEW)}`);
+      const seen = await page.evaluate(`(() => {
+        const box = ${VIEW}.querySelector('.permission-prompts-scroll').getBoundingClientRect();
+        const within = (el) => { const r = el.getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1; };
+        const c = ${card(second.id, VIEW)};
+        return { heading: within(c.querySelector('h4')), allow: within(${button(second.id, 'Allow', VIEW)}) };
+      })()`);
+      t.expectEqual(seen, { heading: true, allow: false }, "the next card's heading is in view, and its Allow isn't");
     });
   },
 };

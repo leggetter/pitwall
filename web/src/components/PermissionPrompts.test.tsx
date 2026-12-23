@@ -130,6 +130,25 @@ describe('the card in Needs you', () => {
     expect(posts).toEqual([]);
   });
 
+  it('brings the next card’s heading into view when one goes, and not when the first comes', () => {
+    const seen: string[] = [];
+    const scroll = vi.fn(function (this: Element) {
+      if (this.closest('[data-permission-prompt]')) seen.push(this.closest<HTMLElement>('[data-permission-prompt]')!.dataset.permissionPrompt!);
+    });
+    const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scroll });
+    try {
+      const { update } = show(asking([]));
+      update(asking([prompt('p1'), prompt('p2'), prompt('p3')]));
+      expect(seen).toEqual([]);
+      update(asking([prompt('p1'), prompt('p3')]));
+      expect(seen).toEqual(['p3']);
+    } finally {
+      if (before) Object.defineProperty(Element.prototype, 'scrollIntoView', before);
+      else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it('says when it was no longer waiting, and when pitwall failed', async () => {
     show(asking([prompt('p1')]), 404);
     await pass(ARM_MS);
@@ -154,6 +173,12 @@ describe('the Session view', () => {
 });
 
 describe('inputFields()', () => {
+  it('takes no time over a long run of spaces or quotes', () => {
+    const start = performance.now();
+    for (const run of [' ', '"', '\n']) expect(inputFields({ content: `${run.repeat(65_000)}x` })[0]!.text).toHaveLength(65_001);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it('gives every field whole, a description last, and nothing that reads as another value', () => {
     const long = `${'x'.repeat(50_000)}\nend`;
     const input = JSON.parse(`{"description":"d","content":${JSON.stringify(long)},"on":true,"text":"true","quoted":"\\"true\\"","empty":"","blank":" \\n","n":5,"none":null,"list":[1,"a\u202e"],"__proto__":{"x":1}}`) as Record<string, unknown>;

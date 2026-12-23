@@ -62,6 +62,16 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
     return () => clearTimeout(timer);
   }, [layout]);
 
+  // When a card goes, the next slides up into its place, its buttons where the last one's were: bring its heading
+  // into view, so it doesn't read as the card that went (the second review's N1).
+  const order = useRef<string[]>([]);
+  useLayoutEffect(() => {
+    const now = ids === '' ? [] : ids.split(' ');
+    const gone = order.current.findIndex((id) => !now.includes(id));
+    order.current = now;
+    if (gone >= 0) root.current?.querySelectorAll('[data-permission-prompt] h4')[gone]?.scrollIntoView?.({ block: 'nearest' });
+  }, [ids]);
+
   // The card focus was last in, until focus goes somewhere else.
   const focused = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -92,7 +102,7 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
     </ul>
   );
   return (
-    <section ref={root} className="permission-prompts" aria-labelledby={headingId}>
+    <section ref={root} className={onOpen === undefined ? 'permission-prompts permission-prompts-in-view' : 'permission-prompts'} aria-labelledby={headingId}>
       <h3 className="permission-prompts-title" id={headingId}>
         {PERMISSIONS_LABEL} <span className="spin-offs-count">({items.length})</span>
       </h3>

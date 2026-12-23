@@ -498,6 +498,23 @@ describe('a prompt goes unanswered, never allowed', () => {
     expect((await held).status).toBe(204);
   });
 
+  it('nor does a click take “waiting” from a listing that began before it', async () => {
+    const { server, state, shown, click } = await start();
+    const held = hold(server.port);
+    const [prompt] = await shown();
+    // A poll already running at the click read the list before the Yes: the first listing says waiting, the next doesn't.
+    const publish = state.publish;
+    let polls = 0;
+    state.publish = () => {
+      polls += 1;
+      if (polls === 2) state.rows = [session(A, { status: 'busy', waitingFor: undefined })];
+      publish();
+    };
+    expect((await click(prompt!.id, 'deny')).status).toBe(404);
+    expect(polls).toBeGreaterThanOrEqual(2);
+    expect((await held).status).toBe(204);
+  });
+
   it('when the session stops waiting: allowed in the terminal, its call still running', async () => {
     const { server, state, shown } = await start();
     const held = hold(server.port);

@@ -78,7 +78,7 @@ export const PERMISSION_WAIT = 'permission prompt';
 export const WAITING_GRACE_MS = 10_000;
 
 /** How long a click waits for a fresh listing, before it goes on what the last one said. */
-export const LISTING_MS = 2_000;
+export const LISTING_MS = 4_000;
 
 /** How long a prompt is held in all: under the hook's own timeout, 600 s in hooks.json, so pitwall ends it first. */
 export const HOLD_MS = 580_000;
@@ -262,16 +262,26 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
     if (shown(each)) changed();
   };
 
-  /** The next listing, asked for now: undefined when none comes in time, or Claude Code's own list failed. */
-  const freshListing = (): Promise<IndexSnapshot | undefined> =>
+  /**
+   * Whether `sessionId` still waits, by a listing that began after now: undefined when none comes in time, or
+   * Claude Code's own list failed. The next listing may have begun before now, so its "waiting" isn't taken,
+   * only the one's after it (the second review's N2); a "no longer waiting" is.
+   */
+  const stillWaiting = (sessionId: string): Promise<boolean | undefined> =>
     new Promise((resolve) => {
-      const done = (snapshot: IndexSnapshot | undefined) => {
+      let first = true;
+      const done = (waiting: boolean | undefined) => {
         clearTimeout(timer);
         unsubscribe();
-        resolve(snapshot?.source.ok === true ? snapshot : undefined);
+        resolve(waiting);
       };
       const timer = setTimeout(() => done(undefined), options.listingMs ?? LISTING_MS);
-      const unsubscribe = indexer.subscribe(done);
+      const unsubscribe = indexer.subscribe((snapshot) => {
+        const waiting = snapshot.source.ok ? isWaiting(findSession(snapshot, sessionId)) : undefined;
+        if (!first || waiting === false) return done(waiting);
+        first = false;
+        indexer.pollSoon();
+      });
       indexer.pollSoon();
     });
 
@@ -352,9 +362,8 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
       // A fresh listing and a fresh read, so a prompt you have just answered in the terminal doesn't read as
       // answered here. While another prompt keeps the session waiting, a call you allowed there is told only
       // by its result, so the card says the first answer counts even while it's up.
-      const listing = await freshListing();
-      if (held.get(id) !== each) return 'gone';
-      if (listing !== undefined && !isWaiting(findSession(listing, sessionId))) return 'gone';
+      const waiting = await stillWaiting(sessionId);
+      if (held.get(id) !== each || waiting === false) return 'gone';
       await read(each, true);
       if (held.get(id) !== each) return 'gone';
       each.settle(behavior);

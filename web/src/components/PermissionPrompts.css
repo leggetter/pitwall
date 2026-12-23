@@ -23,6 +23,12 @@
   color: var(--pw-text);
 }
 
+/* In the Session view: it gives up height before the tabs under it leave a short window. */
+.permission-prompts-in-view {
+  min-height: 0;
+  flex: 0 1 auto;
+}
+
 /* What would run, in the code font: up to eight lines a field, then it scrolls. */
 .permission-prompts .approval-text {
   max-height: calc(8 * var(--pw-leading-m) + 2 * var(--pw-space-2));
@@ -52,7 +58,7 @@
 .permission-prompts-scroll {
   min-height: 0;
   max-height: 50vh;
-  flex: none;
+  flex: 0 1 auto;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
