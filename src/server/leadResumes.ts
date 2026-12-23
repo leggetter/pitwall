@@ -37,8 +37,10 @@ export class LeadResumes {
 
   /**
    * Forgets the resume recorded for `sessionId` at `atMs`: LeadNotices calls it when that resume was refused
-   * with nothing run ("too busy", or a certain refusal), so attempts that never reached the lead can't push out,
-   * past PER_LEAD_MAX, a record whose notice is still the lead's newest prompt (W269's second fresh re-review, Low).
+   * with nothing run ("too busy", 409 or 422), so attempts that never reached the lead don't pile up and push
+   * out a record whose notice is still the lead's newest prompt (W269's second fresh re-review, Low). With
+   * PER_LEAD_MAX already held, record() drops the oldest before forget() runs, so one refusal can still push
+   * one out; the next ones push out nothing.
    */
   forget(sessionId: string, atMs: number): void {
     const list = this.#byLead.get(sessionId);

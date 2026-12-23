@@ -806,8 +806,11 @@ describe('LeadNotices: in time to act (W269)', () => {
     const answers: ResumeOutcome[] = [
       { status: 429, result: { ok: false, error: 'busy' }, retryAfterSeconds: 1 },
       { status: 409, result: { ok: false, error: "It's running again." } },
+      { status: 422, result: { ok: false, error: 'Untrusted directory.' } },
       { status: 200, result: { ok: true, shortId: 'aaaaaaaa' } },
       { status: 504, result: { ok: false, error: 'timed out' }, uncertain: 'unknown' },
+      // claude killed by a signal after it may have handed the notice over (W269's third fresh check).
+      { status: 502, result: { ok: false, error: 'claude --resume was killed by SIGKILL.' } },
     ];
     for (const [i, answer] of answers.entries()) {
       // pitwall's record, as LeadResumes keeps it: by lead and time.
@@ -819,7 +822,7 @@ describe('LeadNotices: in time to act (W269)', () => {
       await look(retired(), session(W1, { status: 'busy' }));
       await look(retired(), finishedWorker(W1));
       expect(outcomes.length, `answer ${i}`).toBeGreaterThan(0);
-      expect(kept.size, `answer ${i}`).toBe(i >= 2 ? 1 : 0);
+      expect(kept.size, `answer ${i}`).toBe(i >= 3 ? 1 : 0);
     }
   });
 

@@ -659,7 +659,9 @@ export class LeadNotices {
           ranNothing();
           this.#putBack(leadId, items, at, outcome.retryAfterSeconds);
         } else if (outcome.uncertain === undefined) {
-          ranNothing();
+          // A refusal (409, 422) ran nothing; a 502 may follow a run that handed the notice over, such as a
+          // claude killed by a signal, so its record stays (W269's third fresh check, Low).
+          if (outcome.status === 409 || outcome.status === 422) ranNothing();
           this.#keepForPrompt(leadId, items, at);
         } else {
           // It may have run, as a resume or a copy pitwall can't see: not this lead again in this run.
