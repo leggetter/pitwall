@@ -5,7 +5,7 @@
 import { open, readdir, stat, type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { LEAD_NOTICE_LEAD_IN, RELAY_NAME, type AskedYou, type SpinOff, type TranscriptStatus } from '../shared/protocol.js';
+import { LEAD_NOTICE_MARK, RELAY_NAME, type AskedYou, type SpinOff, type TranscriptStatus } from '../shared/protocol.js';
 import { detectAskedYou } from './asked.js';
 import { isRecord } from './guards.js';
 import { detectSpinOff } from './spinOff.js';
@@ -963,7 +963,7 @@ export function arrivedFrom(entry: Record<string, unknown>): string | undefined 
 
 /**
  * A lead notice (W267): a message from pitwall's relay whose text, inside its tag, starts with
- * LEAD_NOTICE_LEAD_IN. Only the text at the tag's start, as arrivedFrom() reads the tag. Someone who
+ * LEAD_NOTICE_MARK, W267's lead-in or W269's. Only the text at the tag's start, as arrivedFrom() reads the tag. Someone who
  * sends those words through the relay themselves only makes their own message count as neither
  * attended nor a wake: never more than a notice does.
  */
@@ -976,7 +976,7 @@ export function isLeadNotice(entry: Record<string, unknown>): boolean {
   if (text.startsWith(CROSS_SESSION_PREFIX)) text = text.slice(CROSS_SESSION_PREFIX.length).trimStart();
   if (!CROSS_SESSION_TAGS.some((name) => text.startsWith(`<${name}`))) return false;
   const end = text.indexOf('>');
-  return end !== -1 && text.slice(end + 1).trimStart().startsWith(LEAD_NOTICE_LEAD_IN);
+  return end !== -1 && text.slice(end + 1).trimStart().startsWith(LEAD_NOTICE_MARK);
 }
 
 /** A user entry carrying a tool's result, from the main conversation rather than a sub-agent's: part of a running turn. */

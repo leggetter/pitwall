@@ -541,6 +541,7 @@ describe('end session: the fresh listing’s guards', () => {
       off: () => undefined,
       isRelay: (each) => each.pid === PID,
       sentByRelay: () => false,
+      sentAutomatically: () => false,
       close: async () => {},
     };
     const started = await start({ relay });

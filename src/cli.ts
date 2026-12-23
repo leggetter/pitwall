@@ -46,6 +46,7 @@ import { createWorkStore } from './server/work.js';
 import { createContextLimitStore } from './server/contextLimits.js';
 import { HandoffModeStore } from './server/handoffMode.js';
 import { createLeadNoticeStore } from './server/leadNotices.js';
+import { LeadResumes } from './server/leadResumes.js';
 import { isPitwallOwn } from './server/own.js';
 import { OwnPids } from './server/trust.js';
 import { createUsageSource } from './usage/service.js';
@@ -786,7 +787,9 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
   // Recaps (M5, W110): the server starts them once it's listening. The index leaves their calls out, and
   // hands them what it read of each transcript. With --no-recaps, there's no engine, and no call.
   // Your messages through the relay are yours in a recap's input, by their ids (W110's review).
-  const recaps = command.recaps ? createRecapEngine({ startedSpinOff: (session, snapshot) => spinOffs.settledOf(session, snapshot), spinOffSettled: { subscribe: (listener) => spinOffs.onSettled(listener) }, predecessorOf: (sessionId) => lineage.linksOf(sessionId).from, relay: { name: RELAY_NAME, sent: (msgId) => relay.sentByRelay(msgId) }, work: () => work.choice('recaps') }) : undefined;
+  // pitwall's record of the leads it resumed with a notice (W269's review, L1), for the server and the recaps.
+  const leadResumes = new LeadResumes();
+  const recaps = command.recaps ? createRecapEngine({ startedSpinOff: (session, snapshot) => spinOffs.settledOf(session, snapshot), spinOffSettled: { subscribe: (listener) => spinOffs.onSettled(listener) }, predecessorOf: (sessionId) => lineage.linksOf(sessionId).from, relay: { name: RELAY_NAME, sent: (msgId) => relay.sentByRelay(msgId), automatic: (msgId) => relay.sentAutomatically(msgId) }, leadResumes, work: () => work.choice('recaps') }) : undefined;
   // The supervisor (M5, W113): started only when the page asks. The index leaves it out, as it does the relay.
   // With --no-supervisor, there's none, and pitwall never runs it.
   // Its connectors (W184, D28): the config file's, none with --no-connectors, started only with it.
@@ -846,6 +849,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
       contextLimits,
       handoffMode,
       leadNotices,
+      leadResumes,
       ...(config.editor === undefined ? {} : { defaultEditor: config.editor }),
       onAuthenticated: () => launchFileUsed?.(),
       webRoot: resolveWebRoot(),

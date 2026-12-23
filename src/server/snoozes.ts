@@ -111,6 +111,11 @@ export interface SnoozeStoreOptions {
   prs?: Pick<PrSource, 'latest' | 'subscribe'>;
   /** For tests: a stand-in for setTimeout and clearTimeout. */
   timers?: { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
+  /**
+   * Whether the session's newest prompt, at `atMs`, may be the notice pitwall resumed a lead with (W269's
+   * review, L1, LeadResumes.inWindow()): then it isn't a turn you started, and doesn't end the snooze.
+   */
+  pitwallPrompt?: (sessionId: string, atMs: number) => boolean;
 }
 
 const DEFAULT_TIMERS = {
@@ -142,10 +147,12 @@ export class SnoozeStore {
   #closed = false;
   #offPrs: (() => void) | undefined;
 
+  readonly #pitwallPrompt: SnoozeStoreOptions['pitwallPrompt'];
   constructor(options: SnoozeStoreOptions = {}) {
     this.#home = options.home === undefined ? undefined : path.resolve(options.home);
     this.#file = this.#home === undefined ? undefined : path.join(this.#home, SNOOZE_FILE_NAME);
     this.#now = options.now ?? (() => new Date());
+    this.#pitwallPrompt = options.pitwallPrompt;
     this.#timers = options.timers ?? DEFAULT_TIMERS;
     this.#prs = options.prs;
     const stored = this.#file === undefined ? { snoozes: [], ended: [] } : readSnoozeFile(this.#file, this.#now());
@@ -232,7 +239,7 @@ export class SnoozeStore {
             dirty = true;
             return session;
           }
-          const why = endOf(snooze, session, now);
+          const why = endOf(snooze, session, now, this.#pitwallPrompt);
           const pr = why === undefined && snooze.heldPrs !== undefined ? prWakeOf(session, snooze, ownedBy(id)) : undefined;
           if (why === undefined && pr === undefined) {
             groupChanged = true;
@@ -385,8 +392,14 @@ export class SnoozeStore {
  * Why `snooze` has ended at `now` for `session`, or undefined while it holds. 'attended', a turn you
  * started or joined since, ends it with nothing said, and comes first: you've been there.
  */
-function endOf(snooze: SessionSnooze, session: SessionSummary, now: number): SnoozeEnded['why'] | 'attended' | undefined {
-  if (ms(session.attendedAt) > ms(snooze.at)) return 'attended';
+function endOf(
+  snooze: SessionSnooze,
+  session: SessionSummary,
+  now: number,
+  pitwallPrompt?: (sessionId: string, atMs: number) => boolean,
+): SnoozeEnded['why'] | 'attended' | undefined {
+  const attended = ms(session.attendedAt);
+  if (attended > ms(snooze.at) && pitwallPrompt?.(session.sessionId, attended) !== true) return 'attended';
   if (ms(session.wokenAt) > ms(snooze.at)) return 'woken';
   if (snooze.until !== undefined && ms(snooze.until) <= now) return 'time';
   return undefined;

@@ -1727,6 +1727,35 @@ describe('helpers', () => {
     expect(diagnostics.resumeCopy.mock.calls).toEqual([[{ sessionId: ended.sessionId, copy: 'ee8a7a26', outcome: 'kept-message' }]]);
   });
 
+  it("stops and removes a safe copy a resume with pitwall's own lead notice started: the notice isn't your message (W269's review, M1)", async () => {
+    const runs: (readonly string[])[] = [];
+    const run: RunCommand = async (_file, args) => {
+      runs.push(args);
+      return args[0] === '--resume' ? copyOutput('ee8a7a26', '5e66fcb3') : { kind: 'exited', code: 0, stdout: '', stderr: '' };
+    };
+    const diagnostics = { resumeCopy: vi.fn() };
+    const runner = createResumeRunner(fakeIndexer(), { run, agents: { list: async (): Promise<AgentsResult> => ({ ok: true, rows: [] }) }, diagnostics, spawned: { add: vi.fn() }, slots: new CommandSlots(4), limiter: { countStart: () => ({ ok: true }) } });
+    const ended: SessionSummary = {
+      sessionId: '5e66fcb3-0000-4000-8000-000000000196',
+      shortId: '5e66fcb3',
+      name: 'pitwall-test-ended',
+      kind: 'interactive',
+      cwd: repo,
+      alive: false,
+      ended: true,
+      finished: true,
+      status: 'idle',
+      startedAt: '2026-10-29T10:00:00.000Z',
+      stale: false,
+      transcript: 'ok',
+    };
+    const outcome = await runner.resume(ended, "pitwall's automatic notice about your workers.", undefined, { automatic: true });
+    expect(outcome.status).toBe(409);
+    expect(outcome.result).toMatchObject({ ok: false, copyRemoved: true });
+    expect(runs.map((args) => args[0])).toEqual(['--resume', 'stop', 'rm']);
+    expect(diagnostics.resumeCopy.mock.calls).toEqual([[{ sessionId: ended.sessionId, copy: 'ee8a7a26', outcome: 'removed' }]]);
+  });
+
   it('parseCopyNote reads the note Claude Code 2.1.316 prints for a session running in the background (spike 011)', () => {
     const note = 'note: session e3518930 is already running in the background, so this started a copy as b821060d. `claude attach e3518930` opens the original.';
     expect(parseCopyNote(note)).toEqual({ found: true, shortId: 'b821060d', note });

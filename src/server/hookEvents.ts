@@ -18,9 +18,19 @@
 // tool calls never counts, and a process holding the token can keep a session at 429 only by making pitwall
 // poll it at the limit's rate; at worst a refused event waits for the ordinary poll, as without the hooks.
 //
+//   POST /hooks/notices (W269) the plugin's prompt hook (plugin/hooks/leadNotices.mjs) asks for the lead notices
+//                       waiting for the session it runs in, to add to its next prompt: the same checks as
+//                       /hooks/event, in the same order; { session_id } checked, else 400; a session the index
+//                       doesn't list, 404; more than HOOK_EVENT_RATE_MAX asks for one session in
+//                       HOOK_EVENT_RATE_WINDOW_MS, 429; else 200 with { text } when there are notices, each
+//                       handed over once (LeadNotices.takeForPrompt()), or 204. Only that session's own, and
+//                       only pitwall's fixed words about a marked lead's own workers.
+//
 // The hook token is this run's own (server.ts makes it, like the apiKey), new at each start, written only
 // to `$PITWALL_HOME/hook-token.json` (0600, serverFile.ts) beside server.json, which never holds it. It
-// lets a hook say something happened, and nothing else: it reads nothing, and no /api/* route takes it.
+// lets a hook say something happened, and, since W269, take the lead notices waiting for a session's next
+// prompt (POST /hooks/notices: pitwall's fixed words about a marked lead's own workers, emptied as they're
+// read). Nothing else: no /api/* route takes it.
 //
 // What an event does: it never sets a session's state. It only asks the index to poll now, and once more
 // HOOK_EVENT_SETTLE_MS later, when the session's row in the latest snapshot doesn't already show what the
@@ -31,7 +41,7 @@
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Indexer } from '../index/index.js';
-import type { SessionSummary } from '../shared/protocol.js';
+import { HOOK_NOTICES_PATH, type SessionSummary } from '../shared/protocol.js';
 import { isBusy } from '../shared/needsYou.js';
 import { bearerToken, tokensMatch } from './security.js';
 
@@ -110,6 +120,8 @@ export function wantsPoll(event: HookEvent, row: SessionSummary): boolean {
 export interface HookEventOptions {
   /** This run's hook token. */
   token: string;
+  /** The notices waiting for a lead's next prompt, taken (W269); undefined when none, or none are kept. */
+  notices?: (sessionId: string) => string | undefined;
   indexer: Pick<Indexer, 'latest' | 'pollSoon'>;
   now?: () => number;
   settleMs?: number;
@@ -161,7 +173,7 @@ export function registerHookEvents(app: Hono, options: HookEventOptions): HookEv
     settle.unref?.();
   };
 
-  app.use(HOOK_EVENT_PATH, async (c, next) => {
+  const checks = async (c: Context, next: () => Promise<void>) => {
     if (c.req.header('origin') !== undefined) return refuse(c, 403);
     if (c.req.method !== 'POST') {
       c.header('Allow', 'POST');
@@ -172,6 +184,37 @@ export function registerHookEvents(app: Hono, options: HookEventOptions): HookEv
     if (presented === undefined || !match) return refuse(c, 401);
     if (!/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? '')) return refuse(c, 415);
     await next();
+    return undefined;
+  };
+  app.use(HOOK_EVENT_PATH, checks);
+  app.use(HOOK_NOTICES_PATH, checks);
+
+  /** Per session: the times it asked for its notices, in the window (W269). */
+  const asked = new Map<string, number[]>();
+  app.post(HOOK_NOTICES_PATH, bodyLimit({ maxSize: HOOK_EVENT_MAX_BODY_BYTES, onError: (c) => refuse(c, 413) }), async (c) => {
+    let value: unknown;
+    try {
+      value = JSON.parse(await c.req.text());
+    } catch {
+      return refuse(c, 400);
+    }
+    const sessionId = value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>).session_id : undefined;
+    if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return refuse(c, 400);
+    const listed = options.indexer.latest()?.groups.some((group) => group.sessions.some((session) => session.sessionId === sessionId)) ?? false;
+    if (!listed) return refuse(c, 404);
+    const at = now();
+    for (const [id, times] of asked) {
+      const kept = times.filter((t) => t > at - HOOK_EVENT_RATE_WINDOW_MS);
+      if (kept.length === 0) asked.delete(id);
+      else asked.set(id, kept);
+    }
+    const times = asked.get(sessionId) ?? [];
+    if (times.length >= HOOK_EVENT_RATE_MAX) return refuse(c, 429);
+    times.push(at);
+    asked.set(sessionId, times);
+    const text = options.notices?.(sessionId);
+    c.header('Cache-Control', 'no-store');
+    return text === undefined ? c.body(null, 204) : c.json({ text });
   });
 
   app.post(HOOK_EVENT_PATH, bodyLimit({ maxSize: HOOK_EVENT_MAX_BODY_BYTES, onError: (c) => refuse(c, 413) }), async (c) => {

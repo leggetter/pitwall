@@ -15,12 +15,17 @@
 // waiting notice not yet sent. The first snapshot after pitwall starts only records what is there, so a
 // restart doesn't tell every lead about every worker again; so does a snapshot while the setting is off.
 //
-// When: queued per lead, the newest per worker, and sent together in one message only while the lead is
-// listed, alive, not at work (isBusy()) and not needing you by the index (indexNeedsYou(), flagged or
-// snoozed too: the review's M1), within the rate caps (the review's M3): NOTICE_GAP_MS between two
-// messages to a lead, LEAD_HOUR_MAX in an hour, and one worker's same kind of wait once per
-// WAIT_REPEAT_MS. One send at a time. A lead that goes on in a new session along lineage takes its queue,
-// its count and its workers' state with it (the review's L2).
+// When (W269): queued per lead, the newest per worker. A start alone wakes nothing: it waits for the lead's
+// next prompt, which the plugin's prompt hook asks for (takeForPrompt(), HOOK_NOTICES_PATH). A finish, a
+// report or a wait is typed in at once, with whatever else is queued, in one message, while the lead is
+// listed, alive, not at work (isBusy()) and not showing a prompt or a dialog that typing could answer
+// (atPromptOrDialog()); a lead waiting on its own written question ('asked', Claude Code's needs line, a
+// recap's to-do) is not held, since W267's hold left a lead that ends each reply with a question unable to
+// hear anything. Held notices go with the next prompt too. A lead whose process has ended (Claude Code retires
+// an idle background job) is resumed with the notice, through pitwall's resume path and its checks. Within the
+// rate caps (W267's review, M3): NOTICE_GAP_MS between two messages or resumes to a lead, LEAD_HOUR_MAX in an
+// hour, and one worker's same kind of wait once per WAIT_REPEAT_MS. One send at a time. A lead that goes on
+// in a new session along lineage takes its queue, its count and its workers' state with it (the review's L2).
 //
 // What it says: pitwall's own fixed words (noticeText(), LEAD_NOTICE_LEAD_IN first), the worker's name
 // only when pitwall started it with that name and it passes the rules a lead's name in a worker's
@@ -35,8 +40,10 @@
 // transcript claims.
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { LEAD_NOTICE_LEAD_IN, LEAD_NOTICES_DEFAULT, LEAD_NOTICES_PATH, type IndexSnapshot, type LeadNoticeSettings, type RelayStatus, type SessionSummary } from '../shared/protocol.js';
+import { LEAD_NOTICE_CONTEXT_LEAD_IN, LEAD_NOTICE_LEAD_IN, LEAD_NOTICES_DEFAULT, LEAD_NOTICES_PATH, type IndexSnapshot, type LeadNoticeSettings, type RelayStatus, type SessionSummary } from '../shared/protocol.js';
 import { indexNeedsYou, isBusy, needsAttention } from '../shared/needsYou.js';
+import { resumeProblem, type ResumeRunner } from './actions.js';
+import type { LeadResumes } from './leadResumes.js';
 import { isSessionUuid } from '../index/transcripts.js';
 import { LEAD_BRIEF_NAME_MAX, leadNameCharacter } from './leadBrief.js';
 import type { LeadStore, LeadTree } from './leads.js';
@@ -231,8 +238,9 @@ export function noticeLine(worker: NoticeWorker, notice: Notice, port: number): 
       return `${who} is waiting on your user for ${notice.waiting}.`;
     case 'finished': {
       const at = notice.reportedAt === undefined ? undefined : clockTime(notice.reportedAt);
-      const report = at === undefined ? 'without a report to you' : `; its newest report to you was at ${at}`;
-      return `${who} ${notice.ended} ${report}${notice.waiting === undefined ? '.' : `, and is waiting on your user for ${notice.waiting}.`}`;
+      // No space before the semicolon (the lead's first real notice, 2026-12-23: "finished ; its newest report").
+      const report = at === undefined ? ' without a report to you' : `; its newest report to you was at ${at}`;
+      return `${who} ${notice.ended}${report}${notice.waiting === undefined ? '.' : `, and is waiting on your user for ${notice.waiting}.`}`;
     }
   }
 }
@@ -240,6 +248,53 @@ export function noticeLine(worker: NoticeWorker, notice: Notice, port: number): 
 /** The whole message: pitwall's own lead-in, then one sentence per worker, on one line. */
 export function noticeText(lines: readonly string[]): string {
   return [LEAD_NOTICE_LEAD_IN, ...lines].join(' ');
+}
+
+/** What the prompt hook adds to a lead's next prompt (W269): its own lead-in, then one sentence per worker. */
+export function promptNoticeText(lines: readonly string[]): string {
+  return [LEAD_NOTICE_CONTEXT_LEAD_IN, ...lines].join(' ');
+}
+
+/** The longest text the prompt hook takes (the plugin's leadNotices.mjs checks it again). */
+export const PROMPT_NOTICE_MAX_CHARS = 8000;
+/**
+ * The most sentences one prompt takes; the rest wait for the prompt after. The plugin's leadNotices.mjs takes
+ * no answer with more (its LINES_MAX, kept the same by a test), so a listener that isn't pitwall can't put
+ * more than this many worker names in front of a lead (W269's re-review, L2). Twenty workers changing between
+ * two of a lead's prompts is more than real use has seen.
+ */
+export const PROMPT_NOTICE_LINES_MAX = 20;
+
+/**
+ * Whether the lead shows a prompt or a dialog that typed text could answer (W269), so a notice waits: Claude
+ * Code's own `waiting` status, which is Needs you's 'prompt' reason; 'blocked', Claude Code saying it's blocked
+ * on something pitwall couldn't read, which may be one; and 'handed-off', a lead that wrote its hand-off and
+ * waits for Clear and continue, whose turn a notice would start in the context it asked to leave. A lead waiting
+ * on its own written question ('asked', Claude Code's needs line 'claude-code', a recap's to-do, 'restarted')
+ * is not held: typing in starts a turn, and answers nothing, as the lead-in says.
+ */
+export function atPromptOrDialog(lead: SessionSummary): boolean {
+  if (lead.status === 'waiting') return true;
+  if (!indexNeedsYou(lead)) return false;
+  const reason = lead.needsYou?.reason;
+  return reason === 'prompt' || reason === 'blocked' || reason === 'handed-off';
+}
+
+/**
+ * Whether pitwall may resume the lead to deliver a notice (W269): a background job Claude Code retired after
+ * hours idle, listed `done` with no process, which pitwall's resume path allows (resumeProblem()) and which
+ * `claude --resume <id> --bg -- <notice>` wakes (W107, spike 011). Not one listed `blocked` with no process
+ * (the live check made one with a startup dialog): Claude Code still holds it ("already running in the
+ * background"), so a resume starts a copy, and its messaging can't reach it either ("no agent named … is
+ * reachable"); it gets its notices with its next prompt. A lead waiting on its own question keeps its process,
+ * so the relay types into it (W269's second live check). Not an
+ * interactive session you ended, nor a job you or Claude Code stopped, or one that failed: those ended for a
+ * reason a notice doesn't override.
+ */
+export function resumableLead(lead: SessionSummary): boolean {
+  if (lead.kind !== 'background' || lead.alive || lead.pid !== undefined || lead.ended === true || lead.stale) return false;
+  if (lead.state !== 'done') return false;
+  return resumeProblem(lead) === undefined;
 }
 
 // ---- The watcher ----
@@ -257,6 +312,11 @@ interface Seen {
 interface QueuedNotice {
   worker: NoticeWorker;
   notice: Notice;
+  /**
+   * Whether it wakes the lead (W269): typed in, or a resume, once the lead may hear it. A start alone doesn't:
+   * it waits for the lead's next prompt. Nor does a notice whose typing or resume failed with nothing sent.
+   */
+  wake: boolean;
   /** The wait it tells of, for WAIT_REPEAT_MS once it goes. */
   key?: string;
 }
@@ -272,8 +332,12 @@ interface LeadQueue {
   retryAt?: number;
 }
 
-/** What came of a message, for the diagnostics log: the relay's status, `busy`, or a rate cap's. */
-export type LeadNoticeOutcome = RelayStatus | 'busy' | 'repeat-wait' | 'hour-cap';
+/**
+ * What came of a message, for the diagnostics log: the relay's status, `busy`, or a rate cap's; and since W269
+ * `next-prompt` (handed to the lead's next prompt by the hook), `resumed` or `resume-failed` (a lead whose
+ * process had ended).
+ */
+export type LeadNoticeOutcome = RelayStatus | 'busy' | 'repeat-wait' | 'hour-cap' | 'next-prompt' | 'resumed' | 'resume-failed' | 'resume-copy';
 
 export interface LeadNoticesOptions {
   relay: Pick<RelayManager, 'send'>;
@@ -281,6 +345,13 @@ export interface LeadNoticesOptions {
   setting: Pick<LeadNoticeStore, 'enabled'>;
   /** pitwall's port, for the links; undefined until it listens. */
   port: () => number | undefined;
+  /**
+   * pitwall's resume path (createResumeRunner(), W269), for a lead whose process has ended: with its own checks,
+   * slots and spawn limit. Without it such a lead keeps its notices for its next prompt.
+   */
+  resume?: Pick<ResumeRunner, 'resume'>;
+  /** pitwall's record of the leads it resumed and with what (W269's review, L1), which the index's snooze and the recap read. */
+  resumes?: Pick<LeadResumes, 'record' | 'forget'>;
   /** The name pitwall started a short id with a moment ago (RecentSpawns.nameOf()), if any. */
   spawnedName?: (shortId: string) => string | undefined;
   now?: () => number;
@@ -306,6 +377,11 @@ export class LeadNotices {
   readonly #waitTold = new Map<string, { key: string; at: number }>();
   #baseline = false;
   #sending = false;
+  /**
+   * Leads a resume of which started a copy (the review's M1): not resumed again for the run, since the lead
+   * stays `done` with no process and each wake would start another copy. Their notices wait for the next prompt.
+   */
+  readonly #noResume = new Set<string>();
 
   constructor(options: LeadNoticesOptions) {
     this.#options = options;
@@ -330,6 +406,52 @@ export class LeadNotices {
   /** The notices waiting for each lead, by lead id, for tests. */
   queued(): Map<string, number> {
     return new Map([...this.#queues].map(([lead, queue]) => [lead, queue.notices.size]));
+  }
+
+  /**
+   * The notices waiting for the lead `sessionId`, as the text the plugin's prompt hook adds to its next prompt
+   * (W269), and taken, so each goes once; undefined when there are none, it isn't a marked lead now, or the
+   * setting is off. Only that session's own: the hook asks with the id Claude Code gives it. Not a message
+   * pitwall types, so not counted against the rate caps. Never throws.
+   *
+   * Taken as it's answered, so a notice is lost if the hook then fails: its 2 s abort, Claude Code's hook
+   * timeout, another UserPromptSubmit hook blocking the prompt (the review's L4). Not confirmed first: the only
+   * later signal, the state hook's async UserPromptSubmit event, runs beside this hook and is sent for a
+   * blocked prompt too, so it can't tell a notice that reached the model from one that didn't, and a notice kept
+   * until then would go twice, with the next prompt or typed in, whenever the event is late.
+   */
+  takeForPrompt(sessionId: string): string | undefined {
+    try {
+      if (!this.#options.setting.enabled() || this.#sending) return undefined;
+      const tree = this.#options.leads.trustedTree();
+      if (!tree.marked.has(sessionId) || !tree.leads.has(sessionId)) return undefined;
+      const queue = this.#queues.get(sessionId);
+      const port = this.#options.port();
+      if (queue === undefined || queue.notices.size === 0 || port === undefined) return undefined;
+      // As many as fit in PROMPT_NOTICE_MAX_CHARS and PROMPT_NOTICE_LINES_MAX, oldest first, which the hook
+      // takes whole or not at all; the rest wait for the prompt after.
+      const lines: string[] = [];
+      const items: QueuedNotice[] = [];
+      for (const item of queue.notices.values()) {
+        const line = noticeLine(item.worker, item.notice, port);
+        if (lines.length >= PROMPT_NOTICE_LINES_MAX || promptNoticeText([...lines, line]).length > PROMPT_NOTICE_MAX_CHARS) break;
+        lines.push(line);
+        items.push(item);
+      }
+      if (items.length === 0) return undefined;
+      for (const item of items) queue.notices.delete(item.worker.sessionId);
+      const now = this.#now();
+      for (const item of items) if (item.key !== undefined) this.#waitTold.set(item.worker.sessionId, { key: item.key, at: now });
+      this.#options.onSent?.(sessionId, items.length, 'next-prompt');
+      return promptNoticeText(lines);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Drops any queued notice about `workerId`, from every lead's queue (W267's re-review, Low). */
+  #drop(workerId: string): void {
+    for (const queue of this.#queues.values()) queue.notices.delete(workerId);
   }
 
   #observe(snapshot: IndexSnapshot): void {
@@ -366,11 +488,13 @@ export class LeadNotices {
         this.#look(lead, leads, worker, tree.leadOf.get(workerId)?.how ?? 'started', quiet);
       }
     }
-    // A worker no longer in the tree is forgotten; one only missing from this listing is kept.
+    // A worker no longer in the tree is forgotten, and a notice queued about it dropped (W267's re-review,
+    // Low): it's no longer that lead's to hear of. One only missing from this listing is kept.
     for (const workerId of [...this.#seen.keys()]) {
       if (tree.leadOf.has(workerId)) continue;
       this.#seen.delete(workerId);
       this.#waitTold.delete(workerId);
+      this.#drop(workerId);
     }
     if (enabled) this.#flush(listed);
   }
@@ -389,9 +513,11 @@ export class LeadNotices {
     const named = before?.named ?? (worker.shortId === undefined ? undefined : this.#options.spawnedName?.(worker.shortId));
     const keep = named !== undefined && worker.name === named ? named : undefined;
     this.#seen.set(worker.sessionId, { lead, phase: phase.phase, ...(key === undefined ? {} : { key }), ...(keep === undefined ? {} : { named: keep }) });
-    if (quiet) return;
     // New to this lead, unless its lead went on as this one along lineage (the review's L2).
     const fresh = before === undefined || (before.lead !== lead && this.#continued(before.lead, leads) !== lead);
+    // Moved to another lead: a notice queued for the old one is dropped (W267's re-review, Low).
+    if (fresh && before !== undefined) this.#drop(worker.sessionId);
+    if (quiet) return;
     const waiting = phase.phase === 'waiting' ? phase.words : undefined;
     let notice: Notice;
     if (fresh) {
@@ -427,6 +553,8 @@ export class LeadNotices {
     queue.notices.set(worker.sessionId, {
       worker: { sessionId: worker.sessionId, shortId: worker.shortId, ...(keep === undefined ? {} : { name: keep }) },
       notice,
+      // A start alone waits for the lead's next prompt (W269); a start that already waits on the user wakes it.
+      wake: !(notice.kind === 'started' && notice.waiting === undefined),
       ...(key === undefined || notice.kind === 'finished' ? {} : { key }),
     });
     this.#queues.set(lead, queue);
@@ -441,10 +569,17 @@ export class LeadNotices {
       const lead = listed.get(leadId);
       if (lead === undefined) continue;
       if (this.#sending || queue.notices.size === 0) continue;
-      if (!lead.alive || lead.pid === undefined || lead.finished || lead.ended === true) continue;
-      // Not while its turn runs, nor while it waits on you itself, flagged or snoozed or not (the review's
-      // M1): a notice would type into its prompt, and its arrival would end your snooze.
-      if (isBusy(lead) || indexNeedsYou(lead)) continue;
+      // Only a finish, a report or a wait wakes the lead; starts alone wait for its next prompt (W269).
+      if (![...queue.notices.values()].some((item) => item.wake)) continue;
+      // Not while its turn runs, nor at a prompt or a dialog that typing could answer (W269; W267 held it for
+      // any Needs you reason, so a lead that ends each reply with a question heard nothing). Held, it goes with
+      // the lead's next prompt, or once the lead is free.
+      if (isBusy(lead) || atPromptOrDialog(lead)) continue;
+      const running = lead.alive && lead.pid !== undefined && !lead.finished && lead.ended !== true;
+      // A background lead with no process, which neither the relay nor Claude Code's messaging can reach: one
+      // Claude Code retired after hours idle (`done`) is resumed with the notice; one listed `blocked` with no
+      // process can't be woken without starting a copy (W269's live check), so it keeps them for its next prompt.
+      if (!running && (this.#options.resume === undefined || this.#noResume.has(leadId) || !resumableLead(lead))) continue;
       if (queue.retryAt !== undefined && now < queue.retryAt) continue;
       const last = queue.sent.at(-1);
       if (last !== undefined && now - last < NOTICE_GAP_MS) continue;
@@ -460,8 +595,87 @@ export class LeadNotices {
       delete queue.capped;
       // Told once it goes, not when queued: a wait dropped from the queue as over was never told.
       for (const item of items) if (item.key !== undefined) this.#waitTold.set(item.worker.sessionId, { key: item.key, at: now });
-      this.#send(leadId, { sessionId: lead.sessionId, name: lead.name, pid: lead.pid, cwd: lead.cwd }, items, port, now);
+      if (running) this.#send(leadId, { sessionId: lead.sessionId, name: lead.name, pid: lead.pid!, cwd: lead.cwd }, items, port, now);
+      else this.#resume(leadId, lead, items, port, now);
     }
+  }
+
+  /** Puts `items` back for the lead's next prompt only, behind anything newer (W269): nothing was sent. */
+  #keepForPrompt(leadId: string, items: readonly QueuedNotice[], at: number): void {
+    const queue = [...this.#queues.values()].find((each) => each.sent.includes(at)) ?? this.#queues.get(leadId);
+    if (queue === undefined) return;
+    for (const item of items) if (!queue.notices.has(item.worker.sessionId)) queue.notices.set(item.worker.sessionId, { ...item, wake: false });
+  }
+
+  /** Un-counts a message that never went, and the waits it would have told (the relay's or the resume's "too busy"). */
+  #putBack(leadId: string, items: readonly QueuedNotice[], at: number, retryAfterSeconds: number): void {
+    const queue = [...this.#queues.values()].find((each) => each.sent.includes(at)) ?? this.#queues.get(leadId);
+    if (queue === undefined) return;
+    for (const item of items) if (!queue.notices.has(item.worker.sessionId)) queue.notices.set(item.worker.sessionId, item);
+    for (const item of items) if (this.#waitTold.get(item.worker.sessionId)?.at === at) this.#waitTold.delete(item.worker.sessionId);
+    const index = queue.sent.indexOf(at);
+    if (index !== -1) queue.sent.splice(index, 1);
+    queue.retryAt = this.#now() + retryAfterSeconds * 1000;
+  }
+
+  /**
+   * Resumes a lead whose process has ended with the notice as its next prompt (W269), through pitwall's resume
+   * path and its checks. Once: a resume that may have run (a timeout, no id) isn't tried again, and neither is
+   * that lead for the rest of the run; one refused with nothing run keeps the notices for the lead's next
+   * prompt, and "too busy" puts them back for later.
+   *
+   * A copy is a resume answered with Claude Code's copy note, or answered ok with a short id that isn't the
+   * lead's own (W269's re-review: if Claude Code rewords its copy note, parseCopyNote() misses it and
+   * parseBackgrounded() reads the copy's id as a success). Either way, and on any uncertain outcome, the lead
+   * goes into #noResume, so a copy that takes the notice and ends can't make pitwall start another, and another.
+   */
+  #resume(leadId: string, lead: SessionSummary, items: QueuedNotice[], port: number, at: number): void {
+    this.#sending = true;
+    const text = noticeText(items.map((item) => noticeLine(item.worker, item.notice, port)));
+    const recordedAt = this.#now();
+    const ranNothing = () => this.#options.resumes?.forget(lead.sessionId, recordedAt);
+    void (async () => {
+      let status: LeadNoticeOutcome = 'resume-failed';
+      try {
+        // pitwall's own record, before the prompt can reach the transcript (the review's L1); forgotten below if
+        // the resume is refused with nothing run.
+        this.#options.resumes?.record(lead.sessionId, text, recordedAt);
+        const outcome = await this.#options.resume!.resume(lead, text, undefined, { automatic: true });
+        const result = outcome.result;
+        const own = new Set([lead.shortId, lead.sessionId.slice(0, 8)]);
+        const copy = result.ok
+          ? !own.has(result.shortId)
+          : result.copyRemoved === true || result.copyShortId !== undefined || outcome.uncertain === 'copy';
+        if (result.ok && !copy) status = 'resumed';
+        else if (copy) {
+          // Claude Code started a copy (the review's M1): never resume this lead again in this run. A copy
+          // pitwall removed ran nothing, so its notices wait for the next prompt; one left may have taken them.
+          status = 'resume-copy';
+          this.#noResume.add(leadId);
+          this.#noResume.add(lead.sessionId);
+          if (!result.ok && result.copyRemoved === true) this.#keepForPrompt(leadId, items, at);
+        } else if (outcome.retryAfterSeconds !== undefined) {
+          status = 'busy';
+          ranNothing();
+          this.#putBack(leadId, items, at, outcome.retryAfterSeconds);
+        } else if (outcome.uncertain === undefined) {
+          // A refusal (409, 422) ran nothing; a 502 may follow a run that handed the notice over, such as a
+          // claude killed by a signal, so its record stays (W269's third fresh check, Low).
+          if (outcome.status === 409 || outcome.status === 422) ranNothing();
+          this.#keepForPrompt(leadId, items, at);
+        } else {
+          // It may have run, as a resume or a copy pitwall can't see: not this lead again in this run.
+          this.#noResume.add(leadId);
+          this.#noResume.add(lead.sessionId);
+        }
+      } catch {
+        // The runner never rejects; if it did, nothing is known to have run, so the record stays, to be safe.
+        this.#keepForPrompt(leadId, items, at);
+      } finally {
+        this.#sending = false;
+        this.#options.onSent?.(leadId, items.length, status);
+      }
+    })();
   }
 
   #send(leadId: string, target: { sessionId: string; name: string; pid: number; cwd: string }, items: QueuedNotice[], port: number, at: number): void {
@@ -477,16 +691,12 @@ export class LeadNotices {
           // Too busy to take it, so nothing went: put them back, behind anything newer for the same worker,
           // and it doesn't count against the caps. The queue may have moved to the lead's new session.
           status = 'busy';
-          const queue = [...this.#queues.values()].find((each) => each.sent.includes(at)) ?? this.#queues.get(leadId);
-          if (queue !== undefined) {
-            for (const item of items) if (!queue.notices.has(item.worker.sessionId)) queue.notices.set(item.worker.sessionId, item);
-            for (const item of items) if (this.#waitTold.get(item.worker.sessionId)?.at === at) this.#waitTold.delete(item.worker.sessionId);
-            const index = queue.sent.indexOf(at);
-            if (index !== -1) queue.sent.splice(index, 1);
-            queue.retryAt = this.#now() + outcome.retryAfterSeconds * 1000;
-          }
+          this.#putBack(leadId, items, at, outcome.retryAfterSeconds);
+        } else if (outcome.status === 'failed' || outcome.status === 'refused') {
+          // Nothing reached the lead: no second try at typing, but its next prompt takes them (W269).
+          this.#keepForPrompt(leadId, items, at);
         }
-        // Delivered, held, refused, uncertain or failed: each change is told at most once, never again.
+        // Delivered, held or uncertain: each change is typed in at most once, never again.
       } catch {
         // relay.send never rejects; a notice lost is never retried.
       } finally {

@@ -12,6 +12,7 @@ import { startServerWithInternals } from './server.js';
 import type { WorkStore } from './work.js';
 import type { ContextLimitStore } from './contextLimits.js';
 import type { LeadNoticeStore } from './leadNotices.js';
+import type { LeadResumes } from './leadResumes.js';
 import type { HandoffModeStore } from './handoffMode.js';
 
 export { DEFAULT_PORT, PortInUseError } from './server.js';
@@ -106,6 +107,8 @@ export interface ServerOptions {
   handoffMode?: HandoffModeStore;
   /** Lead notices (W267): the config file's `leadNotices` and the app's override. Default: on. */
   leadNotices?: LeadNoticeStore;
+  /** pitwall's record of the leads it resumed with a notice (W269's review, L1), shared with the recaps. Default: the server's own. */
+  leadResumes?: LeadResumes;
   /**
    * The Usage view's source (W158): the one the CLI makes with createUsageSource(), so the indexer can
    * hide its `/usage` call. The server serves USAGE_PATH from it, End session refuses its call, and

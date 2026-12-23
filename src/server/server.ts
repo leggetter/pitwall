@@ -147,6 +147,7 @@ import { registerLeads } from './leadRoutes.js';
 import { leadBrief, workerBrief, type LiveNames } from './leadBrief.js';
 import { createLineageView, LineageStore } from './lineage.js';
 import { createSnoozeView, registerSnoozes, SnoozeStore } from './snoozes.js';
+import { LeadResumes } from './leadResumes.js';
 import { SessionLaunches } from './sessionLaunches.js';
 import { registerSpinOffs } from './spinOffRoutes.js';
 import { createSpinOffView, registerSpinOffSettle, SpinOffStore } from './spinOffs.js';
@@ -254,7 +255,7 @@ export interface ServerInternals {
   /** The hook token (W264); tests pass their own. Default randomSecret(). */
   hookToken?: string;
   /** The hook route's clock and settle poll (W264); tests pass a clock and a short settle. */
-  hookEvents?: { now?: () => number; settleMs?: number };
+  hookEvents?: { now?: () => number; settleMs?: number; notices?: (sessionId: string) => string | undefined };
   /** Clear and continue's waits (W168): tests shorten them. */
   clearTimings?: Partial<ClearTimings>;
   /** The automatic Clear and continue's delay, cap, clock and timers (W217 option A); tests make the delay short. */
@@ -375,7 +376,9 @@ export async function startServerWithInternals(
   const flags = new FlagStore(options.pitwallHome === undefined ? {} : { home: options.pitwallHome });
   const flagged = createFlagView(recapped ?? linked, flags);
   // Snoozes (W154): each snoozed session's `snoozed`, and why one came back, over flags. Ended by time or a wake.
-  const snoozes = new SnoozeStore({ prs, ...(options.pitwallHome === undefined ? {} : { home: options.pitwallHome }) });
+  // pitwall's own record of the leads it resumed with a notice (W269's review, L1): such a prompt isn't a turn you started.
+  const leadResumes = options.leadResumes ?? new LeadResumes();
+  const snoozes = new SnoozeStore({ prs, pitwallPrompt: (id, atMs) => leadResumes.inWindow(id, atMs), ...(options.pitwallHome === undefined ? {} : { home: options.pitwallHome }) });
   const snoozed = createSnoozeView(flagged, snoozes);
   // Session lineage (W167): each session's `lineage`, the ids of the session it continues and the one that continues it.
   const lineage = options.lineage ?? new LineageStore(options.pitwallHome === undefined ? {} : { home: options.pitwallHome });
@@ -418,7 +421,9 @@ export async function startServerWithInternals(
   // index, whose listeners are its clients; snapshots.latest() is cached, so a look at an unchanged one is cheap.
   // W264's hooks make the index poll at once, so the lead hears within LEAD_NOTICE_INTERVAL_MS of the poll.
   const leadNoticeSetting = options.leadNotices ?? createLeadNoticeStore();
-  const leadNotices = new LeadNotices({ relay, leads, setting: leadNoticeSetting, port: () => port, spawnedName: (shortId) => spawned.nameOf(shortId), onSent: (leadId, workers, outcome) => {
+  // W269: a lead whose process has ended is resumed with its notice through the resume path below (`resumer`,
+  // declared later; only called from a look, after it exists).
+  const leadNotices = new LeadNotices({ relay, leads, setting: leadNoticeSetting, port: () => port, resume: { resume: (session, prompt, launch, how) => resumer.resume(session, prompt, launch, how) }, resumes: leadResumes, spawnedName: (shortId) => spawned.nameOf(shortId), onSent: (leadId, workers, outcome) => {
       // Ids, counts and the outcome only (diagnostics.ts), so a notice that didn't go can be found.
       diagnostics.leadNotice({ sessionId: leadId, workers, outcome });
       internals.onLeadNotice?.(leadId, workers, outcome);
@@ -599,7 +604,7 @@ export async function startServerWithInternals(
     registerClearAndContinue(app, { snapshots, runner: clearAndContinue, spawned, lineage, spinOffs, onClick: (id) => autoContinue.clicked(id), ...(recaps === undefined ? {} : { recapHandoff: (session) => recaps.handoffOf(session) }) });
     registerSupervisor(app, supervisor, supervisorActions);
     registerMcp(app, mcp);
-    hookEvents = registerHookEvents(app, { token: hookToken, indexer, ...internals.hookEvents });
+    hookEvents = registerHookEvents(app, { token: hookToken, indexer, notices: (id) => leadNotices.takeForPrompt(id), ...internals.hookEvents });
     registerUsage(app, options.usage);
     registerContextLimits(app, contextLimits);
     registerLeadNotices(app, leadNoticeSetting);

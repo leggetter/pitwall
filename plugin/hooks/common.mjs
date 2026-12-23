@@ -427,6 +427,50 @@ export async function postSessionEvent(event, env, deps = {}) {
   }
 }
 
+export const HOOK_NOTICES_PATH = '/hooks/notices';
+/** The most of an answer's body the prompt hook reads (W269); pitwall's own is under 8,000 characters. */
+export const NOTICES_MAX_BYTES = 16 * 1024;
+
+/**
+ * Asks the running pitwall for the lead notices waiting for this session's next prompt (W269), with the hook
+ * token, sent only to the URL hook-token.json names. Resolves to the text with that URL's port, which the hook
+ * pins the notices' links to, or undefined: no pitwall, no token, a non-200 answer, a body over
+ * NOTICES_MAX_BYTES or not `{ text: string }`, or the abort. Never rejects.
+ * @param {string} sessionId
+ * @param {NodeJS.ProcessEnv} env
+ * @param {{ home?: string, alive?: (pid: number) => boolean, fetch?: typeof fetch, timeoutMs?: number }} [deps]
+ * @returns {Promise<{ text: string, port: number } | undefined>}
+ */
+export async function fetchLeadNotices(sessionId, env, deps = {}) {
+  try {
+    const home = homeOf(env, deps.home ?? os.homedir());
+    const server = readServer(path.join(home, 'server.json'));
+    if (server === undefined || !(deps.alive ?? isAlive)(server.pid)) return undefined;
+    const token = readHookToken(path.join(home, HOOK_TOKEN_FILE), server.url);
+    if (token === undefined) return undefined;
+    const response = await (deps.fetch ?? fetch)(`${server.url}${HOOK_NOTICES_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId }),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(deps.timeoutMs ?? POST_TIMEOUT_MS),
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {});
+      return undefined;
+    }
+    const length = Number(response.headers.get('content-length') ?? NaN);
+    if (!Number.isFinite(length) || length > NOTICES_MAX_BYTES) {
+      await response.body?.cancel().catch(() => {});
+      return undefined;
+    }
+    const body = JSON.parse(await response.text());
+    return isRecord(body) && typeof body.text === 'string' ? { text: body.text, port: server.port } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * True when node runs the module at `moduleUrl` (its import.meta.url) as the script, by a path with links
  * in it or not (a plugin's root may have some).

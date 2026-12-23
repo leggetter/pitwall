@@ -1,6 +1,7 @@
 // Snoozes (W154): the store, its file, its timer, the snapshot's decoration and the routes, on a bare
 // Hono app. The routes through the real server and its /api/* checks are in relayRoute.test.ts.
 // Made-up sessions only.
+import { LeadResumes } from './leadResumes.js';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -119,6 +120,37 @@ describe('SnoozeStore', () => {
     expect(first(store.decorate(snapshotOf(session({ needsYou: { reason: 'recap', text: 'Reworded to-do' } })))).snoozed).toBeDefined();
     store.decorate(snapshotOf(session({ sessionId: OTHER })));
     expect(first(store.decorate(snapshotOf(session()))).snoozed).toBeDefined();
+  });
+
+  it("keeps a snooze when the newest prompt is the notice pitwall resumed a lead with, by pitwall's own record (W269's review, L1)", () => {
+    const time = fakeTime();
+    const resumes = new LeadResumes();
+    const store = new SnoozeStore({ now: time.now, timers: time.timers, pitwallPrompt: (id, atMs) => resumes.inWindow(id, atMs) });
+    store.snooze(ID);
+    time.advance(60_000);
+    resumes.record(ID, 'the notice', Date.parse('2026-11-06T10:00:20.000Z'));
+    // The woken lead's prompt, seconds after pitwall's resume: still snoozed.
+    expect(first(store.decorate(snapshotOf(session({ attendedAt: '2026-11-06T10:00:30.000Z' })))).snoozed).toBeDefined();
+    // Your own prompt, after the window: the snooze ends.
+    expect(first(store.decorate(snapshotOf(session({ attendedAt: '2026-11-06T10:05:00.000Z' })))).snoozed).toBeUndefined();
+    store.close();
+  });
+
+  it("keeps that snooze after pitwall resumes another lead, or tries this one again, minutes later (W269's fresh security re-review, Medium)", () => {
+    const time = fakeTime();
+    const resumes = new LeadResumes();
+    const store = new SnoozeStore({ now: time.now, timers: time.timers, pitwallPrompt: (id, atMs) => resumes.inWindow(id, atMs) });
+    store.snooze(ID);
+    time.advance(60_000);
+    resumes.record(ID, 'the notice', Date.parse('2026-11-06T10:00:20.000Z'));
+    const woken = session({ attendedAt: '2026-11-06T10:00:30.000Z' });
+    expect(first(store.decorate(snapshotOf(woken))).snoozed).toBeDefined();
+    time.advance(10 * 60_000);
+    resumes.record(OTHER, 'another notice', Date.parse('2026-11-06T10:10:20.000Z'));
+    resumes.record(ID, 'a refused try', Date.parse('2026-11-06T10:10:30.000Z'));
+    // The lead's newest prompt is still pitwall's notice from ten minutes ago: still snoozed.
+    expect(first(store.decorate(snapshotOf(woken))).snoozed).toBeDefined();
+    store.close();
   });
 
   it('drops a snooze, saying nothing, once you start or join a turn after it, so a later need shows', () => {
