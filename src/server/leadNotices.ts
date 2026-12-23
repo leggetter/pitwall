@@ -274,9 +274,11 @@ export function atPromptOrDialog(lead: SessionSummary): boolean {
 /**
  * Whether pitwall may resume the lead to deliver a notice (W269): a background job Claude Code retired after
  * hours idle, listed `done` with no process, which pitwall's resume path allows (resumeProblem()) and which
- * `claude --resume <id> --bg -- <notice>` wakes (W107, spike 011). Not one that ended its turn asking you
- * something, listed `blocked` with no process: Claude Code still holds it ("already running in the
- * background"), so a resume starts a copy (W269's live check); it gets its notices with its next prompt. Not an
+ * `claude --resume <id> --bg -- <notice>` wakes (W107, spike 011). Not one listed `blocked` with no process
+ * (the live check made one with a startup dialog): Claude Code still holds it ("already running in the
+ * background"), so a resume starts a copy, and its messaging can't reach it either ("no agent named … is
+ * reachable"); it gets its notices with its next prompt. A lead waiting on its own question keeps its process,
+ * so the relay types into it (W269's second live check). Not an
  * interactive session you ended, nor a job you or Claude Code stopped, or one that failed: those ended for a
  * reason a notice doesn't override.
  */
@@ -552,9 +554,9 @@ export class LeadNotices {
       // the lead's next prompt, or once the lead is free.
       if (isBusy(lead) || atPromptOrDialog(lead)) continue;
       const running = lead.alive && lead.pid !== undefined && !lead.finished && lead.ended !== true;
-      // A background lead with no process, which the relay can't reach: one Claude Code retired after hours
-      // idle (`done`) is resumed with the notice; one that ended its turn asking you something (`blocked`, no
-      // pid, W269's live check) can't be woken without starting a copy, so it keeps them for its next prompt.
+      // A background lead with no process, which neither the relay nor Claude Code's messaging can reach: one
+      // Claude Code retired after hours idle (`done`) is resumed with the notice; one listed `blocked` with no
+      // process can't be woken without starting a copy (W269's live check), so it keeps them for its next prompt.
       if (!running && (this.#options.resume === undefined || !resumableLead(lead))) continue;
       if (queue.retryAt !== undefined && now < queue.retryAt) continue;
       const last = queue.sent.at(-1);

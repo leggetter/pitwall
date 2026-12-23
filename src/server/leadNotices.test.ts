@@ -634,7 +634,7 @@ describe('LeadNotices: in time to act (W269)', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("never resumes a lead whose turn ended asking you something, listed `blocked` with no process (a resume starts a copy, W269's live check), and keeps the notice for its next prompt", async () => {
+  it("never resumes a lead listed `blocked` with no process (a resume starts a copy, W269's live check), and keeps the notice for its next prompt", async () => {
     const calls: unknown[] = [];
     const { store, notices, sent, look } = setup({ resume: () => (calls.push(1), resumed()) });
     store.mark(LEAD, true);
