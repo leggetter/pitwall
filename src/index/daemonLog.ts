@@ -10,11 +10,16 @@
 //   [2026-12-17T19:59:54.700Z] [bg] bg claimed-spare 820c408f (shell)   as a job's process starts, a resume too
 //
 // It's internal and undocumented, so everything that reads it lives here and fails soft: a file that's
-// missing, unreadable, not a regular file of this user's, or writable by group or others gives no lines,
-// and a line that doesn't match one of the three shapes exactly is skipped. Only the short id, the time and
+// missing, unreadable, not a regular file of this user's, or writable by others gives no lines, and a line that doesn't match one of the three shapes exactly is skipped. Only the short id, the time and
 // the word in brackets are taken; nothing else in the log is read into pitwall, and none of it is shown.
 // `claude stop` on a job whose process has already ended prints "stopped" and writes nothing, here or
 // anywhere else: that stop can't be seen.
+//
+// A group-writable log is read (W268's review): Claude Code makes it with the user's umask, and under umask
+// 002, common on Linux with a private group per user, every log would be group-writable, so refusing it
+// turned W268 off with no sign. The worst a writer could do is list a job `stopped` or keep it `done`, and
+// with a private group only this user's own code can write it, which could change any of pitwall's inputs.
+// A log others can write is still refused.
 //
 // The file is read on from where the last read stopped: the first read takes its last
 // DAEMON_LOG_FIRST_READ_BYTES, later reads only what was added, at most DAEMON_LOG_READ_MAX_BYTES, and a
@@ -84,7 +89,7 @@ export function createDaemonLogReader(options: DaemonLogOptions = {}): DaemonLog
       handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const stat = await handle.stat();
       const uid = process.getuid?.();
-      if (!stat.isFile() || (uid !== undefined && stat.uid !== uid) || (stat.mode & 0o022) !== 0) return;
+      if (!stat.isFile() || (uid !== undefined && stat.uid !== uid) || (stat.mode & 0o002) !== 0) return;
       const id = `${stat.dev}:${stat.ino}`;
       if (id !== identity || stat.size < offset) {
         // A new file, or one cut short: start again from its tail.

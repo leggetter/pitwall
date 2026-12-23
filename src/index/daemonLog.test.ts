@@ -97,4 +97,11 @@ describe('createDaemonLogReader (W268)', () => {
     expect((await createDaemonLogReader({ file: writable }).settles()).size).toBe(0);
     expect((await createDaemonLogReader({ file: dir }).settles()).size).toBe(0);
   });
+
+  it("reads a group-writable log, as umask 002 makes it (W268's review)", async () => {
+    const shared = path.join(dir, 'group.log');
+    await writeFile(shared, settled(T1, 'aaaa1111', 'killed'));
+    await chmod(shared, 0o664);
+    expect([...(await createDaemonLogReader({ file: shared }).settles()).keys()]).toEqual(['aaaa1111']);
+  });
 });
