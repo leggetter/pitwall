@@ -35,6 +35,18 @@ export class LeadResumes {
     while (this.#byLead.size > LEADS_MAX) this.#byLead.delete(this.#byLead.keys().next().value!);
   }
 
+  /**
+   * Forgets the resume recorded for `sessionId` at `atMs`: LeadNotices calls it when that resume was refused
+   * with nothing run ("too busy", or a certain refusal), so attempts that never reached the lead can't push out,
+   * past PER_LEAD_MAX, a record whose notice is still the lead's newest prompt (W269's second fresh re-review, Low).
+   */
+  forget(sessionId: string, atMs: number): void {
+    const list = this.#byLead.get(sessionId);
+    if (list === undefined) return;
+    const index = list.findIndex((resume) => resume.atMs === atMs);
+    if (index !== -1) list.splice(index, 1);
+    if (list.length === 0) this.#byLead.delete(sessionId);
+  }
 
   /** Whether a prompt at `atMs` in the lead's transcript falls in a resume's window, so it may be pitwall's. */
   inWindow(sessionId: string, atMs: number): boolean {

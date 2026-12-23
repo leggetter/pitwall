@@ -28,4 +28,17 @@ describe('LeadResumes (W269)', () => {
     expect(resumes.inWindow(LEAD, T0 + 30_000)).toBe(true);
     expect(resumes.matches(LEAD, 'first', iso(T0 + 30_000))).toBe(true);
   });
+
+  it("forgets a resume refused with nothing run, by its time, so refusals can't push out one still needed (W269's second fresh re-review, Low)", () => {
+    const resumes = new LeadResumes();
+    resumes.record(LEAD, 'ran', T0);
+    for (let i = 1; i <= 20; i++) {
+      resumes.record(LEAD, `refused ${i}`, T0 + i * 1000);
+      resumes.forget(LEAD, T0 + i * 1000);
+    }
+    expect(resumes.matches(LEAD, 'ran', iso(T0 + 500))).toBe(true);
+    resumes.forget(LEAD, T0);
+    expect(resumes.inWindow(LEAD, T0 + 500)).toBe(false);
+    resumes.forget(OTHER, T0);
+  });
 });

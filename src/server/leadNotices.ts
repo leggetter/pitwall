@@ -351,7 +351,7 @@ export interface LeadNoticesOptions {
    */
   resume?: Pick<ResumeRunner, 'resume'>;
   /** pitwall's record of the leads it resumed and with what (W269's review, L1), which the index's snooze and the recap read. */
-  resumes?: Pick<LeadResumes, 'record'>;
+  resumes?: Pick<LeadResumes, 'record' | 'forget'>;
   /** The name pitwall started a short id with a moment ago (RecentSpawns.nameOf()), if any. */
   spawnedName?: (shortId: string) => string | undefined;
   now?: () => number;
@@ -632,11 +632,14 @@ export class LeadNotices {
   #resume(leadId: string, lead: SessionSummary, items: QueuedNotice[], port: number, at: number): void {
     this.#sending = true;
     const text = noticeText(items.map((item) => noticeLine(item.worker, item.notice, port)));
+    const recordedAt = this.#now();
+    const ranNothing = () => this.#options.resumes?.forget(lead.sessionId, recordedAt);
     void (async () => {
       let status: LeadNoticeOutcome = 'resume-failed';
       try {
-        // pitwall's own record, before the prompt can reach the transcript (the review's L1).
-        this.#options.resumes?.record(lead.sessionId, text, this.#now());
+        // pitwall's own record, before the prompt can reach the transcript (the review's L1); forgotten below if
+        // the resume is refused with nothing run.
+        this.#options.resumes?.record(lead.sessionId, text, recordedAt);
         const outcome = await this.#options.resume!.resume(lead, text, undefined, { automatic: true });
         const result = outcome.result;
         const own = new Set([lead.shortId, lead.sessionId.slice(0, 8)]);
@@ -653,15 +656,18 @@ export class LeadNotices {
           if (!result.ok && result.copyRemoved === true) this.#keepForPrompt(leadId, items, at);
         } else if (outcome.retryAfterSeconds !== undefined) {
           status = 'busy';
+          ranNothing();
           this.#putBack(leadId, items, at, outcome.retryAfterSeconds);
-        } else if (outcome.uncertain === undefined) this.#keepForPrompt(leadId, items, at);
-        else {
+        } else if (outcome.uncertain === undefined) {
+          ranNothing();
+          this.#keepForPrompt(leadId, items, at);
+        } else {
           // It may have run, as a resume or a copy pitwall can't see: not this lead again in this run.
           this.#noResume.add(leadId);
           this.#noResume.add(lead.sessionId);
         }
       } catch {
-        // The runner never rejects; if it did, nothing is known to have run.
+        // The runner never rejects; if it did, nothing is known to have run, so the record stays, to be safe.
         this.#keepForPrompt(leadId, items, at);
       } finally {
         this.#sending = false;

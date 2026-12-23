@@ -56,7 +56,7 @@ function setup(
     retryAfter?: number;
     relayStatus?: RelayStatus;
     resume?: (lead: SessionSummary, prompt?: string, launch?: unknown, how?: { automatic?: boolean }) => Promise<ResumeOutcome>;
-    resumes?: { record: (id: string, text: string, atMs: number) => void };
+    resumes?: { record: (id: string, text: string, atMs: number) => void; forget: (id: string, atMs: number) => void };
     spawnedName?: (shortId: string) => string | undefined;
     lineage?: LeadStoreOptions['lineage'];
   } = {},
@@ -791,7 +791,7 @@ describe('LeadNotices: in time to act (W269)', () => {
   it('records each resume in pitwall\'s own record before it runs, for the index and the recap (the review\'s L1)', async () => {
     const recorded: { id: string; text: string }[] = [];
     let seenAtResume = 0;
-    const { store, look } = setup({ resume: () => ((seenAtResume = recorded.length), resumed()), resumes: { record: (id: string, text: string) => recorded.push({ id, text }) } });
+    const { store, look } = setup({ resume: () => ((seenAtResume = recorded.length), resumed()), resumes: { record: (id: string, text: string) => recorded.push({ id, text }), forget: () => {} } });
     store.mark(LEAD, true);
     store.link(W1, LEAD, 'started');
     await look(retired(), session(W1, { status: 'busy' }));
@@ -800,6 +800,27 @@ describe('LeadNotices: in time to act (W269)', () => {
     expect(seenAtResume).toBe(1);
     expect(recorded[0]!.id).toBe(LEAD);
     expect(recorded[0]!.text.startsWith(LEAD_NOTICE_LEAD_IN)).toBe(true);
+  });
+
+  it("forgets the record of a resume refused with nothing run, too busy or refused, and keeps one that ran or may have (W269's second fresh re-review, Low)", async () => {
+    const answers: ResumeOutcome[] = [
+      { status: 429, result: { ok: false, error: 'busy' }, retryAfterSeconds: 1 },
+      { status: 409, result: { ok: false, error: "It's running again." } },
+      { status: 200, result: { ok: true, shortId: 'aaaaaaaa' } },
+      { status: 504, result: { ok: false, error: 'timed out' }, uncertain: 'unknown' },
+    ];
+    for (const [i, answer] of answers.entries()) {
+      // pitwall's record, as LeadResumes keeps it: by lead and time.
+      const kept = new Set<string>();
+      const resumes = { record: (id: string, _text: string, atMs: number) => void kept.add(`${id}@${atMs}`), forget: (id: string, atMs: number) => void kept.delete(`${id}@${atMs}`) };
+      const { store, outcomes, look } = setup({ resume: () => Promise.resolve(answer), resumes });
+      store.mark(LEAD, true);
+      store.link(W1, LEAD, 'started');
+      await look(retired(), session(W1, { status: 'busy' }));
+      await look(retired(), finishedWorker(W1));
+      expect(outcomes.length, `answer ${i}`).toBeGreaterThan(0);
+      expect(kept.size, `answer ${i}`).toBe(i >= 2 ? 1 : 0);
+    }
   });
 
   it('turns all of it off with the setting or --no-lead-notices: no typing, no resume, nothing for the next prompt', async () => {
