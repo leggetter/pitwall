@@ -9,6 +9,7 @@
 // Parts refer to sessions by the names in NAMES, so a fixture can change without touching a part.
 
 import type {
+  PermissionPrompt,
   ApprovalProfile,
   ConversationEntry,
   ConversationPage,
@@ -1611,6 +1612,14 @@ export class World {
     if (!session) return;
     const { flagged: _old, ...rest } = session;
     this.#sessions.set(sessionId, flagged === undefined ? rest : { ...rest, flagged });
+  }
+
+  /** Until the next reset, the session shows these permission prompts (W263), or, with none, has been answered and works on. */
+  permissionPrompts(sessionId: string, prompts: PermissionPrompt[]): void {
+    const session = this.#sessions.get(sessionId);
+    if (!session) return;
+    const { permissionPrompts: _old, waitingFor: _waiting, needsYou: _needs, ...rest } = session;
+    this.#sessions.set(sessionId, prompts.length > 0 ? { ...session, permissionPrompts: prompts } : { ...rest, status: 'busy' });
   }
 
   /** What the index shows on a session's row after a relayed message: its latest exchange. */

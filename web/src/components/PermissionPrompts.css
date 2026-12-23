@@ -1,0 +1,59 @@
+/*
+ * A session's permission prompts (W263; docs/design-system.md, 4: Permission prompts): the supervisor's
+ * draft cards (supervisor.css), over the rows in Needs you and under the header in the Session view.
+ */
+.permission-prompts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pw-space-2);
+  padding: var(--pw-space-3) var(--pw-space-4);
+  border-bottom: 1px solid var(--pw-border);
+}
+
+.permission-prompts-title {
+  margin: 0;
+  color: var(--pw-text-muted);
+  font-size: var(--pw-text-s);
+  font-weight: var(--pw-weight-medium);
+  line-height: var(--pw-leading-s);
+}
+
+/* What would run, in the code font: up to eight lines a field, then it scrolls. */
+.permission-prompts .approval-text {
+  max-height: calc(8 * var(--pw-leading-m) + 2 * var(--pw-space-2));
+  font-family: var(--pw-font-mono);
+  font-size: var(--pw-text-s);
+}
+
+/*
+ * Every character in the order it goes: right-to-left letters would otherwise move the digits and
+ * punctuation beside them. The bidi controls themselves are drawn as their codes.
+ */
+.permission-prompts bdi {
+  direction: ltr;
+  unicode-bidi: isolate-override;
+}
+
+.permission-prompts .approval-label bdi {
+  font-family: var(--pw-font-mono);
+}
+
+/* In the Session view the tab under it keeps its room: at most half the window, then the cards scroll, their buttons in view. */
+.permission-prompts-scroll {
+  min-height: 0;
+  max-height: 50vh;
+  flex: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.permission-prompts-scroll .approval-actions {
+  position: sticky;
+  bottom: 0;
+}
+
+@media (max-height: 760px) {
+  .permission-prompts .approval-text {
+    max-height: calc(4 * var(--pw-leading-m) + 2 * var(--pw-space-2));
+  }
+}

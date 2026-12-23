@@ -122,6 +122,7 @@ const LEAD_ACTION_ICONS: Readonly<Record<LeadAction, IconName>> = { 'make-lead':
 import { MiddleEllipsis } from './MiddleEllipsis.js';
 import { MessageBox } from './MessageBox.js';
 import { SessionConfirm, useSessionActions } from './SessionActions.js';
+import { PermissionPrompts } from './PermissionPrompts.js';
 import { RecapStrip } from './RecapStrip.js';
 import { WORKTREE_PIN_HINT, worktreePinViewText } from '../worktreePin.js';
 import { asideText, finishedAskedHint, finishedRecapHint, SESSION_VIEW_ID, STALE_HINT, titleHint } from './SessionRow.js';
@@ -1409,6 +1410,9 @@ export function SessionView({
         {(canAct || (!background && listed)) && (
           <SessionConfirm actions={actions} session={session} ended={ended || !session.alive} onReturnFocus={returnFocusToMenu} />
         )}
+
+        {/* What it's asking to run, with Allow and Deny (W263), on every tab. */}
+        {listed && <PermissionPrompts items={(session.permissionPrompts ?? []).map((prompt) => ({ session, prompt }))} onEmpty={() => heading.current?.focus()} />}
 
         {/* Why it was started, where it is and what's next (W111), between the header and the tabs, on every tab. */}
         <RecapStrip session={session} health={recaps} listed={listed} hidden={hidden} {...(conversation.state.turnEnded === undefined ? {} : { turnEnded: conversation.state.turnEnded })} />

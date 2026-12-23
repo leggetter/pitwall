@@ -30,6 +30,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import type {
+  PermissionAnswerResult,
   ActionResult,
   CloneResult,
   AttachClientMessage,
@@ -182,6 +183,8 @@ export interface Records {
   recapFetches: Array<{ name: string; status: number }>;
   /** Each Make lead or Not a lead (W218, POST leadPath(id)), by the session's name, as W239's spin-off card sends it. */
   leadMarks: Array<{ name: string; on: unknown }>;
+  /** Each answer to a permission prompt (W263), by the session's name, with the prompt's id, the body and the status. */
+  permissionAnswers: Array<{ name: string; id: string; body: unknown; status: number }>;
   /** Each POST asking for a new recap (W111), by the session's name and its status: 200, 404, 409 or 429. */
   recapRefreshes: Array<{ name: string; status: number }>;
   /** Each Clone and start the server answered (W107): the repo the page sent, and the status it got. */
@@ -231,6 +234,7 @@ const emptyRecords = (): Records => ({
   refreshes: [],
   recapFetches: [],
   leadMarks: [],
+  permissionAnswers: [],
   recapRefreshes: [],
   clones: [],
   supervisorMessages: [],
@@ -580,6 +584,22 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     // Refresh a session's recap (W111): recapRefreshPath(id).
     const recapRefresh = /^\/api\/sessions\/([^/]+)\/recap\/refresh$/.exec(url.pathname);
     if (recapRefresh && method === 'POST') return refreshRecap(req, res, decodeURIComponent(recapRefresh[1]!));
+
+    // Allow or Deny on a permission prompt (W263): permissionAnswerPath(id, prompt). Answered, the prompt goes and the session works on.
+    const permission = /^\/api\/sessions\/([^/]+)\/permission-prompts\/([^/]+)$/.exec(url.pathname);
+    if (permission && method === 'POST') {
+      const session = world.session(decodeURIComponent(permission[1]!));
+      if (!session) return end(res, 404);
+      const id = decodeURIComponent(permission[2]!);
+      const body = await readJson(req);
+      const prompts = session.permissionPrompts ?? [];
+      const status = prompts.some((prompt) => prompt.id === id) ? 200 : 404;
+      records.permissionAnswers.push({ name: session.name, id, body, status });
+      if (status === 404) return json(res, 404, { ok: false, error: 'Made up: no longer waiting.' } satisfies PermissionAnswerResult);
+      world.permissionPrompts(session.sessionId, prompts.filter((prompt) => prompt.id !== id));
+      json(res, 200, { ok: true } satisfies PermissionAnswerResult);
+      return void broadcast();
+    }
 
     const match = /^\/api\/sessions\/([^/]+)\/(conversation\/spin-off|conversation|relay|flag|unflag|snooze|unsnooze|spin-off\/settle|spin-off|clear-and-continue|continued|stop|remove|resume|open|open-file|subagents|end|recap|worker|worker-started|lead|lead-brief|worker-brief)$/.exec(url.pathname);
     if (!match) return end(res, 404);
