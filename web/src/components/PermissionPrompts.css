@@ -24,15 +24,16 @@
 }
 
 /*
- * In the Session view: it gives up height before the tabs under it leave a short window. The conversation
- * under it takes only what's left, since its whole length would otherwise squeeze the cards to nothing.
+ * In the Session view: it gives up height before the tabs under it leave a short window. The conversation or
+ * the list under it takes only what's left, since its whole length would otherwise squeeze the cards to
+ * nothing. Not the terminal, which would get no height in a short window.
  */
 .permission-prompts-in-view {
   min-height: 0;
   flex: 0 1 auto;
 }
 
-.permission-prompts-in-view ~ .session-view-body[role='tabpanel'] {
+.permission-prompts-in-view ~ :is(.session-view-body, .session-view-subagents)[role='tabpanel'] {
   flex-basis: 0;
 }
 

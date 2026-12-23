@@ -8,7 +8,7 @@ import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { AttachContext, type AttachEnv } from '../attach.js';
 import { memoryNavigation } from '../selection.js';
 import { fakeSockets, group, NOW, session, snapshot } from '../test/fixtures.js';
-import { inputFields, MATCHES_NOTE, NOT_FOUND_NOTE, PERMISSION_GONE, permissionPromptsOf, severalNote, cardMoved } from '../permissionPrompts.js';
+import { inputFields, MATCHES_NOTE, NOT_FOUND_NOTE, PERMISSION_GONE, permissionPromptsOf, severalNote, cardsMoved } from '../permissionPrompts.js';
 import { AppShell } from './AppShell.js';
 import { ARM_MS } from './PermissionPrompts.js';
 import type { TerminalHandle } from './Terminal.js';
@@ -32,8 +32,32 @@ const asking = (prompts: PermissionPrompt[], extra: Partial<SessionSummary> = {}
   session({ sessionId: ID, name: 'export-work', cwd: `${ROOT}/demo-app`, status: 'waiting', waitingFor: 'permission prompt', needsYou: { reason: 'prompt' }, ...(prompts.length === 0 ? {} : { permissionPrompts: prompts }), ...extra });
 const snap = (each: SessionSummary) => snapshot([group({ key: `${ROOT}/demo-app`, label: 'demo-app', root: ROOT, sessions: [each] })], { roots: [ROOT] });
 
-beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setTimeout', 'clearTimeout'] }));
-afterEach(() => vi.useRealTimers());
+/** The headings the page watches, and how to say how much of one is on the screen; each starts at `inSight`. */
+const watching = new Map<Element, (ratio: number) => void>();
+let inSight = 1;
+class Observer {
+  #on: Element[] = [];
+  constructor(readonly tell: (entries: { intersectionRatio: number }[]) => void) {}
+  observe(el: Element) {
+    this.#on.push(el);
+    watching.set(el, (ratio) => this.tell([{ intersectionRatio: ratio }]));
+    this.tell([{ intersectionRatio: inSight }]);
+  }
+  unobserve() {}
+  disconnect() {
+    for (const el of this.#on) watching.delete(el);
+  }
+}
+
+beforeEach(() => {
+  inSight = 1;
+  vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('IntersectionObserver', Observer);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -153,17 +177,37 @@ describe('the Session view', () => {
   });
 });
 
-describe('cardMoved()', () => {
-  const [above, cut, below] = [{ heading: -400, bottom: -10 }, { heading: -300, bottom: 40 }, { heading: 60, bottom: 400 }];
-  it.each([
-    ['the next, when the one before it goes', [cut, below], 0, false, 0],
-    ['the one before, pulled down when the last goes', [above, cut], 2, true, 1],
-    ['the one before, pulled down when a short one stays after it', [cut, below], 1, true, 0],
-    ['none, when one below the card being read goes', [cut, below], 1, false, undefined],
-    ['none, when the top edge cuts no card', [above, below], 0, true, undefined],
-    ['none, when no card went', [cut, below], -1, true, undefined],
-  ] as const)('shows %s', (_name, places, gone, atEnd, shown) => {
-    expect(cardMoved(places, gone, atEnd)).toBe(shown);
+describe('when the cards move', () => {
+  it('a card that stays takes no answer until its heading is on the screen again, and a click goes to the heading', async () => {
+    inSight = 0;
+    const see = (i: number, ratio = 1) => watching.get(cards()[i]!.querySelector('h4')!)!(ratio);
+    const { posts, update } = show(asking([prompt('p1'), prompt('p2')]));
+    see(0);
+    see(1);
+    // One that comes after the rest moves none.
+    update(asking([prompt('p1'), prompt('p2'), prompt('p3')]));
+    await pass(ARM_MS);
+    // The third goes: the first and second could now be anywhere.
+    update(asking([prompt('p1'), prompt('p2')]));
+    await pass(ARM_MS);
+    for (const name of ['Allow', 'Deny']) {
+      fireEvent.click(button(cards()[0]!, name));
+      await pass(0);
+      expect(document.activeElement).toBe(cards()[0]!.querySelector('h4'));
+    }
+    see(0, 0.1);
+    fireEvent.click(button(cards()[0]!, 'Allow'));
+    await pass(0);
+    expect(posts).toEqual([]);
+    see(0);
+    fireEvent.click(button(cards()[0]!, 'Allow'));
+    await pass(0);
+    expect(posts).toEqual([{ url: permissionAnswerPath(ID, 'p1'), body: { behavior: 'allow' } }]);
+  });
+
+  it('cardsMoved(): one that goes or comes before another moves it; one after the rest doesn’t', () => {
+    expect([cardsMoved(['a', 'b'], ['a', 'b', 'c']), cardsMoved([], ['a']), cardsMoved(['a'], ['a'])]).toEqual([false, false, false]);
+    expect([cardsMoved(['a', 'b'], ['b']), cardsMoved(['a', 'b'], ['a']), cardsMoved(['b'], ['a', 'b']), cardsMoved(['a'], [])]).toEqual([true, true, true, true]);
   });
 });
 

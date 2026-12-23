@@ -8,8 +8,10 @@
 // - It says whether the session's transcript has the same call, and when the session has several prompts.
 // - Allow and Deny are off for ARM_MS each time the cards change, so a click meant for a card that has just
 //   gone can't land on the one that took its place.
+// - And when a card goes, the others take no answer until you've seen their heading again: a click before that
+//   goes to the heading.
 // - After a click the card stays busy until the snapshot drops it, or STUCK_MS passes.
-// - Focus in a card that goes moves to the next card's heading, else to the caller's onEmpty.
+// - Focus in a card that goes moves to the next card's heading, or the last's, else to the caller's onEmpty.
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PermissionAnswer } from '../../../src/shared/protocol.js';
 import { visibleParts, visibleString } from '../../../src/shared/hiddenText.js';
@@ -17,7 +19,7 @@ import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import {
   answerPermission,
-  cardMoved,
+  cardsMoved,
   inputFields,
   inputLengthNote,
   MATCHES_NOTE,
@@ -42,6 +44,8 @@ import './PermissionPrompts.css';
 
 /** How long Allow and Deny stay off after the cards change. */
 export const ARM_MS = 500;
+/** How much of a card's heading counts as seen. */
+const HEADING_SEEN = 0.5;
 
 export interface PermissionPromptsProps {
   items: readonly ListedPermissionPrompt[];
@@ -63,25 +67,24 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
     return () => clearTimeout(timer);
   }, [layout]);
 
-  // When a card goes, another can move into its place, its buttons where the last one's were: bring its heading
-  // into view, so it doesn't read as the card that went (the second and third reviews).
-  const order = useRef<string[]>([]);
-  useLayoutEffect(() => {
-    const now = ids === '' ? [] : ids.split(' ');
-    const gone = order.current.findIndex((id) => !now.includes(id));
-    order.current = now;
-    if (gone >= 0 && root.current) showMoved(root.current, gone);
-  }, [ids]);
+  // How many times the cards have moved: after each, a card takes an answer only once you've seen its heading.
+  const [order, setOrder] = useState({ ids, moves: 0 });
+  if (order.ids !== ids) setOrder({ ids, moves: order.moves + (cardsMoved(split(order.ids), split(ids)) ? 1 : 0) });
 
   // The card focus was last in, until focus goes somewhere else.
   const focused = useRef<string | undefined>(undefined);
+  const last = useRef<string[]>([]);
   useLayoutEffect(() => {
+    const now = split(ids);
+    const gone = last.current.indexOf(focused.current ?? '');
+    last.current = now;
     const left = focused.current;
-    if (left === undefined || ids.split(' ').includes(left)) return;
+    if (left === undefined || now.includes(left)) return;
     focused.current = undefined;
     const active = document.activeElement;
     if (active !== null && active !== document.body && active.isConnected) return;
-    const heading = root.current?.querySelector<HTMLElement>('[data-permission-prompt] h4');
+    const headings = root.current?.querySelectorAll<HTMLElement>('[data-permission-prompt] h4') ?? [];
+    const heading = headings[Math.min(Math.max(gone, 0), headings.length - 1)];
     if (heading) heading.focus();
     else onEmpty?.();
   }, [ids, onEmpty]);
@@ -98,7 +101,7 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
       }}
     >
       {items.map((item) => (
-        <PermissionCard key={item.prompt.id} item={item} armed={armedFor === layout} onOpen={onOpen} />
+        <PermissionCard key={item.prompt.id} item={item} armed={armedFor === layout} moves={order.moves} onOpen={onOpen} />
       ))}
     </ul>
   );
@@ -118,28 +121,28 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
   );
 }
 
-/** Scrolls to the heading of the card that moved under the box's top edge when the one at `gone` went. */
-function showMoved(section: HTMLElement, gone: number): void {
-  const cards = [...section.querySelectorAll<HTMLElement>('[data-permission-prompt]')];
-  let top = 0;
-  let atEnd = false;
-  for (let box = cards[0]?.parentElement; box; box = box.parentElement) {
-    if (getComputedStyle(box).overflowY === 'visible') continue;
-    top = Math.max(top, box.getBoundingClientRect().top);
-    if (box.scrollTop > 0 && box.scrollTop + box.clientHeight >= box.scrollHeight - 1) atEnd = true;
-  }
-  const headings = cards.map((card) => card.querySelector('h4')!);
-  const places = cards.map((card, i) => ({ heading: headings[i]!.getBoundingClientRect().top - top, bottom: card.getBoundingClientRect().bottom - top }));
-  const moved = cardMoved(places, gone, atEnd);
-  if (moved !== undefined) headings[moved]!.scrollIntoView({ block: 'nearest' });
-}
+/** The ids in a list of them. */
+const split = (ids: string): string[] => (ids === '' ? [] : ids.split(' '));
 
-function PermissionCard({ item, armed, onOpen }: { item: ListedPermissionPrompt; armed: boolean; onOpen: PermissionPromptsProps['onOpen'] }) {
+function PermissionCard({ item, armed, moves, onOpen }: { item: ListedPermissionPrompt; armed: boolean; moves: number; onOpen: PermissionPromptsProps['onOpen'] }) {
   const api = useContext(ApiContext);
   const headingId = useId();
   const { session, prompt } = item;
   const [answer, setAnswer] = useState<PermissionAnswer['behavior']>();
   const [error, setError] = useState<string>();
+  // Whether its heading has been on the screen since the cards last moved. Whatever a browser does with the scroll
+  // when a card goes, another's Allow can land under the pointer; until you've seen whose it is, it answers nothing.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const seen = useRef(false);
+  useLayoutEffect(() => {
+    seen.current = false;
+    if (heading.current === null) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.intersectionRatio >= HEADING_SEEN)) seen.current = true;
+    }, { threshold: HEADING_SEEN });
+    observer.observe(heading.current);
+    return () => observer.disconnect();
+  }, [moves]);
   const requests = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
     const controller = new AbortController();
@@ -159,6 +162,8 @@ function PermissionCard({ item, armed, onOpen }: { item: ListedPermissionPrompt;
   const send = async (behavior: PermissionAnswer['behavior']) => {
     const signal = requests.current?.signal;
     if (!api || !armed || answer !== undefined) return;
+    // To its heading instead, focused, so it's plain which card this is.
+    if (!seen.current) return heading.current?.focus();
     setAnswer(behavior);
     setError(undefined);
     const outcome = await answerPermission(api, session.sessionId, prompt.id, behavior, signal);
@@ -173,7 +178,7 @@ function PermissionCard({ item, armed, onOpen }: { item: ListedPermissionPrompt;
   const off = !armed || !api || answer !== undefined;
   return (
     <li className="approval-card" data-permission-prompt={prompt.id} aria-labelledby={headingId} aria-busy={answer !== undefined || undefined}>
-      <h4 className="approval-title" id={headingId} tabIndex={-1}>
+      <h4 ref={heading} className="approval-title" id={headingId} tabIndex={-1}>
         <bdi>{permissionTitle(prompt.toolName, onOpen === undefined ? undefined : plainText(session.name))}</bdi>
       </h4>
       <p className="approval-meta">
