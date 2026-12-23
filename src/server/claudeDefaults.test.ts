@@ -81,9 +81,10 @@ describe("a model pitwall doesn't recognise (W122's review)", () => {
 
 describe('aliases and models', () => {
   it('resolves an alias on the Anthropic API, as ANTHROPIC_DEFAULT_<ALIAS>_MODEL pins it, and not on another provider', () => {
-    expect(canonicalModel('opus', sources([]))).toBe('claude-opus-5-5');
-    expect(canonicalModel('opus[1m]', sources([]))).toBe('claude-opus-5-5');
-    expect(canonicalModel('fable', sources([]))).toBe('claude-fable-5-1');
+    expect(canonicalModel('opus', sources([]))).toBe('claude-opus-5-6');
+    expect(canonicalModel('opus[1m]', sources([]))).toBe('claude-opus-5-6');
+    expect(canonicalModel('sonnet', sources([]))).toBe('claude-sonnet-5-6');
+    expect(canonicalModel('fable', sources([]))).toBe('claude-fable-5-2');
     expect(canonicalModel('haiku', sources([], { ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5-20251001' }))).toBe('claude-haiku-4-5');
     expect(canonicalModel('sonnet', sources([], { CLAUDE_CODE_USE_BEDROCK: '1' }))).toBeUndefined();
     expect(canonicalModel('best', sources([]))).toBeUndefined();
@@ -91,7 +92,10 @@ describe('aliases and models', () => {
   });
 
   it("knows each model's own effort as documented", () => {
+    expect(modelEffort('claude-opus-5-6')).toEqual({ value: 'medium' });
     expect(modelEffort('claude-opus-5-5')).toEqual({ value: 'medium' });
+    expect(modelEffort('claude-sonnet-5-6')).toEqual({ value: 'medium' });
+    expect(modelEffort('claude-fable-5-2')).toEqual({ value: 'medium' });
     expect(modelEffort('claude-haiku-5-5')).toEqual({ value: 'medium' });
     expect(modelEffort('claude-fable-5-1')).toEqual({ value: 'high' });
     expect(modelEffort('claude-opus-4-7')).toEqual({ value: 'xhigh' });
@@ -104,7 +108,7 @@ describe('aliases and models', () => {
 
 describe('the effort, with no --effort', () => {
   it('takes CLAUDE_CODE_EFFORT_LEVEL first, `auto` or `unset` for none sent', () => {
-    const files = [user({ modelSettings: { 'claude-opus-5-5': { effortLevel: 'low' } } })];
+    const files = [user({ modelSettings: { 'claude-opus-5-6': { effortLevel: 'low' } } })];
     expect(resolveEffort('opus', sources(files, { CLAUDE_CODE_EFFORT_LEVEL: 'high' }))).toEqual({ value: 'high', source: { kind: 'variable', name: 'CLAUDE_CODE_EFFORT_LEVEL' } });
     expect(resolveEffort('opus', sources(files, { CLAUDE_CODE_EFFORT_LEVEL: 'unset' }))).toEqual({ value: 'auto', source: { kind: 'variable', name: 'CLAUDE_CODE_EFFORT_LEVEL' } });
     // A kind that drops it from its environment still gets it from a file's env.
@@ -113,22 +117,23 @@ describe('the effort, with no --effort', () => {
   });
 
   it("takes the highest file with a level for the model, the model's entry over the file's own within one", () => {
-    const files = [project({ effortLevel: 'high', modelSettings: { opus: { effortLevel: 'xhigh' } } }), user({ modelSettings: { 'claude-sonnet-5-5': { effortLevel: 'low' } } })];
-    expect(resolveEffort('claude-opus-5-5', sources(files))).toEqual({ value: 'xhigh', source: { kind: 'setting', key: 'modelSettings', scope: 'project' } });
+    const files = [project({ effortLevel: 'high', modelSettings: { opus: { effortLevel: 'xhigh' } } }), user({ modelSettings: { 'claude-sonnet-5-6': { effortLevel: 'low' } } })];
+    expect(resolveEffort('claude-opus-5-6', sources(files))).toEqual({ value: 'xhigh', source: { kind: 'setting', key: 'modelSettings', scope: 'project' } });
     // The project's top-level level applies to every model, so it beats the user file's saved Sonnet level.
     expect(resolveEffort('sonnet', sources(files))).toEqual({ value: 'high', source: { kind: 'setting', key: 'effortLevel', scope: 'project' } });
     // `max` isn't a level either key accepts.
     expect(resolveEffort('sonnet', sources([user({ modelSettings: { sonnet: { effortLevel: 'max' } } })]))).toEqual({ value: 'medium', source: { kind: 'model' } });
   });
 
-  it("ignores a user file's top-level effortLevel from Opus 5.5 on, applies it to Opus 5 and Fable 5.1, and says it may not apply where the docs don't say", () => {
+  it("ignores a user file's top-level effortLevel from Opus, Sonnet and Haiku 5.5 and Fable 5.2 on, applies it to Opus 5 and Fable 5.1, and says it may not apply where the docs don't say", () => {
     const files = [user({ effortLevel: 'xhigh' })];
-    expect(resolveEffort('opus', sources(files))).toEqual({ value: 'medium', source: { kind: 'model' } });
-    expect(resolveEffort('claude-opus-5', sources(files))).toEqual({ value: 'xhigh', source: { kind: 'setting', key: 'effortLevel', scope: 'user' } });
-    expect(resolveEffort('fable', sources(files))).toEqual({ value: 'xhigh', source: { kind: 'setting', key: 'effortLevel', scope: 'user' } });
-    for (const model of ['sonnet', 'haiku', 'claude-sonnet-4-6']) {
-      expect(resolveEffort(model, sources(files)), model).toEqual({ value: 'xhigh', source: { kind: 'setting', key: 'effortLevel', scope: 'user' }, note: 'may-not-apply' });
+    for (const model of ['opus', 'claude-opus-5-5', 'sonnet', 'claude-sonnet-5-5', 'haiku', 'fable']) {
+      expect(resolveEffort(model, sources(files)), model).toEqual({ value: 'medium', source: { kind: 'model' } });
     }
+    for (const model of ['claude-opus-5', 'claude-fable-5-1']) {
+      expect(resolveEffort(model, sources(files)), model).toEqual({ value: 'xhigh', source: { kind: 'setting', key: 'effortLevel', scope: 'user' } });
+    }
+    expect(resolveEffort('claude-sonnet-4-6', sources(files))).toEqual({ value: 'xhigh', source: { kind: 'setting', key: 'effortLevel', scope: 'user' }, note: 'may-not-apply' });
   });
 
   it('caps it at the lowest maxEffortLevel, a model\'s own cap replacing its file\'s', () => {
