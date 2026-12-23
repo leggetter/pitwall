@@ -1336,8 +1336,8 @@ export function SessionView({
               </Tooltip>
             )}
           </div>
-          {waiting && (
-            // Where to answer, under the status badge that says it's waiting (W47). Read once, in place.
+          {waiting && session.permissionPrompts === undefined && (
+            // Where to answer, unless its card here does it (W263): under the status badge that says it's waiting (W47). Read once, in place.
             <p className="session-view-waiting-note">{waiting}</p>
           )}
           {/* Over the hand-off limit (W246), what to do about it (W133). Read once, in place, as the notes below are. */}

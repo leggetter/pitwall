@@ -58,6 +58,15 @@ export const NO_INPUT = 'It has no input.';
 export const SUBAGENT_NOTE = 'One of its sub-agents asks.';
 export const PERMISSION_NOTE = 'Allow lets this one call run, as shown. The session shows the same prompt in its terminal: the first answer counts.';
 
+/** Whether the session's transcript has the call too: often Claude Code writes it there only once it's answered (W263). */
+export const MATCHES_NOTE = "Matches the session's transcript.";
+export const NOT_FOUND_NOTE = "pitwall couldn't find this call in the session's transcript, so it only has the session's hook to go by. Claude Code often writes a call there after you answer.";
+
+/** On each card of a session with more than one: parallel calls and sub-agents do this, and so would a made-up request. */
+export function severalNote(count: number): string {
+  return `${count} prompts name this session at once. Each answer goes only to its own card's call, so check the input of each.`;
+}
+
 /** The card's heading: with the session's name in Needs you, without it in the session's own view. */
 export function permissionTitle(toolName: string, sessionName?: string): string {
   return sessionName === undefined ? `Allow ${toolName}?` : `${sessionName} asks to use ${toolName}`;

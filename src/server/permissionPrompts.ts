@@ -19,11 +19,15 @@
 //
 // - The id is the server's own, random, for one held connection. A click answers that connection alone, so
 //   no other hook's request, earlier or later, can get it, and an id is dropped before its answer is sent.
-// - A prompt shows only when the named session's own transcript (or its sub-agent's) has a call with that
-//   tool and exactly that input, and no result yet. Claude Code gives the hook no tool_use_id, so the
-//   transcript's own is the one the prompt is held to; one call is never held to two prompts.
-// - And only while Claude Code lists the session as waiting. A `claude -p` run is never listed so: with
-//   nobody to ask, Claude Code denies its call once the hook ends, which it does within WAITING_GRACE_MS.
+// - A prompt shows only while Claude Code itself lists the named session as waiting on a permission prompt.
+//   A `claude -p` run is never listed so: with nobody to ask, Claude Code denies its call once the hook ends,
+//   which it does within WAITING_GRACE_MS.
+// - The prompt says whether the session's own transcript (or its sub-agent's) has a call with that tool and
+//   exactly that input, and no result yet. It can't be a condition: Claude Code writes the call within about
+//   0.1 s or not until the prompt is answered, 17 times in 27 (2.1.357). It gives the hook no tool_use_id, so
+//   the transcript's own is the one a prompt is held to, and one call is never held to two prompts.
+// - So a program with the hook token can put up a card of its own while a session waits. An Allow on it goes
+//   to that program's connection only, with a proof for its nonce only: the real hook takes neither.
 //
 // When it goes, unanswered: the call has a result, the session no longer waits (two listings running, since
 // one can fall between two prompts), it left the list or ended, the hook's connection closed, HOLD_MS
@@ -35,7 +39,7 @@ import { createHmac } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { isSafeAgentId, type Indexer, type RecentCalls } from '../index/index.js';
+import { isSafeAgentId, type Indexer, type RecentCall, type RecentCalls } from '../index/index.js';
 import {
   HOOK_PERMISSION_PATH,
   PERMISSION_INPUT_MAX_BYTES,
@@ -63,9 +67,12 @@ export const PERMISSION_TOTAL_MAX = 32;
 /** The deepest input held: a deeper one would overflow the stack of whatever serialises the snapshot. */
 export const PERMISSION_INPUT_DEPTH_MAX = 64;
 
-/** How long the call may take to reach the transcript, and how often it's looked for: 0.1 to 1 s in W263's check. */
-export const VERIFY_MS = 5_000;
+/** How long a prompt waits for its call to reach the transcript before it shows without it, and how often it's looked for. */
+export const VERIFY_MS = 1_000;
 export const VERIFY_STEP_MS = 250;
+
+/** What Claude Code lists a session as waiting for while it shows a permission prompt; a question or a plan is `input needed`. */
+export const PERMISSION_WAIT = 'permission prompt';
 
 /** How long Claude Code may take to list the session as waiting, before the prompt is let go. */
 export const WAITING_GRACE_MS = 10_000;
@@ -122,13 +129,16 @@ export function sameJson(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
 }
 
+/** Whether `call` is what `ask` asks to run: that tool, with exactly that input. */
+const isCallOf = (call: RecentCall, ask: Pick<PermissionAsk, 'toolName' | 'input'>) => call.name === ask.toolName && sameJson(call.input, ask.input);
+
 /**
  * The pending call the request is for: this tool, this input, no result, not already held to another
  * prompt. Of the newest message that has one, its first: parallel calls prompt in order, and an older
  * message's call with no result was left behind by a turn that was cut off.
  */
 export function pendingCall(recent: RecentCalls, ask: Pick<PermissionAsk, 'toolName' | 'input'>, taken: ReadonlySet<string>): string | undefined {
-  const matches = recent.calls.filter((call) => call.name === ask.toolName && !recent.answered.has(call.id) && sameJson(call.input, ask.input));
+  const matches = recent.calls.filter((call) => !recent.answered.has(call.id) && isCallOf(call, ask));
   const newest = matches.at(-1);
   return matches.find((call) => call.messageId === newest?.messageId && !taken.has(call.id))?.id;
 }
@@ -144,11 +154,15 @@ interface Held {
   at: number;
   /** The call in the transcript it's held to, once found. */
   callId?: string;
-  /** Claude Code has listed the session as waiting since it came. */
+  /** The same calls that had a result already when the transcript was first read: an earlier turn's, not this one. */
+  before?: ReadonlySet<string>;
+  /** It has been looked for in the transcript for long enough to show without it. */
+  looked: boolean;
+  /** Claude Code has listed the session as waiting on a permission prompt since it came. */
   waited: boolean;
   /** The last listing had it no longer waiting. */
   missed: boolean;
-  checking: boolean;
+  reading: boolean;
   timers: Set<ReturnType<typeof setTimeout>>;
   settle: (behavior: PermissionAnswer['behavior'] | undefined) => void;
 }
@@ -192,7 +206,7 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
     version += 1;
     for (const listener of [...listeners]) listener();
   };
-  const shown = (each: Held) => each.callId !== undefined && each.waited;
+  const shown = (each: Held) => (each.callId !== undefined || each.looked) && each.waited;
   const after = (each: Held, ms: number, run: () => void) => {
     const timer = setTimeout(() => {
       each.timers.delete(timer);
@@ -209,34 +223,43 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
     }
   };
 
-  /** Looks for its call in the transcript until it's there, or until `verifyMs` after it came: then it goes. */
-  const verify = async (each: Held): Promise<void> => {
+  /**
+   * Looks for its call in the transcript, and lets it go once that call has a result: it was answered in the
+   * terminal, or its turn was interrupted. A call written only then, with its result, counts too.
+   */
+  const read = async (each: Held, afresh = false): Promise<void> => {
+    if (each.reading && !afresh) return;
+    each.reading = true;
     const recent = await recentCalls(each);
-    if (held.get(each.id) !== each) return;
-    const taken = new Set([...held.values()].flatMap((other) => (other.callId === undefined ? [] : [other.callId])));
-    const callId = recent === undefined ? undefined : pendingCall(recent, each.ask, taken);
-    if (callId !== undefined) {
-      each.callId = callId;
-      if (shown(each)) changed();
+    each.reading = false;
+    if (held.get(each.id) !== each || recent === undefined) return;
+    if (each.callId !== undefined) {
+      if (recent.answered.has(each.callId)) each.settle(undefined);
       return;
     }
-    if (now() - each.at >= verifyMs) return each.settle(undefined);
-    after(each, stepMs, () => void verify(each));
+    const answered = recent.calls.filter((call) => recent.answered.has(call.id) && isCallOf(call, each.ask)).map((call) => call.id);
+    each.before ??= new Set(answered);
+    if (answered.some((id) => each.before?.has(id) !== true)) return each.settle(undefined);
+    const taken = new Set([...held.values()].flatMap((other) => (other.callId === undefined ? [] : [other.callId])));
+    const callId = pendingCall(recent, each.ask, taken);
+    if (callId === undefined) return;
+    each.callId = callId;
+    if (shown(each)) changed();
   };
 
-  /** Lets it go once its call has a result: it was answered in the terminal, or its turn was interrupted. */
-  const recheck = async (each: Held): Promise<void> => {
-    if (each.callId === undefined || each.checking) return;
-    each.checking = true;
-    const recent = await recentCalls(each);
-    each.checking = false;
-    if (held.get(each.id) === each && recent?.answered.has(each.callId) === true) each.settle(undefined);
+  /** Looks for its call until it's there, or until `verifyMs` after it came: then it shows without it. */
+  const verify = async (each: Held): Promise<void> => {
+    await read(each);
+    if (held.get(each.id) !== each || each.callId !== undefined) return;
+    if (now() - each.at < verifyMs) return after(each, stepMs, () => void verify(each));
+    each.looked = true;
+    if (shown(each)) changed();
   };
 
   /** What a listing says of it: waiting, or no longer, or not there. */
   const look = (each: Held, row: SessionSummary | undefined): void => {
     if (row === undefined || row.finished || row.ended === true) return each.settle(undefined);
-    if (row.status === 'waiting') {
+    if (row.status === 'waiting' && row.waitingFor === PERMISSION_WAIT) {
       each.missed = false;
       if (!each.waited) {
         each.waited = true;
@@ -248,12 +271,21 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
       each.missed = true;
       indexer.pollSoon();
     }
-    void recheck(each);
+    void read(each);
   };
 
-  const off = indexer.subscribe((snapshot) => {
-    for (const each of [...held.values()]) look(each, findSession(snapshot, each.ask.sessionId));
-  });
+  /** Follows the listings only while a prompt is held. */
+  let off: (() => void) | undefined;
+  const follow = () => {
+    off ??= indexer.subscribe((snapshot) => {
+      for (const each of [...held.values()]) look(each, findSession(snapshot, each.ask.sessionId));
+    });
+  };
+  const unfollow = () => {
+    if (held.size > 0) return;
+    off?.();
+    off = undefined;
+  };
 
   return {
     hold(ask) {
@@ -267,17 +299,20 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
         at: now(),
         waited: false,
         missed: false,
-        checking: false,
+        looked: false,
+        reading: false,
         timers: new Set(),
         settle: (behavior) => {
           // Dropped first, so it can end only once, one way.
           if (!held.delete(each.id)) return;
+          unfollow();
           for (const timer of each.timers) clearTimeout(timer);
           resolve(behavior);
           if (shown(each)) changed();
         },
       };
       held.set(each.id, each);
+      follow();
       after(each, options.holdMs ?? HOLD_MS, () => each.settle(undefined));
       after(each, graceMs, () => {
         if (!each.waited) each.settle(undefined);
@@ -294,16 +329,10 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
     },
     async answer(sessionId, id, behavior) {
       const each = held.get(id);
-      if (each === undefined || each.ask.sessionId !== sessionId || each.callId === undefined || !shown(each)) return 'gone';
+      if (each === undefined || each.ask.sessionId !== sessionId || !shown(each)) return 'gone';
       // A fresh look, so a prompt you have just answered in the terminal doesn't read as answered here.
-      const recent = await recentCalls(each);
+      await read(each, true);
       if (held.get(id) !== each) return 'gone';
-      if (recent?.answered.has(each.callId) === true) {
-        each.settle(undefined);
-        return 'gone';
-      }
-      // Never an allow for a call pitwall can't see pending any more.
-      if (recent === undefined && behavior === 'allow') return 'gone';
       each.settle(behavior);
       indexer.pollSoon();
       return 'answered';
@@ -313,7 +342,7 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
       for (const each of held.values()) {
         if (!shown(each)) continue;
         const { sessionId, toolName, input, agentId } = each.ask;
-        const prompt: PermissionPrompt = { id: each.id, at: new Date(each.at).toISOString(), toolName, input, ...(agentId === undefined ? {} : { subagent: true }) };
+        const prompt: PermissionPrompt = { id: each.id, at: new Date(each.at).toISOString(), toolName, input, inTranscript: each.callId !== undefined, ...(agentId === undefined ? {} : { subagent: true }) };
         bySession.set(sessionId, [...(bySession.get(sessionId) ?? []), prompt]);
       }
       if (bySession.size === 0) return snapshot;
@@ -330,7 +359,6 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
     },
     close() {
       closed = true;
-      off();
       for (const each of [...held.values()]) each.settle(undefined);
     },
   };

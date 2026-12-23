@@ -18,6 +18,11 @@
   line-height: var(--pw-leading-s);
 }
 
+/* Read before the input: its call isn't in the transcript, or another prompt names the session too. */
+.permission-prompt-warning {
+  color: var(--pw-text);
+}
+
 /* What would run, in the code font: up to eight lines a field, then it scrolls. */
 .permission-prompts .approval-text {
   max-height: calc(8 * var(--pw-leading-m) + 2 * var(--pw-space-2));

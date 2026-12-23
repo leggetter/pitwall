@@ -3929,10 +3929,12 @@ export interface PermissionPrompt {
   id: string;
   /** When the hook asked, ISO 8601. */
   at: string;
-  /** The tool's name, as the transcript has it. */
+  /** The tool's name. */
   toolName: string;
   /** The tool's whole input, untrusted: exactly what Allow allows. */
   input: Record<string, unknown>;
+  /** The session's transcript has this call, with this tool and exactly this input, and no result yet. */
+  inTranscript: boolean;
   /** A sub-agent of the session asks, not the session itself. */
   subagent?: true;
 }

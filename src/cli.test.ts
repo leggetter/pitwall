@@ -1164,17 +1164,19 @@ describe('pitwall (the process)', () => {
       const { child, result, url } = await start(['--no-open'], { PITWALL_NO_OPEN: '0', PITWALL_HOME: home });
       expect((await readdir(home)).sort()).toEqual(['hook-token.json', 'server.json']);
       // The hook token: this run's URL and a token of its own, 0600, in no other file and never printed.
-      const hook = JSON.parse(await readFile(join(home, 'hook-token.json'), 'utf8')) as { v: number; url: string; token: string };
-      expect(hook).toEqual({ v: 1, url, token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+      const hook = JSON.parse(await readFile(join(home, 'hook-token.json'), 'utf8')) as { v: number; url: string; token: string; answerKey: string };
+      // And the key that proves an answer to a permission prompt is pitwall's (W263), another secret.
+      expect(hook).toEqual({ v: 1, url, token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), answerKey: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+      expect(hook.answerKey).not.toBe(hook.token);
       if (process.platform !== 'win32') expect(statSync(join(home, 'hook-token.json')).mode & 0o777).toBe(0o600);
-      expect(await readFile(join(home, 'server.json'), 'utf8')).not.toContain(hook.token);
+      for (const secret of [hook.token, hook.answerKey]) expect(await readFile(join(home, 'server.json'), 'utf8')).not.toContain(secret);
       const body = JSON.parse(await readFile(join(home, 'server.json'), 'utf8')) as unknown;
       expect(body).toEqual({ v: 1, url, pid: child.pid, contextLimits: { handoff: 200_000, subagents: 200_000 } });
       if (process.platform !== 'win32') expect(statSync(join(home, 'server.json')).mode & 0o777).toBe(0o600);
       child.kill('SIGTERM');
       const done = await result;
       expect(done.code).toBe(0);
-      expect(JSON.stringify(done)).not.toContain(hook.token);
+      for (const secret of [hook.token, hook.answerKey]) expect(JSON.stringify(done)).not.toContain(secret);
       expect(await readdir(home)).toEqual([]);
     }, 30_000);
 

@@ -251,15 +251,16 @@ describe('nothing but a click with the apiKey can allow', () => {
   });
 
   it('not the hook route, whatever its body claims', async () => {
-    const { server, shown } = await start();
+    const { server, shown } = await start(undefined, { holdMs: 1500 });
     let ended = 0;
     void hold(server.port).then(() => (ended += 1), () => {});
     const [prompt] = await shown();
-    // The id, an answer, and a second request for the same call, which gets no card: the call is taken.
-    const forged = await hold(server.port, ask({ id: prompt!.id, promptId: prompt!.id, behavior: 'allow', decision: { behavior: 'allow' } }));
-    expect(forged).toEqual({ status: 204, body: '' });
+    // The id, an answer, and a second request for the same call, which only waits for its own click.
+    const forged = hold(server.port, ask({ id: prompt!.id, promptId: prompt!.id, behavior: 'allow', decision: { behavior: 'allow' } }));
+    const both = await shown(A, 2);
+    expect(both.map((each) => [each.id === prompt!.id, each.inTranscript])).toEqual([[true, true], [false, false]]);
     expect(ended).toBe(0);
-    expect((await shown())[0]!.id).toBe(prompt!.id);
+    expect(await forged).toEqual({ status: 204, body: '' });
   });
 
   it('not the supervisor (D4): its token is refused, no tool of its answers, and none reads the prompt', async () => {
@@ -346,7 +347,13 @@ describe('the hook route', () => {
   });
 });
 
-describe('a card shows only what the session’s own transcript has pending', () => {
+describe('a card says whether the session’s own transcript has its call', () => {
+  it('has it: that tool, exactly that input, no result yet', async () => {
+    const { server, shown } = await start();
+    void hold(server.port).catch(() => {});
+    expect(await shown()).toMatchObject([{ toolName: 'Bash', inTranscript: true }]);
+  });
+
   it.each([
     ['another command', ask({ tool_input: { command: 'echo A', description: 'Made up' } })],
     ['a field left out', ask({ tool_input: { command: 'echo a' } })],
@@ -354,20 +361,30 @@ describe('a card shows only what the session’s own transcript has pending', ()
     ['another tool', ask({ tool_name: 'Monitor' })],
     ['another session’s call', askB({ session_id: A })],
     ['a sub-agent that isn’t the session’s', ask({ agent_id: 'a0000000000000001' })],
-  ])('not %s', async (_name, body) => {
-    const { server, prompts } = await start();
-    const held = hold(server.port, body);
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(await prompts()).toEqual([]);
-    expect(await held).toEqual({ status: 204, body: '' });
+  ])('hasn’t: %s', async (_name, body) => {
+    const { server, shown } = await start();
+    void hold(server.port, body).catch(() => {});
+    expect(await shown()).toMatchObject([{ toolName: (body as { tool_name: string }).tool_name, input: body.tool_input, inTranscript: false }]);
   });
 
-  it('not a call with a result, nor a transcript that can’t be read', async () => {
-    const { server, state } = await start();
-    state.transcripts.set(A, { calls: [bash('toolu_a', 'echo a')], answered: new Set(['toolu_a']) });
-    expect((await hold(server.port)).status).toBe(204);
-    state.transcripts.set(A, 'unreadable');
-    expect((await hold(server.port)).status).toBe(204);
+  it('hasn’t: the same call from an earlier turn, with its result, nor a transcript that can’t be read', async () => {
+    const { server, state, shown } = await start();
+    state.transcripts.set(A, { calls: [bash('toolu_old', 'echo a')], answered: new Set(['toolu_old']) });
+    state.transcripts.set(B, 'unreadable');
+    void hold(server.port).catch(() => {});
+    void hold(server.port, askB()).catch(() => {});
+    expect(await shown(A)).toMatchObject([{ inTranscript: false }]);
+    expect(await shown(B)).toMatchObject([{ inTranscript: false }]);
+  });
+
+  it('finds a call written later, while the prompt is up', async () => {
+    const { server, state, shown, prompts } = await start(undefined, { verifyMs: 20 });
+    state.transcripts.set(A, { calls: [], answered: new Set() });
+    void hold(server.port).catch(() => {});
+    expect(await shown()).toMatchObject([{ inTranscript: false }]);
+    state.transcripts.set(A, { calls: [bash('toolu_a', 'echo a')], answered: new Set() });
+    state.publish();
+    await vi.waitFor(async () => expect(await prompts()).toMatchObject([{ inTranscript: true }]));
   });
 
   it('waits a moment for the call to reach the transcript', async () => {
@@ -375,7 +392,24 @@ describe('a card shows only what the session’s own transcript has pending', ()
     state.transcripts.set(A, { calls: [], answered: new Set() });
     void hold(server.port).catch(() => {});
     setTimeout(() => state.transcripts.set(A, { calls: [bash('toolu_a', 'echo a')], answered: new Set() }), 80);
-    expect(await shown()).toHaveLength(1);
+    expect(await shown()).toMatchObject([{ inTranscript: true }]);
+  });
+
+  it('holds one call to one prompt: of two that claim it, both show, each with its own input, and only one matches', async () => {
+    const { server, shown, click } = await start();
+    const first = hold(server.port);
+    await shown();
+    const second = hold(server.port, ask({ nonce: 'n'.repeat(43) }));
+    const forged = hold(server.port, ask({ tool_input: { command: 'made-up other command' }, nonce: 'm'.repeat(43) }));
+    const all = await shown(A, 3);
+    expect(all.map((each) => [each.input.command, each.inTranscript])).toEqual([['echo a', true], ['echo a', false], ['made-up other command', false]]);
+    // An Allow on the made-up one goes to its own sender, and proves nothing for the real one's nonce.
+    expect((await click(all[2]!.id, 'allow')).status).toBe(200);
+    const { proof } = JSON.parse((await forged).body) as { proof: string };
+    expect(proof).toBe(answerProof(ANSWER_KEY, 'm'.repeat(43), 'allow'));
+    expect(proof).not.toBe(answerProof(ANSWER_KEY, NONCE, 'allow'));
+    expect(await Promise.race([first, second, new Promise((resolve) => setTimeout(resolve, 60, 'both still held'))])).toBe('both still held');
+    expect((await shown(A, 2)).map((each) => each.id)).toEqual([all[0]!.id, all[1]!.id]);
   });
 
   it('shows a sub-agent’s prompt from the sub-agent’s own transcript', async () => {
@@ -385,8 +419,11 @@ describe('a card shows only what the session’s own transcript has pending', ()
     expect(await shown()).toMatchObject([{ subagent: true, input: { command: 'echo s' } }]);
   });
 
-  it('only while Claude Code lists the session as waiting', async () => {
-    const { server, prompts } = await start([session(A, { status: 'busy' })], { graceMs: 80 });
+  it.each([
+    ['busy', { status: 'busy', waitingFor: undefined }],
+    ['waiting on a question or a plan', { waitingFor: 'input needed' }],
+  ] as [string, Partial<SessionSummary>][])('shows none while Claude Code lists the session as %s', async (_name, row) => {
+    const { server, prompts } = await start([session(A, row)], { graceMs: 80 });
     const held = hold(server.port);
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(await prompts()).toEqual([]);
@@ -435,14 +472,18 @@ describe('a prompt goes unanswered, never allowed', () => {
     expect((await held).status).toBe(204);
   });
 
-  it('nor for an allow while the transcript can’t be read; a deny still goes', async () => {
-    const { server, state, shown, click } = await start();
+  it('when its call reaches the transcript only with its result, and an earlier turn’s same call doesn’t count', async () => {
+    const { server, state, shown, prompts } = await start(undefined, { verifyMs: 20 });
+    state.transcripts.set(A, { calls: [bash('toolu_old', 'echo a', 'msg_0')], answered: new Set(['toolu_old']) });
     const held = hold(server.port);
-    const [prompt] = await shown();
-    state.transcripts.set(A, 'unreadable');
-    expect((await click(prompt!.id, 'allow')).status).toBe(404);
-    expect((await click(prompt!.id, 'deny')).status).toBe(200);
-    expect(JSON.parse((await held).body).behavior).toBe('deny');
+    await shown();
+    state.publish();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(await prompts()).toHaveLength(1);
+    state.transcripts.set(A, { calls: [bash('toolu_old', 'echo a', 'msg_0'), bash('toolu_a', 'echo a')], answered: new Set(['toolu_old', 'toolu_a']) });
+    state.publish();
+    expect(await held).toEqual({ status: 204, body: '' });
+    expect(await prompts()).toEqual([]);
   });
 
   it('when the session stops waiting: allowed in the terminal, its call still running', async () => {

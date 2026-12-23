@@ -5,6 +5,7 @@
 // - The card shows every field of the input, exactly as it goes: a character that wouldn't show as itself is
 //   drawn as its code, as on the supervisor's drafts (ExactText), and a field taller than its box says how
 //   long it is. The input is the session's, untrusted: text in <bdi>, never markdown or a link.
+// - It says whether the session's transcript has the same call, and when the session has several prompts.
 // - Allow and Deny are off for ARM_MS each time the cards change, so a click meant for a card that has just
 //   gone can't land on the one that took its place.
 // - After a click the card stays busy until the snapshot drops it, or STUCK_MS passes.
@@ -18,12 +19,15 @@ import {
   answerPermission,
   inputFields,
   inputLengthNote,
+  MATCHES_NOTE,
   NO_INPUT,
+  NOT_FOUND_NOTE,
   PERMISSION_GONE,
   PERMISSION_NOTE,
   PERMISSION_UNANSWERED,
   PERMISSIONS_LABEL,
   permissionTitle,
+  severalNote,
   SUBAGENT_NOTE,
   type InputField,
   type ListedPermissionPrompt,
@@ -135,6 +139,7 @@ function PermissionCard({ item, armed, onOpen }: { item: ListedPermissionPrompt;
     else if (outcome.kind === 'failed') setError(outcome.error);
   };
 
+  const several = session.permissionPrompts?.length ?? 0;
   const fields = inputFields(prompt.input);
   const off = !armed || !api || answer !== undefined;
   return (
@@ -146,6 +151,8 @@ function PermissionCard({ item, armed, onOpen }: { item: ListedPermissionPrompt;
         Asked <Timestamp at={prompt.at} />
       </p>
       {prompt.subagent === true && <p className="approval-note">{SUBAGENT_NOTE}</p>}
+      <p className={prompt.inTranscript ? 'approval-note' : 'approval-note permission-prompt-warning'}>{prompt.inTranscript ? MATCHES_NOTE : NOT_FOUND_NOTE}</p>
+      {several > 1 && <p className="approval-note permission-prompt-warning">{severalNote(several)}</p>}
       {fields.length === 0 && <p className="approval-where">{NO_INPUT}</p>}
       {fields.map((field) => (
         <Field key={field.key} field={field} />

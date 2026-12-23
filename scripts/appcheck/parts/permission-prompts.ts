@@ -9,8 +9,8 @@ import { rowNames, VIEW, viewName } from './_dom.js';
 const q = JSON.stringify;
 const LONG = `cat > notes.md <<'EOF'\n${Array.from({ length: 40 }, (_, i) => `Made-up line ${i + 1} of the notes.`).join('\n')}\nEOF`;
 const at = () => new Date(Date.now() - 20_000).toISOString();
-const short = (): PermissionPrompt => ({ id: 'made-up-prompt-1', at: at(), toolName: 'Bash', input: { command: 'npm run deploy -- --dry-run', description: 'Check the deploy', timeout: 60000 } });
-const long = (): PermissionPrompt => ({ id: 'made-up-prompt-2', at: at(), toolName: 'Bash', input: { command: `${LONG} # \u202egnp.exe\u200b`, description: 'Write the notes' }, subagent: true });
+const short = (): PermissionPrompt => ({ id: 'made-up-prompt-1', at: at(), toolName: 'Bash', input: { command: 'npm run deploy -- --dry-run', description: 'Check the deploy', timeout: 60000 }, inTranscript: true });
+const long = (): PermissionPrompt => ({ id: 'made-up-prompt-2', at: at(), toolName: 'Bash', input: { command: `${LONG} # \u202egnp.exe\u200b`, description: 'Write the notes' }, inTranscript: false, subagent: true });
 
 const card = (id: string, root = 'document') => `${root}?.querySelector('[data-permission-prompt=${q(id)}]')`;
 const button = (id: string, label: string, root?: string) => `[...(${card(id, root)}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === ${q(label)})`;
@@ -37,6 +37,7 @@ const part: Part = {
       await page.waitFor('the card', `!!${card('made-up-prompt-1')}`);
       t.expectEqual(await page.evaluate(`${card('made-up-prompt-1')}.querySelector('h4').textContent`), `${NAMES.prompting} asks to use Bash`, 'its heading');
       t.expectEqual(await page.evaluate(fields('made-up-prompt-1')), [['command', 'npm run deploy -- --dry-run'], ['timeout', '60000'], ['description', 'Check the deploy']], 'every field, the description last');
+      t.expect(await page.evaluate<boolean>(`${card('made-up-prompt-1')}.textContent.includes("Matches the session's transcript.")`), 'it says the transcript has the call');
       t.expect(await page.evaluate<boolean>(fits('made-up-prompt-1')), 'the card fits the window');
       await page.waitFor('Allow to be on', armed('made-up-prompt-1'));
       await t.shot('needs-you');
@@ -59,10 +60,10 @@ const part: Part = {
         const deny = ${button('made-up-prompt-2', 'Deny', VIEW)}.getBoundingClientRect();
         const tabs = ${VIEW}.querySelector('.session-tabs').getBoundingClientRect();
         return { title: c.querySelector('h4').textContent, scrolls: text.scrollHeight > text.clientHeight + 1, whole: text.textContent.endsWith('EOF # U+202Egnp.exeU+200B'), codes: text.querySelectorAll('.approval-hidden').length,
-          note: /43 lines|42 lines/.test(c.textContent) && c.textContent.includes('scroll to read it all before you allow it'), sub: c.textContent.includes('One of its sub-agents asks.'),
+          note: /43 lines|42 lines/.test(c.textContent) && c.textContent.includes('scroll to read it all before you allow it'), noTerminalNote: ${VIEW}.querySelector('.session-view-waiting-note') === null, unfound: c.textContent.includes("couldn't find this call in the session's transcript"), sub: c.textContent.includes('One of its sub-agents asks.'),
           deny: document.elementFromPoint(deny.left + deny.width / 2, deny.top + deny.height / 2)?.closest('button')?.textContent.trim(), above: deny.bottom <= tabs.top + 1, tabs: tabs.bottom <= innerHeight };
       })()`);
-      t.expectEqual(look, { title: 'Allow Bash?', scrolls: true, whole: true, codes: 2, note: true, sub: true, deny: 'Deny', above: true, tabs: true }, 'the card in the Session view');
+      t.expectEqual(look, { title: 'Allow Bash?', scrolls: true, whole: true, codes: 2, note: true, noTerminalNote: true, unfound: true, sub: true, deny: 'Deny', above: true, tabs: true }, 'the card in the Session view');
       t.expect(await page.evaluate<boolean>(fits('made-up-prompt-2', VIEW)), 'the card fits the window');
       await page.waitFor('Deny to be on', armed('made-up-prompt-2', VIEW));
       await t.shot('session-view');

@@ -8,7 +8,7 @@ import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { AttachContext, type AttachEnv } from '../attach.js';
 import { memoryNavigation } from '../selection.js';
 import { fakeSockets, group, NOW, session, snapshot } from '../test/fixtures.js';
-import { inputFields, PERMISSION_GONE, permissionPromptsOf } from '../permissionPrompts.js';
+import { inputFields, MATCHES_NOTE, NOT_FOUND_NOTE, PERMISSION_GONE, permissionPromptsOf, severalNote } from '../permissionPrompts.js';
 import { AppShell } from './AppShell.js';
 import { ARM_MS } from './PermissionPrompts.js';
 import type { TerminalHandle } from './Terminal.js';
@@ -27,7 +27,7 @@ vi.mock('../xterm.js', () => ({ createXterm: () => new QuietTerminal() }));
 
 const ROOT = '/Users/example/code';
 const ID = '00000000-0000-4000-8000-000000263001';
-const prompt = (id: string, extra: Partial<PermissionPrompt> = {}): PermissionPrompt => ({ id, at: new Date(NOW - 5000).toISOString(), toolName: 'Bash', input: { description: 'List the folder', command: 'ls -la\nrm -rf build' }, ...extra });
+const prompt = (id: string, extra: Partial<PermissionPrompt> = {}): PermissionPrompt => ({ id, at: new Date(NOW - 5000).toISOString(), toolName: 'Bash', input: { description: 'List the folder', command: 'ls -la\nrm -rf build' }, inTranscript: true, ...extra });
 const asking = (prompts: PermissionPrompt[], extra: Partial<SessionSummary> = {}): SessionSummary =>
   session({ sessionId: ID, name: 'export-work', cwd: `${ROOT}/demo-app`, status: 'waiting', waitingFor: 'permission prompt', needsYou: { reason: 'prompt' }, ...(prompts.length === 0 ? {} : { permissionPrompts: prompts }), ...extra });
 const snap = (each: SessionSummary) => snapshot([group({ key: `${ROOT}/demo-app`, label: 'demo-app', root: ROOT, sessions: [each] })], { roots: [ROOT] });
@@ -88,6 +88,14 @@ describe('the card in Needs you', () => {
     expect(box.textContent).toBe('echo U+202Egpj.exeU+200B # שלום');
     expect([...box.querySelectorAll('.approval-hidden')].map((each) => each.textContent)).toEqual(['U+202E', 'U+200B']);
     expect(cards()[0]!.textContent).toContain('Drawn as their codes');
+  });
+
+  it('says whether the transcript has the call, and when the session has several prompts, each with its own card', () => {
+    const { update } = show(asking([prompt('p1')]));
+    expect(cards()[0]!.textContent).toContain(MATCHES_NOTE);
+    expect(cards()[0]!.textContent).not.toContain('prompts name this session');
+    update(asking([prompt('p1'), prompt('p2', { inTranscript: false })]));
+    expect(cards().map((each) => [each.textContent!.includes(MATCHES_NOTE), each.textContent!.includes(NOT_FOUND_NOTE), each.textContent!.includes(severalNote(2))])).toEqual([[true, false, true], [false, true, true]]);
   });
 
   it('goes when the snapshot drops the prompt, and isn’t there for a flagged or snoozed session', () => {

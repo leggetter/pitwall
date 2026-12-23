@@ -1,6 +1,6 @@
 // The newest tool calls and tool results in a transcript, for W263 (answering a permission prompt from the
-// page): the server shows a prompt a hook sent only when the session's own transcript has a call with that
-// tool and that input and no result yet. Transcript JSONL is Claude Code's own format, so this is the one
+// page): a prompt a hook sent says whether the session's own transcript has a call with that tool and that
+// input and no result yet, and goes once the call has one. Transcript JSONL is Claude Code's own format, so this is the one
 // place that reads it for this, and it fails soft: a file that can't be read is undefined, never a match.
 //
 // The last RECENT_CALLS_WINDOW bytes, read once. Opened O_NOFOLLOW and O_NONBLOCK, and a regular file only.

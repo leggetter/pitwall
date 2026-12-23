@@ -100,7 +100,9 @@ plugin/                  the pitwall plugin (W176), for the sessions pitwall wat
                          and hooks/common.mjs (what they share: is pitwall running, safe tail reads, the nudge state). W264
                          added hooks/sessionEvent.mjs (async, on UserPromptSubmit, Notification, PostToolUse and Stop: posts
                          the session id and event to POST /hooks/event, src/server/hookEvents.ts, with the token in
-                         $PITWALL_HOME/hook-token.json; the server only polls sooner). The
+                         $PITWALL_HOME/hook-token.json; the server only polls sooner). W263
+                         added hooks/permissionPrompt.mjs (PermissionRequest, waited for: asks POST /hooks/permission,
+                         src/server/permissionPrompts.ts, and prints your click's allow or deny only with its proof). The
                          limits are pitwall's contextLimits setting (W246), read from server.json;
                          their tests and kit are src/plugin/*.test.ts and pluginHookKit.ts. The server adds
                          `--plugin-dir=<dist/plugin>`, the copy `npm run build` makes (scripts/copy-plugin.mjs), to the
