@@ -142,7 +142,7 @@ src/recaps/              per-session recaps (M5, W110, D26): engine.ts schedules
                          call is gone. The transcript reads are src/index/recapSources.ts; the
                          snapshot's view and routes are src/server/snapshotRecaps.ts and recapRoutes.ts.
                          Off with --no-recaps
-src/supervisor/          the supervisor (M5, W113, W115, D4): one claude -p session on Opus 5.5 that pitwall starts
+src/supervisor/          the supervisor (M5, W113, W115, D4): one claude -p session on Opus 5.6 that pitwall starts
                          when the page asks, owns and resumes by its session id; prompt.ts its command line,
                          environment and versioned system prompt, state.ts its 0600 state file, supervisor.ts
                          the process and its stream, approvals.ts its cards in memory, gate.ts and

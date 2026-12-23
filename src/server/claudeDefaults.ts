@@ -25,12 +25,14 @@
 //   `maxEffortLevel`; env-vars): CLAUDE_CODE_EFFORT_LEVEL, `auto` or `unset` for none sent; then
 //   per model, the highest file setting `modelSettings.<model>.effortLevel`, or a top-level
 //   `effortLevel` that applies to it, the model's entry first within a file (a user file's top-level
-//   one no longer applies from Opus 5.5 on); then the model's own: `medium` on Opus, Sonnet and Haiku
-//   5.5, `xhigh` on Opus 4.7, `high` on the others that take effort. The lowest `maxEffortLevel`
-//   caps it.
-// - Aliases (model-config, "Model aliases"): on the Anthropic API, opus, sonnet and haiku are the 5.5
-//   models and fable Fable 5.1, unless ANTHROPIC_DEFAULT_<ALIAS>_MODEL pins one. On another provider
-//   (CLAUDE_CODE_USE_BEDROCK and the like) they're left unresolved.
+//   one no longer applies from Opus 5.5 and Fable 5.2 on); then the model's own: `medium` on Fable
+//   5.2, Opus and Sonnet 5.5 and later, and Haiku 5.5, `xhigh` on Opus 4.7, `high` on the others that
+//   take effort. The lowest `maxEffortLevel` caps it.
+// - Aliases (model-config, "Model aliases"): on the Anthropic API, opus is Opus 5.6, sonnet Sonnet
+//   5.6, haiku Haiku 5.5 and fable Fable 5.2, unless ANTHROPIC_DEFAULT_<ALIAS>_MODEL pins one. On
+//   another provider (CLAUDE_CODE_USE_BEDROCK and the like) they're left unresolved. With fast mode
+//   on, Claude Code starts opus on Opus 5.5 instead (fast-mode, "Opus 5.6 and fast mode"), which
+//   pitwall can't see, so a session can run Opus 5.5 while Preferences names Opus 5.6.
 // - What each kind loads: a session (`claude --bg`) every file and its environment, as `claude` in
 //   that directory (agent-view); the supervisor, recaps and the relay (`claude -p --setting-sources
 //   ""`) the managed settings alone, since `--setting-sources` lists only user, project and local.
@@ -352,7 +354,7 @@ export function resolveModel(sources: ClaudeSources): ClaudeDefault {
 const PROVIDER_VARIABLES = ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_MANTLE'];
 
 /** On the Anthropic API (model-config, "Model aliases"). */
-const ALIAS_MODELS: Readonly<Record<string, string>> = { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5', fable: 'claude-fable-5-1' };
+const ALIAS_MODELS: Readonly<Record<string, string>> = { opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-5-5', fable: 'claude-fable-5-2' };
 
 /**
  * The full name an alias stands for, by ANTHROPIC_DEFAULT_<ALIAS>_MODEL or the Anthropic API's
@@ -379,17 +381,21 @@ function parseModel(canonical: string): { family: string; version: number } | un
   return { family: match[1]!, version: Number(`${match[2]}.${match[3] ?? '0'}`) };
 }
 
+/** The first version of each family whose own effort is `medium`, and whose user `effortLevel` is ignored (model-config). */
+const MEDIUM_FROM: Readonly<Record<string, number>> = { fable: 5.2, opus: 5.5, sonnet: 5.5, haiku: 5.5 };
+
 /** Models that take effort (model-config, "Adjust effort level"), by family and version. */
 const EFFORT_MODELS: Readonly<Record<string, readonly number[]>> = {
-  fable: [5, 5.1],
-  opus: [4.6, 4.7, 4.8, 5, 5.5],
-  sonnet: [4.6, 5, 5.5],
+  fable: [5, 5.1, 5.2],
+  opus: [4.6, 4.7, 4.8, 5, 5.5, 5.6],
+  sonnet: [4.6, 5, 5.5, 5.6],
   haiku: [5.5],
 };
 
 /**
- * The model's own effort: `medium` on Opus, Sonnet and Haiku 5.5, `xhigh` on Opus 4.7, `high` on the
- * others that take effort, none on one that doesn't. Undefined for a model the docs don't list.
+ * The model's own effort: `medium` on Fable 5.2, Opus and Sonnet 5.5 and later, and Haiku 5.5, `xhigh` on
+ * Opus 4.7, `high` on the others that take effort, none on one that doesn't. Undefined for a model the
+ * docs don't list.
  */
 export function modelEffort(canonical: string): { value?: EffortLevel } | undefined {
   const parsed = parseModel(canonical);
@@ -400,21 +406,23 @@ export function modelEffort(canonical: string): { value?: EffortLevel } | undefi
     const newest = Math.max(...versions, 0);
     return parsed.version > newest ? undefined : {};
   }
-  if (parsed.version === 5.5 && parsed.family !== 'fable') return { value: 'medium' };
+  if (parsed.version >= (MEDIUM_FROM[parsed.family] ?? Infinity)) return { value: 'medium' };
   if (parsed.family === 'opus' && parsed.version === 4.7) return { value: 'xhigh' };
   return { value: 'high' };
 }
 
 /**
- * Whether a user file's top-level `effortLevel` applies, as far as the docs say (settings-reference,
- * `effortLevel`): it keeps applying "on Opus 5, Fable 5.1, and earlier models", and Opus 5.5 and
- * later ignore it. For Sonnet and Haiku the docs don't say: undefined, "may not apply".
+ * Whether a user file's top-level `effortLevel` applies, as far as the docs say (model-config, "Adjust
+ * effort level"): Claude Code ignores it "for Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, and newer
+ * models", and it keeps applying on Opus 5, Fable 5.1 and earlier. For an earlier Sonnet or Haiku the
+ * docs don't say: undefined, "may not apply".
  */
 function userEffortApplies(canonical: string): boolean | undefined {
   const parsed = parseModel(canonical);
   if (parsed === undefined) return undefined;
-  if (parsed.family === 'opus') return parsed.version < 5.5;
-  if (parsed.family === 'fable') return parsed.version <= 5.1 ? true : undefined;
+  const from = MEDIUM_FROM[parsed.family];
+  if (from !== undefined && parsed.version >= from) return false;
+  if (parsed.family === 'opus' || parsed.family === 'fable') return true;
   return undefined;
 }
 
