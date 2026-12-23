@@ -120,9 +120,16 @@ export interface RelayMessages {
 }
 
 /** What an entry says, as its line's speaker and text, or undefined for one a recap leaves out. */
-function speakerOf(entry: ConversationEntry, relay: RelayMessages | undefined): { speaker: string; text: string; yours?: true } | undefined {
+function speakerOf(
+  entry: ConversationEntry,
+  relay: RelayMessages | undefined,
+  pitwallPrompt?: (text: string, at: string | undefined) => boolean,
+): { speaker: string; text: string; yours?: true } | undefined {
   switch (entry.kind) {
     case 'user':
+      // The notice pitwall resumed a retired lead with (W269's review, L1): pitwall's, by its own record of
+      // the resume (LeadResumes), never by the words.
+      if (pitwallPrompt?.(entry.text, entry.at) === true) return { speaker: "pitwall's automatic notice, not the user", text: entry.text };
       return { speaker: 'User', text: entry.text, yours: true };
     case 'assistant':
       return { speaker: 'Claude', text: entry.text };
@@ -204,7 +211,14 @@ export class TurnCollector {
   newestMs: number | undefined;
 
   constructor(
-    private readonly options: { relay?: RelayMessages; after?: string; cap?: number; userCap?: number } = {},
+    private readonly options: {
+      relay?: RelayMessages;
+      /** Whether a prompt is the notice pitwall resumed this session with (W269's review, L1), by its own record. */
+      pitwallPrompt?: (text: string, at: string | undefined) => boolean;
+      after?: string;
+      cap?: number;
+      userCap?: number;
+    } = {},
   ) {
     const after = options.after === undefined ? NaN : Date.parse(options.after);
     this.afterMs = Number.isFinite(after) ? after : undefined;
@@ -231,7 +245,7 @@ export class TurnCollector {
       return true;
     }
     if (!this.flushTools()) return false;
-    const said = speakerOf(entry, this.options.relay);
+    const said = speakerOf(entry, this.options.relay, this.options.pitwallPrompt);
     if (said === undefined) return true;
     return this.push(`${timeLabel(entry.at)}${said.speaker}: ${flat(said.text, ENTRY_MAX)}`, said.yours === true);
   }

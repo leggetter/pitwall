@@ -147,6 +147,7 @@ import { registerLeads } from './leadRoutes.js';
 import { leadBrief, workerBrief, type LiveNames } from './leadBrief.js';
 import { createLineageView, LineageStore } from './lineage.js';
 import { createSnoozeView, registerSnoozes, SnoozeStore } from './snoozes.js';
+import { LeadResumes } from './leadResumes.js';
 import { SessionLaunches } from './sessionLaunches.js';
 import { registerSpinOffs } from './spinOffRoutes.js';
 import { createSpinOffView, registerSpinOffSettle, SpinOffStore } from './spinOffs.js';
@@ -375,7 +376,9 @@ export async function startServerWithInternals(
   const flags = new FlagStore(options.pitwallHome === undefined ? {} : { home: options.pitwallHome });
   const flagged = createFlagView(recapped ?? linked, flags);
   // Snoozes (W154): each snoozed session's `snoozed`, and why one came back, over flags. Ended by time or a wake.
-  const snoozes = new SnoozeStore({ prs, ...(options.pitwallHome === undefined ? {} : { home: options.pitwallHome }) });
+  // pitwall's own record of the leads it resumed with a notice (W269's review, L1): such a prompt isn't a turn you started.
+  const leadResumes = options.leadResumes ?? new LeadResumes();
+  const snoozes = new SnoozeStore({ prs, pitwallPrompt: (id, atMs) => leadResumes.inWindow(id, atMs), ...(options.pitwallHome === undefined ? {} : { home: options.pitwallHome }) });
   const snoozed = createSnoozeView(flagged, snoozes);
   // Session lineage (W167): each session's `lineage`, the ids of the session it continues and the one that continues it.
   const lineage = options.lineage ?? new LineageStore(options.pitwallHome === undefined ? {} : { home: options.pitwallHome });
@@ -420,7 +423,7 @@ export async function startServerWithInternals(
   const leadNoticeSetting = options.leadNotices ?? createLeadNoticeStore();
   // W269: a lead whose process has ended is resumed with its notice through the resume path below (`resumer`,
   // declared later; only called from a look, after it exists).
-  const leadNotices = new LeadNotices({ relay, leads, setting: leadNoticeSetting, port: () => port, resume: { resume: (session, prompt) => resumer.resume(session, prompt) }, spawnedName: (shortId) => spawned.nameOf(shortId), onSent: (leadId, workers, outcome) => {
+  const leadNotices = new LeadNotices({ relay, leads, setting: leadNoticeSetting, port: () => port, resume: { resume: (session, prompt, launch, how) => resumer.resume(session, prompt, launch, how) }, resumes: leadResumes, spawnedName: (shortId) => spawned.nameOf(shortId), onSent: (leadId, workers, outcome) => {
       // Ids, counts and the outcome only (diagnostics.ts), so a notice that didn't go can be found.
       diagnostics.leadNotice({ sessionId: leadId, workers, outcome });
       internals.onLeadNotice?.(leadId, workers, outcome);

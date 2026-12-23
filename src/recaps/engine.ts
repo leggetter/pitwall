@@ -87,6 +87,7 @@
 //
 // W123's plan status, a call of its own made when you asked, is gone since W172: the recap carries
 // the plan's items and how it changed, from the same input on the same model.
+import type { LeadResumes } from '../server/leadResumes.js';
 import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -241,6 +242,8 @@ export interface RecapEngineOptions {
    * are the user's own (finding 4), when the id says so.
    */
   relay?: RelayMessages;
+  /** pitwall's record of the leads it resumed with a notice (W269's review, L1): such a prompt is labelled pitwall's. */
+  leadResumes?: Pick<LeadResumes, 'matches'>;
   /** Where the day's count is kept. Default `recap-budget.json` beside `dir`, in pitwall's home (budget.ts). */
   budgetStore?: BudgetStore;
   /** Where recaps are kept across restarts (W132). Default `recap-store/` beside `dir`, in pitwall's home (store.ts). */
@@ -789,8 +792,10 @@ export function createRecapEngine(options: RecapEngineOptions = {}): RecapEngine
       prsSeen.set(job.sessionId, { key: prsStateKey(prs), prs, read: readOf(session) });
       return;
     }
+    const resumes = options.leadResumes;
     const collector = new TurnCollector({
       ...(options.relay === undefined ? {} : { relay: options.relay }),
+      ...(resumes === undefined ? {} : { pitwallPrompt: (text: string, at: string | undefined) => resumes.matches(job.sessionId, text, at) }),
       ...(update ? { after: previous.throughAt } : { cap: PLAN_TURNS_CAP }),
     });
     // A first recap reads PLAN_TURNS_CAP of turns, three times an update's, so up to twice its pages.

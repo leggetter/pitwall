@@ -28,7 +28,9 @@
 //
 // The hook token is this run's own (server.ts makes it, like the apiKey), new at each start, written only
 // to `$PITWALL_HOME/hook-token.json` (0600, serverFile.ts) beside server.json, which never holds it. It
-// lets a hook say something happened, and nothing else: it reads nothing, and no /api/* route takes it.
+// lets a hook say something happened, and, since W269, take the lead notices waiting for a session's next
+// prompt (POST /hooks/notices: pitwall's fixed words about a marked lead's own workers, emptied as they're
+// read). Nothing else: no /api/* route takes it.
 //
 // What an event does: it never sets a session's state. It only asks the index to poll now, and once more
 // HOOK_EVENT_SETTLE_MS later, when the session's row in the latest snapshot doesn't already show what the

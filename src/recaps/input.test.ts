@@ -2,6 +2,7 @@
 // the user's, and Claude Code's own recap and compaction summary; since W150, a first recap's plan
 // status sized material, an update's previous picture, and the session's PRs. Every transcript and
 // PR here is made up.
+import { LeadResumes } from '../server/leadResumes.js';
 import { describe, expect, it } from 'vitest';
 import {
   LEAD_NOTICE_LEAD_IN,
@@ -120,6 +121,17 @@ describe('TurnCollector', () => {
     ]);
     // Without the relay's record, never the label.
     expect(collect([entry('cross-session', text, 1, { from: 'pitwall-relay', msgId: 'pitwall-notice-id' })], { relay }).text()).not.toContain("pitwall's automatic notice, not the user");
+  });
+
+  it("labels a prompt pitwall's notice only when pitwall's own record of a resume says so, never by its words (W269's review, L1)", () => {
+    const text = `${LEAD_NOTICE_LEAD_IN} A worker (cccccccc) finished without a report to you.`;
+    const resumes = new LeadResumes();
+    resumes.record('lead', text, Date.parse('2026-10-28T15:00:00.000Z'));
+    const pitwallPrompt = (said: string, at: string | undefined) => resumes.matches('lead', said, at);
+    const turns = collect([entry('user', text, 1), entry('user', text, 9), entry('user', 'OK to merge.', 1)], { relay, pitwallPrompt }).text();
+    expect(turns.split('\n')).toEqual([`[10-28 15:01] pitwall's automatic notice, not the user: ${text}`, `[10-28 15:09] User: ${text}`, '[10-28 15:01] User: OK to merge.']);
+    // Without the record, the same words are the user's.
+    expect(collect([entry('user', text, 1)], { relay }).text()).toBe(`[10-28 15:01] User: ${text}`);
   });
 
   it("names a sub-agent's report by its description, never as the user's", () => {

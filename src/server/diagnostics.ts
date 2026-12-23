@@ -170,9 +170,10 @@ export interface ResumeCopyLine {
  * The rate caps' (its review, M3): `repeat-wait`, a worker's wait dropped because the same kind of wait
  * was told within WAIT_REPEAT_MS; `hour-cap`, a message held because the lead had LEAD_HOUR_MAX in the hour.
  * W269: `next-prompt`, notices the plugin's prompt hook took for the lead's next prompt; `resumed`, a lead whose
- * process had ended woken with them; `resume-failed`, a resume that didn't run, its notices kept for the next prompt.
+ * process had ended woken with them; `resume-failed`, a resume that didn't run, its notices kept for the next prompt;
+ * `resume-copy`, Claude Code started a copy instead, so pitwall resumes that lead no more for the run (the review's M1).
  */
-export const LEAD_NOTICE_OUTCOMES = ['delivered', 'held', 'refused', 'uncertain', 'failed', 'busy', 'repeat-wait', 'hour-cap', 'next-prompt', 'resumed', 'resume-failed'] as const;
+export const LEAD_NOTICE_OUTCOMES = ['delivered', 'held', 'refused', 'uncertain', 'failed', 'busy', 'repeat-wait', 'hour-cap', 'next-prompt', 'resumed', 'resume-failed', 'resume-copy'] as const;
 export type LeadNoticeOutcome = (typeof LEAD_NOTICE_OUTCOMES)[number];
 
 /** A lead notice (W267): the lead, how many workers it named, and what came of it. Ids and counts only, never the text. */

@@ -913,7 +913,11 @@ export interface ResumeOutcome {
  * next resume; never the profile's skill.
  */
 export interface ResumeRunner {
-  resume(session: SessionSummary, prompt?: string, launch?: SessionLaunch): Promise<ResumeOutcome>;
+  /**
+   * `how.automatic`: the prompt is pitwall's own lead notice (W269), not your message, so a safe copy Claude
+   * Code starts instead is stopped and removed, as for a resume with no prompt (W269's review, M1).
+   */
+  resume(session: SessionSummary, prompt?: string, launch?: SessionLaunch, how?: { automatic?: boolean }): Promise<ResumeOutcome>;
 }
 
 /**
@@ -1038,7 +1042,7 @@ export function createResumeRunner(
     ];
   }
 
-  async function resume(session: SessionSummary, prompt?: string, launch?: SessionLaunch): Promise<ResumeOutcome> {
+  async function resume(session: SessionSummary, prompt?: string, launch?: SessionLaunch, how?: { automatic?: boolean }): Promise<ResumeOutcome> {
     const answer = (result: ResumeResult, status: ResumeOutcome['status'], extra: Partial<ResumeOutcome> = {}): ResumeOutcome => ({ status, result, ...extra });
     // From the resolved summary, never a route parameter or a tool's input. A UUID only: `claude --resume` takes a name too.
     const { sessionId, cwd } = session;
@@ -1164,7 +1168,8 @@ export function createResumeRunner(
         listed.add(sessionId.slice(0, 8));
         listed.add(cliId.slice(0, 8));
         const seen = { backgrounded: parseBackgrounded(result.stdout)?.shortId, listed };
-        return answer(...(await settleCopy(session, copy, stoppedJob, prompt !== undefined, seen)));
+        // A copy keeps your message, so it stays; pitwall's own notice isn't one, so a safe copy goes (W269's review, M1).
+        return answer(...(await settleCopy(session, copy, stoppedJob, prompt !== undefined && how?.automatic !== true, seen)));
       }
       const resumed = parseBackgrounded(result.stdout);
       if (!resumed) {

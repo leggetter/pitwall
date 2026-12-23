@@ -43,6 +43,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { LEAD_NOTICE_CONTEXT_LEAD_IN, LEAD_NOTICE_LEAD_IN, LEAD_NOTICES_DEFAULT, LEAD_NOTICES_PATH, type IndexSnapshot, type LeadNoticeSettings, type RelayStatus, type SessionSummary } from '../shared/protocol.js';
 import { indexNeedsYou, isBusy, needsAttention } from '../shared/needsYou.js';
 import { resumeProblem, type ResumeRunner } from './actions.js';
+import type { LeadResumes } from './leadResumes.js';
 import { isSessionUuid } from '../index/transcripts.js';
 import { LEAD_BRIEF_NAME_MAX, leadNameCharacter } from './leadBrief.js';
 import type { LeadStore, LeadTree } from './leads.js';
@@ -328,7 +329,7 @@ interface LeadQueue {
  * `next-prompt` (handed to the lead's next prompt by the hook), `resumed` or `resume-failed` (a lead whose
  * process had ended).
  */
-export type LeadNoticeOutcome = RelayStatus | 'busy' | 'repeat-wait' | 'hour-cap' | 'next-prompt' | 'resumed' | 'resume-failed';
+export type LeadNoticeOutcome = RelayStatus | 'busy' | 'repeat-wait' | 'hour-cap' | 'next-prompt' | 'resumed' | 'resume-failed' | 'resume-copy';
 
 export interface LeadNoticesOptions {
   relay: Pick<RelayManager, 'send'>;
@@ -341,6 +342,8 @@ export interface LeadNoticesOptions {
    * slots and spawn limit. Without it such a lead keeps its notices for its next prompt.
    */
   resume?: Pick<ResumeRunner, 'resume'>;
+  /** pitwall's record of the leads it resumed and with what (W269's review, L1), which the index's snooze and the recap read. */
+  resumes?: Pick<LeadResumes, 'record'>;
   /** The name pitwall started a short id with a moment ago (RecentSpawns.nameOf()), if any. */
   spawnedName?: (shortId: string) => string | undefined;
   now?: () => number;
@@ -366,6 +369,11 @@ export class LeadNotices {
   readonly #waitTold = new Map<string, { key: string; at: number }>();
   #baseline = false;
   #sending = false;
+  /**
+   * Leads a resume of which started a copy (the review's M1): not resumed again for the run, since the lead
+   * stays `done` with no process and each wake would start another copy. Their notices wait for the next prompt.
+   */
+  readonly #noResume = new Set<string>();
 
   constructor(options: LeadNoticesOptions) {
     this.#options = options;
@@ -397,6 +405,12 @@ export class LeadNotices {
    * (W269), and taken, so each goes once; undefined when there are none, it isn't a marked lead now, or the
    * setting is off. Only that session's own: the hook asks with the id Claude Code gives it. Not a message
    * pitwall types, so not counted against the rate caps. Never throws.
+   *
+   * Taken as it's answered, so a notice is lost if the hook then fails: its 2 s abort, Claude Code's hook
+   * timeout, another UserPromptSubmit hook blocking the prompt (the review's L4). Not confirmed first: the only
+   * later signal, the state hook's async UserPromptSubmit event, runs beside this hook and is sent for a
+   * blocked prompt too, so it can't tell a notice that reached the model from one that didn't, and a notice kept
+   * until then would go twice, with the next prompt or typed in, whenever the event is late.
    */
   takeForPrompt(sessionId: string): string | undefined {
     try {
@@ -557,7 +571,7 @@ export class LeadNotices {
       // A background lead with no process, which neither the relay nor Claude Code's messaging can reach: one
       // Claude Code retired after hours idle (`done`) is resumed with the notice; one listed `blocked` with no
       // process can't be woken without starting a copy (W269's live check), so it keeps them for its next prompt.
-      if (!running && (this.#options.resume === undefined || !resumableLead(lead))) continue;
+      if (!running && (this.#options.resume === undefined || this.#noResume.has(leadId) || !resumableLead(lead))) continue;
       if (queue.retryAt !== undefined && now < queue.retryAt) continue;
       const last = queue.sent.at(-1);
       if (last !== undefined && now - last < NOTICE_GAP_MS) continue;
@@ -607,9 +621,20 @@ export class LeadNotices {
     void (async () => {
       let status: LeadNoticeOutcome = 'resume-failed';
       try {
-        const outcome = await this.#options.resume!.resume(lead, text);
-        if (outcome.result.ok) status = 'resumed';
-        else if (outcome.retryAfterSeconds !== undefined) {
+        // pitwall's own record, before the prompt can reach the transcript (the review's L1).
+        this.#options.resumes?.record(lead.sessionId, text, this.#now());
+        const outcome = await this.#options.resume!.resume(lead, text, undefined, { automatic: true });
+        const result = outcome.result;
+        const copy = !result.ok && (result.copyRemoved === true || result.copyShortId !== undefined || outcome.uncertain === 'copy');
+        if (result.ok) status = 'resumed';
+        else if (copy) {
+          // Claude Code started a copy (the review's M1): never resume this lead again in this run. A copy
+          // pitwall removed ran nothing, so its notices wait for the next prompt; one left may have taken them.
+          status = 'resume-copy';
+          this.#noResume.add(leadId);
+          this.#noResume.add(lead.sessionId);
+          if (result.copyRemoved === true) this.#keepForPrompt(leadId, items, at);
+        } else if (outcome.retryAfterSeconds !== undefined) {
           status = 'busy';
           this.#putBack(leadId, items, at, outcome.retryAfterSeconds);
         } else if (outcome.uncertain === undefined) this.#keepForPrompt(leadId, items, at);

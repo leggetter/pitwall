@@ -55,7 +55,8 @@ function setup(
     off?: boolean;
     retryAfter?: number;
     relayStatus?: RelayStatus;
-    resume?: (lead: SessionSummary, prompt?: string) => Promise<ResumeOutcome>;
+    resume?: (lead: SessionSummary, prompt?: string, launch?: unknown, how?: { automatic?: boolean }) => Promise<ResumeOutcome>;
+    resumes?: { record: (id: string, text: string, atMs: number) => void };
     spawnedName?: (shortId: string) => string | undefined;
     lineage?: LeadStoreOptions['lineage'];
   } = {},
@@ -85,6 +86,7 @@ function setup(
     now: () => clock,
     spawnedName: options.spawnedName ?? spawnedAs,
     ...(options.resume === undefined ? {} : { resume: { resume: options.resume } }),
+    ...(options.resumes === undefined ? {} : { resumes: options.resumes }),
     onSent: (lead, workers, status) => outcomes.push({ lead, workers, status }),
   });
   setting.subscribe((on) => notices.settingChanged(on));
@@ -700,6 +702,45 @@ describe('LeadNotices: in time to act (W269)', () => {
     await look(retired(), finishedWorker(W1), session(W2, waitingOn('permission prompt')));
     expect(calls).toHaveLength(3);
     expect(outcomes.at(-1)?.status).toBe('resumed');
+  });
+
+  it("stops resuming a lead whose resume started a copy, for the rest of the run, and logs it (the review's M1)", async () => {
+    for (const result of [{ ok: false as const, error: 'copy', copyShortId: 'ee8a7a26' }, { ok: false as const, error: 'copy', copyRemoved: true as const }]) {
+      const calls: { automatic: boolean | undefined }[] = [];
+      const copy = (): Promise<ResumeOutcome> => Promise.resolve({ status: 409, result });
+      const { store, notices, outcomes, look, tick } = setup({ resume: (_lead, _prompt, _launch, how) => (calls.push({ automatic: how?.automatic }), copy()) });
+      store.mark(LEAD, true);
+      store.link(W1, LEAD, 'started');
+      store.link(W2, LEAD, 'started');
+      await look(retired(), session(W1, { status: 'busy' }), session(W2, { status: 'busy' }));
+      await look(retired(), finishedWorker(W1), session(W2, { status: 'busy' }));
+      expect(calls).toEqual([{ automatic: true }]);
+      expect(outcomes.at(-1)?.status).toBe('resume-copy');
+      // The copy result again would start another copy: pitwall doesn't try.
+      tick(NOTICE_GAP_MS);
+      await look(retired(), finishedWorker(W1), finishedWorker(W2));
+      tick(NOTICE_GAP_MS);
+      await look(retired(), finishedWorker(W1), finishedWorker(W2));
+      expect(calls).toHaveLength(1);
+      // A copy pitwall removed ran nothing, so the first notice waits for the next prompt too; one kept may have taken it.
+      const text = notices.takeForPrompt(LEAD);
+      expect(text).toContain('(dddddddd, ');
+      expect(text?.includes('(cccccccc, ')).toBe(result.copyRemoved === true);
+    }
+  });
+
+  it('records each resume in pitwall\'s own record before it runs, for the index and the recap (the review\'s L1)', async () => {
+    const recorded: { id: string; text: string }[] = [];
+    let seenAtResume = 0;
+    const { store, look } = setup({ resume: () => ((seenAtResume = recorded.length), resumed()), resumes: { record: (id: string, text: string) => recorded.push({ id, text }) } });
+    store.mark(LEAD, true);
+    store.link(W1, LEAD, 'started');
+    await look(retired(), session(W1, { status: 'busy' }));
+    await look(retired(), finishedWorker(W1));
+    expect(recorded).toHaveLength(1);
+    expect(seenAtResume).toBe(1);
+    expect(recorded[0]!.id).toBe(LEAD);
+    expect(recorded[0]!.text.startsWith(LEAD_NOTICE_LEAD_IN)).toBe(true);
   });
 
   it('turns all of it off with the setting or --no-lead-notices: no typing, no resume, nothing for the next prompt', async () => {
