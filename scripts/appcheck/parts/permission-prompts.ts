@@ -117,6 +117,33 @@ const part: Part = {
       }
     });
 
+    await t.step('a card answered elsewhere while the Session view covers the list: the next takes no answer until its heading shows', async () => {
+      if (t.viewport.name !== '375' && t.viewport.name !== '375x540') return;
+      const [first, second] = [edit('made-up-prompt-3', 'src/export.ts'), edit('made-up-prompt-4', 'src/retry.ts')];
+      await showing(t, [first, second], '?view=needs-you');
+      await page.waitFor('the first card', `!!${card(first.id)}`);
+      await page.settle(300);
+      const list = `document.querySelector('.session-list')`;
+      const id = await page.evaluate<string>(`[...document.querySelectorAll('.session-list [data-open-session]')].find((el) => el.textContent.trim() === ${q(NAMES.prompting)}).dataset.openSession`);
+      await page.click('Open session', button(first.id, 'Open session', list));
+      await page.waitFor('its view', `${viewName} === ${q(NAMES.prompting)}`);
+      server.world.permissionPrompts(id, [second]);
+      server.broadcast();
+      await page.waitFor('the card to go', `!${card(first.id)}`);
+      await page.settle(300);
+      await page.click('Back to sessions', `[...${VIEW}.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Back to sessions')`);
+      await page.waitFor('the list', `!${VIEW}`);
+      await page.evaluate(`${button(second.id, 'Allow', list)}.scrollIntoView({ block: 'end' })`);
+      await page.waitFor('Allow to be on', armed(second.id, list));
+      await page.click('Allow, its heading unseen', button(second.id, 'Allow', list));
+      await page.waitFor('focus on its heading', `document.activeElement === ${card(second.id, list)}.querySelector('h4')`);
+      t.expectEqual(server.records.permissionAnswers, [], 'that click answers nothing');
+      await page.settle(100);
+      await page.click('Allow, its heading seen', button(second.id, 'Allow', list));
+      await page.waitFor('the card to go', `!${card(second.id, list)}`);
+      t.expectEqual(server.records.permissionAnswers.map((each) => each.id), [second.id], 'then it answers that card');
+    });
+
     await t.step('the Session view, over a long conversation and a long list of sub-agents: the cards keep their room, and Allow can be reached', async () => {
       for (const [name, tab, panel] of [[NAMES.prompting, 'Conversation', '.session-view-body'], [NAMES.inApi, 'Sub-agents (200+)', '.session-view-subagents']] as const) {
         await showing(t, [long()], '?view=all', name);

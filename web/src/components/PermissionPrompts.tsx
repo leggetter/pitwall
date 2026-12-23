@@ -45,7 +45,7 @@ import './PermissionPrompts.css';
 /** How long Allow and Deny stay off after the cards change. */
 export const ARM_MS = 500;
 /** How much of a card's heading counts as seen. */
-const HEADING_SEEN = 0.5;
+const HEADING_SEEN = 0.9;
 
 export interface PermissionPromptsProps {
   items: readonly ListedPermissionPrompt[];
@@ -121,6 +121,11 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
   );
 }
 
+/** Whether nothing covers the middle of what shows of the entry's element. Something inert is never on top. */
+function isOnTop({ target, intersectionRect: { left, top, width, height } }: IntersectionObserverEntry): boolean {
+  return target.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+}
+
 /** The ids in a list of them. */
 const split = (ids: string): string[] => (ids === '' ? [] : ids.split(' '));
 
@@ -134,13 +139,16 @@ function PermissionCard({ item, armed, moves, onOpen }: { item: ListedPermission
   // when a card goes, another's Allow can land under the pointer; until you've seen whose it is, it answers nothing.
   const heading = useRef<HTMLHeadingElement>(null);
   const seen = useRef(false);
+  const watcher = useRef<IntersectionObserver | undefined>(undefined);
   useLayoutEffect(() => {
     seen.current = false;
     if (heading.current === null) return;
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.intersectionRatio >= HEADING_SEEN)) seen.current = true;
+      // An observer doesn't know what's over it, such as the Session view over the list in a narrow window.
+      if (entries.some((entry) => entry.intersectionRatio >= HEADING_SEEN && isOnTop(entry))) seen.current = true;
     }, { threshold: HEADING_SEEN });
     observer.observe(heading.current);
+    watcher.current = observer;
     return () => observer.disconnect();
   }, [moves]);
   const requests = useRef<AbortController | undefined>(undefined);
@@ -163,7 +171,15 @@ function PermissionCard({ item, armed, moves, onOpen }: { item: ListedPermission
     const signal = requests.current?.signal;
     if (!api || !armed || answer !== undefined) return;
     // To its heading instead, focused, so it's plain which card this is.
-    if (!seen.current) return heading.current?.focus();
+    if (!seen.current) {
+      const el = heading.current;
+      if (el === null) return;
+      el.focus();
+      // Looked at again, since one that was covered where it is tells the observer nothing when it's uncovered.
+      watcher.current?.unobserve(el);
+      watcher.current?.observe(el);
+      return;
+    }
     setAnswer(behavior);
     setError(undefined);
     const outcome = await answerPermission(api, session.sessionId, prompt.id, behavior, signal);

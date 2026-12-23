@@ -35,13 +35,19 @@ const snap = (each: SessionSummary) => snapshot([group({ key: `${ROOT}/demo-app`
 /** The headings the page watches, and how to say how much of one is on the screen; each starts at `inSight`. */
 const watching = new Map<Element, (ratio: number) => void>();
 let inSight = 1;
+/** Something lies over the headings, as the Session view does over the list in a narrow window. */
+let covered = false;
 class Observer {
   #on: Element[] = [];
-  constructor(readonly tell: (entries: { intersectionRatio: number }[]) => void) {}
+  constructor(readonly tell: (entries: { target: Element; intersectionRatio: number; intersectionRect: object }[]) => void) {}
   observe(el: Element) {
     this.#on.push(el);
-    watching.set(el, (ratio) => this.tell([{ intersectionRatio: ratio }]));
-    this.tell([{ intersectionRatio: inSight }]);
+    const say = (intersectionRatio: number) => {
+      document.elementFromPoint = () => (covered ? document.body : el);
+      this.tell([{ target: el, intersectionRatio, intersectionRect: { left: 0, top: 0, width: 10, height: 10 } }]);
+    };
+    watching.set(el, say);
+    say(inSight);
   }
   unobserve() {}
   disconnect() {
@@ -51,6 +57,7 @@ class Observer {
 
 beforeEach(() => {
   inSight = 1;
+  covered = false;
   vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   vi.stubGlobal('IntersectionObserver', Observer);
 });
@@ -195,7 +202,11 @@ describe('when the cards move', () => {
       await pass(0);
       expect(document.activeElement).toBe(cards()[0]!.querySelector('h4'));
     }
-    see(0, 0.1);
+    // Half of it, then all of it but with something over it.
+    see(0, 0.5);
+    covered = true;
+    see(0);
+    covered = false;
     fireEvent.click(button(cards()[0]!, 'Allow'));
     await pass(0);
     expect(posts).toEqual([]);
