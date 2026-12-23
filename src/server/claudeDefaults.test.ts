@@ -173,10 +173,10 @@ describe('each kind of work', () => {
     expect(defaults.model.recaps).toEqual({ source: { kind: 'account' } });
     expect(defaults.effort.session.default).toEqual({ value: 'xhigh', source: { kind: 'variable', name: 'CLAUDE_CODE_EFFORT_LEVEL' } });
     expect(defaults.effort.relay.haiku).toEqual({ value: 'xhigh', source: { kind: 'variable', name: 'CLAUDE_CODE_EFFORT_LEVEL' } });
-    // pitwall's own models get theirs: recaps' Haiku 5.5 and the supervisor's Opus 5.5.
+    // pitwall's own models get theirs: recaps' Haiku 5.5 and the supervisor's Opus 5.6.
     expect(defaults.effort.recaps['claude-haiku-5-5']).toEqual({ value: 'medium', source: { kind: 'model' } });
-    expect(defaults.effort.supervisor['claude-opus-5-5']).toEqual({ value: 'medium', source: { kind: 'model' } });
-    expect(Object.keys(defaults.effort.supervisor)).toEqual(['default', 'opus', 'sonnet', 'haiku', 'fable', 'claude-opus-5-5']);
+    expect(defaults.effort.supervisor['claude-opus-5-6']).toEqual({ value: 'medium', source: { kind: 'model' } });
+    expect(Object.keys(defaults.effort.supervisor)).toEqual(['default', 'opus', 'sonnet', 'haiku', 'fable', 'claude-opus-5-6']);
     // On your account's model, its effort depends on that model too.
     expect(defaults.effort.relay.default).toEqual({ value: 'xhigh', source: { kind: 'variable', name: 'CLAUDE_CODE_EFFORT_LEVEL' } });
     expect(defaults.effort.recaps.default).toEqual({ source: { kind: 'account' } });
