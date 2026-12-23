@@ -136,6 +136,23 @@ describe('SnoozeStore', () => {
     store.close();
   });
 
+  it("keeps that snooze after pitwall resumes another lead, or tries this one again, minutes later (W269's fresh security re-review, Medium)", () => {
+    const time = fakeTime();
+    const resumes = new LeadResumes();
+    const store = new SnoozeStore({ now: time.now, timers: time.timers, pitwallPrompt: (id, atMs) => resumes.inWindow(id, atMs) });
+    store.snooze(ID);
+    time.advance(60_000);
+    resumes.record(ID, 'the notice', Date.parse('2026-11-06T10:00:20.000Z'));
+    const woken = session({ attendedAt: '2026-11-06T10:00:30.000Z' });
+    expect(first(store.decorate(snapshotOf(woken))).snoozed).toBeDefined();
+    time.advance(10 * 60_000);
+    resumes.record(OTHER, 'another notice', Date.parse('2026-11-06T10:10:20.000Z'));
+    resumes.record(ID, 'a refused try', Date.parse('2026-11-06T10:10:30.000Z'));
+    // The lead's newest prompt is still pitwall's notice from ten minutes ago: still snoozed.
+    expect(first(store.decorate(snapshotOf(woken))).snoozed).toBeDefined();
+    store.close();
+  });
+
   it('drops a snooze, saying nothing, once you start or join a turn after it, so a later need shows', () => {
     const time = fakeTime();
     const store = new SnoozeStore({ now: time.now, timers: time.timers });

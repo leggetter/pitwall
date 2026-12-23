@@ -19,18 +19,13 @@ describe('LeadResumes (W269)', () => {
     expect(resumes.matches(OTHER, 'the notice', iso(T0 + 1000))).toBe(false);
   });
 
-  it("drops every resume past its window as it records a new one, and a lead left with none (W269's re-review)", () => {
+  it("keeps a resume after its window has passed, since its notice can stay the lead's newest prompt for hours (W269's fresh security re-review, Medium)", () => {
     const resumes = new LeadResumes();
     resumes.record(LEAD, 'first', T0);
-    resumes.record(OTHER, 'other', T0 + 1000);
-    expect(resumes.size).toBe(2);
-    resumes.record(LEAD, 'second', T0 + LEAD_RESUME_WINDOW_MS + 500);
-    // LEAD's first is past its window; OTHER's is still in it.
-    expect(resumes.size).toBe(2);
-    expect(resumes.inWindow(LEAD, T0 + 10)).toBe(false);
-    expect(resumes.inWindow(OTHER, T0 + 2000)).toBe(true);
-    resumes.record(LEAD, 'third', T0 + 3 * LEAD_RESUME_WINDOW_MS);
-    expect(resumes.size).toBe(1);
-    expect(resumes.inWindow(OTHER, T0 + 2000)).toBe(false);
+    // Another resume, of another lead or of the same one, ten minutes later.
+    resumes.record(OTHER, 'other', T0 + 10 * 60_000);
+    resumes.record(LEAD, 'second', T0 + 10 * 60_000);
+    expect(resumes.inWindow(LEAD, T0 + 30_000)).toBe(true);
+    expect(resumes.matches(LEAD, 'first', iso(T0 + 30_000))).toBe(true);
   });
 });

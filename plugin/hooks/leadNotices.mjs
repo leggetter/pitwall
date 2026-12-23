@@ -87,7 +87,9 @@ const WAIT = `, and is waiting on your user for (?:${WAITING_WORDS.map(escape).j
 // LEAD_NAME_CHARACTER), at least one a letter or number, none unassigned (W269's re-review, L2: the hook took
 // any character but a quote, `<`, `>` and its old hidden list). A test keeps it in step with quotableName().
 const NAME_CHARACTER = '(?:(?!\\p{Cn})[\\p{L}\\p{N}\\p{M}\\p{Extended_Pictographic} ._-])';
-export const NAME = `(?=${NAME_CHARACTER}*?[\\p{L}\\p{N}])${NAME_CHARACTER}{1,100}`;
+// Not U+FE0E or U+FE0F first: hasHidden() allows one after the opening quote, but quotableName() reads the name
+// alone, where it follows nothing that shows (the fresh re-review's nit).
+export const NAME = `(?![\\ufe0e\\ufe0f])(?=${NAME_CHARACTER}*?[\\p{L}\\p{N}])${NAME_CHARACTER}{1,100}`;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** @param {number} port */
 const who = (port) => `(?:A worker|Worker "${NAME}")(?: \\([0-9a-f]{8}(?:, http://127\\.0\\.0\\.1:${port}/\\?session=${UUID})?\\))?`;

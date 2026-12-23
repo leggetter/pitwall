@@ -166,6 +166,11 @@ describe('the prompt hook for leads (W269)', () => {
         expect(quotableName(name), JSON.stringify(name)).toBeUndefined();
         expect(acceptable(at(name), 4769), JSON.stringify(name)).toBeUndefined();
       }
+      // Not as a name's first character, where it follows nothing that shows (the fresh re-review's nit).
+      for (const name of ['\ufe0fpitwall-test', '\ufe0epitwall-test']) {
+        expect(quotableName(name), JSON.stringify(name)).toBeUndefined();
+        expect(acceptable(at(name), 4769), JSON.stringify(name)).toBeUndefined();
+      }
       // An emoji's presentation selector is fine, as the server's rules allow it.
       expect(quotableName('pitwall-test ⚠\ufe0f')).toBeDefined();
       expect(acceptable(at('pitwall-test ⚠\ufe0f'), 4769)).toBe(at('pitwall-test ⚠\ufe0f'));
