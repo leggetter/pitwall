@@ -13,6 +13,7 @@ import type { RunningServer } from './index.js';
 import type { RelayManager, RelaySendOutcome, RelayTarget } from './relay.js';
 import { workerBriefText } from './leadBrief.js';
 import { MAX_RELAY_TEXT_LENGTH, registerRelay, validateRelayRequest } from './relayRoute.js';
+import { createLeadNoticeStore } from './leadNotices.js';
 import { startServerWithInternals } from './server.js';
 
 const TOKEN = 'pitwall-test-token-0123456789abcdefghijklmnop';
@@ -339,6 +340,27 @@ describe('the relay route: which session', () => {
     expect((await post(INTERACTIVE_ID)).status).toBe(200);
   });
 
+  it('tells a marked lead, through the relay, that a worker now reports to it (W267, the server wiring)', async () => {
+    const LEAD_ID = '55555555-5555-4555-8555-555555555555';
+    const snap = snapshot();
+    snap.groups[0]!.sessions.push(session({ sessionId: LEAD_ID, name: 'pitwall-test-lead', pid: 4343, startedAt: '2026-10-19T00:00:01.000Z' }));
+    const home = join(tmp, 'lead-notice-home');
+    await mkdir(home, { recursive: true });
+    const relay = fakeRelay();
+    const server = await startServerWithInternals({ indexer: fakeIndexer(snap), token: TOKEN, webRoot, port: 0, relay, pitwallHome: home }, { leadNoticeIntervalMs: 20 });
+    running.push(server);
+    const started = { server, apiKey: await apiKeyOf(server.port), relay };
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect((await postAsPage(started, leadPath(LEAD_ID), { on: true })).status).toBe(200);
+    expect((await postAsPage(started, workerPath(BG_ID), { lead: LEAD_ID })).status).toBe(200);
+    const deadline = Date.now() + 2000;
+    while (relay.sends.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(relay.sends).toHaveLength(1);
+    expect(relay.sends[0]!.target).toMatchObject({ sessionId: LEAD_ID, name: 'pitwall-test-lead', pid: 4343 });
+    expect(relay.sends[0]!.text).toContain(`, http://127.0.0.1:${server.port}/?session=${BG_ID}) now reports to you.`);
+    expect(relay.sends[0]!.text.startsWith("pitwall's automatic notice about your workers")).toBe(true);
+  });
+
   it('sends a background session the paragraph the real LeadStore, workerBrief() and live names give, and nothing else (W226’s review)', async () => {
     const LEAD_ID = '55555555-5555-4555-8555-555555555555';
     const snap = snapshot();
@@ -348,7 +370,8 @@ describe('the relay route: which session', () => {
     await mkdir(home, { recursive: true });
     const indexer = { ...fakeIndexer(snap), liveRows: () => rows } as Indexer;
     const relay = fakeRelay();
-    const server = await startServerWithInternals({ indexer, token: TOKEN, webRoot, port: 0, relay, pitwallHome: home }, {});
+    // Lead notices (W267) off: this checks only what the route sends; leadNotices.test.ts covers the notices.
+    const server = await startServerWithInternals({ indexer, token: TOKEN, webRoot, port: 0, relay, pitwallHome: home, leadNotices: createLeadNoticeStore({ config: false }) }, {});
     running.push(server);
     const started = { server, apiKey: await apiKeyOf(server.port), relay };
     const paragraph = workerBriefText('pitwall-test-lead');

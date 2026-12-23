@@ -32,6 +32,10 @@
 // (the default), "auto" or "off" (server/handoffMode.ts). The app's override is
 // kept for the run; a thread's own choice, set in the Session view, in pitwall's home.
 //
+// `leadNotices` (W267) is whether pitwall tells a lead you marked when one of its workers
+// starts, starts waiting on you, or finishes: true (the default) or false
+// (server/leadNotices.ts). The app's override is kept for the run.
+//
 // `supervisor.connectors` (W184, D28) are the supervisor's read-only connectors: each a name, its MCP
 // server (a command with the variables it gets by name, or an HTTP URL with headers that name
 // variables) and the tools you chose as read-only (supervisor/connectors.ts). Variable names only,
@@ -122,6 +126,8 @@ export interface LoadedConfig {
   contextLimits?: Partial<ContextLimits>;
   /** `handoffMode` (W217), checked: `ask`, `auto` or `off`. Absent when the file has none. */
   handoffMode?: HandoffMode;
+  /** `leadNotices` (W267), checked: true or false. Absent when the file has none. */
+  leadNotices?: boolean;
   /** One line for each unknown key, to print on stderr. */
   warnings: string[];
 }
@@ -231,7 +237,7 @@ export function parseConfig(
   text: string,
   file: string,
   options: Pick<LoadConfigOptions, 'home' | 'realpath'> = {},
-): { roots?: ConfiguredRoot[]; work?: WorkChoices; profiles?: WorkProfile[]; runRate?: RunRateTarget; supervisor?: SupervisorConfig; editor?: 'vscode' | 'cursor'; contextLimits?: Partial<ContextLimits>; handoffMode?: HandoffMode; warnings: string[] } {
+): { roots?: ConfiguredRoot[]; work?: WorkChoices; profiles?: WorkProfile[]; runRate?: RunRateTarget; supervisor?: SupervisorConfig; editor?: 'vscode' | 'cursor'; contextLimits?: Partial<ContextLimits>; handoffMode?: HandoffMode; leadNotices?: boolean; warnings: string[] } {
   const invalid = (at: number) =>
     new ConfigError(`${file} isn't valid JSON${at === -1 ? '' : ` at ${lineAndColumn(text, at)}`}. Comments and trailing commas are allowed.`);
   let stripped: string;
@@ -267,7 +273,8 @@ export function parseConfig(
     throw new ConfigError(`${file}: ${quote(key)} ${message}`);
   };
 
-  for (const key of Object.keys(value)) if (!['roots', 'work', 'profiles', 'runRate', 'supervisor', 'editor', 'contextLimits', 'handoffMode'].includes(key)) unknown(key);
+  for (const key of Object.keys(value)) if (!['roots', 'work', 'profiles', 'runRate', 'supervisor', 'editor', 'contextLimits', 'handoffMode', 'leadNotices'].includes(key)) unknown(key);
+  if (Object.hasOwn(value, 'leadNotices') && typeof value.leadNotices !== 'boolean') fail('leadNotices', 'must be true or false');
   if (Object.hasOwn(value, 'editor') && value.editor !== 'vscode' && value.editor !== 'cursor') fail('editor', 'must be "vscode" or "cursor"');
   const work = {
     ...(Object.hasOwn(value, 'editor') ? { editor: value.editor as 'vscode' | 'cursor' } : {}),
@@ -277,6 +284,7 @@ export function parseConfig(
     ...(Object.hasOwn(value, 'supervisor') ? { supervisor: parseSupervisorConfig(value.supervisor, 'supervisor', fail, unknown, options.home ?? os.homedir()) } : {}),
     ...(Object.hasOwn(value, 'contextLimits') ? { contextLimits: parseContextLimits(value.contextLimits, 'contextLimits', fail, unknown) } : {}),
     ...(Object.hasOwn(value, 'handoffMode') ? { handoffMode: parseHandoffMode(value.handoffMode, 'handoffMode', fail) } : {}),
+    ...(Object.hasOwn(value, 'leadNotices') ? { leadNotices: value.leadNotices as boolean } : {}),
   };
   if (!Object.hasOwn(value, 'roots')) return { ...work, warnings };
   const list = value.roots;

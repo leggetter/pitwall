@@ -65,46 +65,47 @@ Recaps and the supervisor send excerpts of your sessions to a model with your Cl
 - **Track context and usage:** each session's context size, a Usage view of tokens by repo, session and model, and your plan's weekly usage against a reserve you set.
 - **Let sessions propose new sessions:** with the [pitwall plugin](#add-the-pitwall-plugin-to-your-sessions), a session can propose a separate session for you to start.
 
-## How pitwall compares with T3 Code, Herdr and hub
+## How pitwall compares with T3 Code, Herdr, hub and n8n Werk
 
 pitwall builds on Claude Code rather than replacing it. Claude Code's own agent view, `claude agents`, lists your background sessions too.
 
-The table compares pitwall with three tools for running many coding agents. It's from each project's site, README and docs, read on 2026-11-26. ❔ means the pages read didn't mention the feature, not that the tool lacks it. If a row is wrong or out of date, please open an issue.
+The table compares pitwall with four tools for running many coding agents. It's from each project's site, README and docs, read on 2026-11-26, and for n8n Werk its README and source code, read on 2026-12-21. ❔ means the pages read didn't mention the feature, not that the tool lacks it. If a row is wrong or out of date, please open an issue.
 
 ✅ has it · 🟡 has part of it · ❌ doesn't have it · ❔ not mentioned
 
-| Feature | pitwall | [T3 Code](https://t3.codes/) | [Herdr](https://herdr.dev/) | [hub](https://github.com/icons8/hub) |
-| --- | --- | --- | --- | --- |
-| Agents | Claude Code only | About ten agent CLIs, plus any ACP agent | Any terminal program | Claude Code or Codex |
-| Platforms | macOS | macOS, Windows, Linux | macOS, Linux, Windows (beta) | macOS, Linux, Windows |
-| Lead session with workers, or sessions that start sessions | ✅ | ✅ (beta) | ✅ | ✅ |
-| A session you ask about all your sessions | ✅ Sends only on your click | 🟡 Outside agents over MCP | ❌ | ✅ Acts directly |
-| Shows which sessions need you, and why | ✅ | 🟡 Threads that need input move to the top | 🟡 Working, blocked or idle, as the agent reports it | ✅ Question cards with answer buttons |
-| Snooze a session | ✅ | ✅ | ❔ | ❔ |
-| Notifications | 🟡 A count in the tab title | ✅ Mobile | 🟡 | ✅ Telegram |
-| Recap of each session | ✅ | 🟡 Generated titles | ❔ | 🟡 A summary when you return |
-| Context size per session | ✅ | ❔ | ❔ | ❔ |
-| Message a running session | ✅ | ✅ | ✅ | ✅ |
-| Answer permission prompts from the app | 🟡 Background sessions only | ✅ | ✅ The real terminal | 🟡 Sessions run without prompts |
-| Lists sessions started outside it, while they run | ✅ From any terminal | 🟡 Imports the last 30 days once, at first run | ❌ | ❔ |
-| A worktree for each session | 🟡 Lists worktrees, doesn't create them | ✅ | 🟡 | ✅ |
-| Diff of a session's changes | ❌ | ✅ | ❔ | ❔ |
-| Commit, push and open a PR from the app | ❌ | ✅ | ❔ | ❔ |
-| Your PRs, review requests and mentions, with their sessions | ✅ | 🟡 Its own threads' PRs | ❔ | ❔ |
-| Usage, plan limits and pace | ✅ | ✅ | ❔ | ✅ |
-| Phone or remote access | ❌ | ✅ | ✅ | ✅ |
-| Scheduled jobs | ❌ | ✅ (beta) | ❔ | ✅ |
-| License | Apache-2.0 | MIT | Apache-2.0 | Apache-2.0 |
+| Feature | pitwall | [T3 Code](https://t3.codes/) | [Herdr](https://herdr.dev/) | [hub](https://github.com/icons8/hub) | [n8n Werk](https://github.com/n8n-io/werk) |
+| --- | --- | --- | --- | --- | --- |
+| Agents | Claude Code only | About ten agent CLIs, plus any ACP agent | Any terminal program | Claude Code or Codex | Its own harness, on any model provider. A Claude plan goes through `claude -p` with Claude Code's own tools turned off |
+| Platforms | macOS | macOS, Windows, Linux | macOS, Linux, Windows (beta) | macOS, Linux, Windows | macOS (Apple Silicon) |
+| Lead session with workers, or sessions that start sessions | ✅ | ✅ (beta) | ✅ | ✅ | ✅ Subthreads, and bots that message each other and your threads |
+| A session you ask about all your sessions | ✅ Sends only on your click | 🟡 Outside agents over MCP | ❌ | ✅ Acts directly | ❔ |
+| Shows which sessions need you, and why | ✅ | 🟡 Threads that need input move to the top | 🟡 Working, blocked or idle, as the agent reports it | ✅ Question cards with answer buttons | ❔ |
+| Snooze a session | ✅ | ✅ | ❔ | ❔ | ❔ |
+| Notifications | 🟡 A count in the tab title | ✅ Mobile | 🟡 | ✅ Telegram | ✅ Desktop |
+| Recap of each session | ✅ | 🟡 Generated titles | ❔ | 🟡 A summary when you return | ❔ |
+| Context size per session | ✅ | ❔ | ❔ | ❔ | ✅ |
+| Message a running session | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Answer permission prompts from the app | 🟡 Background sessions only | ✅ | ✅ The real terminal | 🟡 Sessions run without prompts | ❔ |
+| Lists sessions started outside it, while they run | ✅ From any terminal | 🟡 Imports the last 30 days once, at first run | ❌ | ❔ | 🟡 Imports Claude Code and Codex sessions when you ask |
+| A worktree for each session | 🟡 Lists worktrees, doesn't create them | ✅ | 🟡 | ✅ | ✅ |
+| Diff of a session's changes | ❌ | ✅ | ❔ | ❔ | ✅ A guided review walkthrough |
+| Commit, push and open a PR from the app | ❌ | ✅ | ❔ | ❔ | ✅ |
+| Your PRs, review requests and mentions, with their sessions | ✅ | 🟡 Its own threads' PRs | ❔ | ❔ | 🟡 Its own threads' PRs |
+| Usage, plan limits and pace | ✅ | ✅ | ❔ | ✅ | 🟡 Spend by model; no plan limits found |
+| Phone or remote access | ❌ | ✅ | ✅ | ✅ | 🟡 A mobile layout, through a server you run |
+| Scheduled jobs | ❌ | ✅ (beta) | ❔ | ✅ | ✅ Bots on triggers and routines |
+| License | Apache-2.0 | MIT | Apache-2.0 | Apache-2.0 | Apache-2.0 |
 
-pitwall focuses on running many Claude Code sessions as one body of work, with leads and workers, a supervisor that waits for your click, and what each session needs from you. If you want several kinds of agent, a phone app, or diff and PR buttons, T3 Code has them today. If you want real terminals that keep running after you close the app, with phone access to them, try Herdr.
+pitwall focuses on running many Claude Code sessions as one body of work, with leads and workers, a supervisor that waits for your click, and what each session needs from you. If you want several kinds of agent, a phone app, or diff and PR buttons, T3 Code has them today. If you want real terminals that keep running after you close the app, with phone access to them, try Herdr. If you want an agent workspace with its own harness, any model provider, scheduled bots and a review walkthrough, and don't need Claude Code's own sessions, try n8n Werk.
 
 ## Choose what pitwall sends off your machine
 
-pitwall listens on 127.0.0.1 only, has no account, and sends no telemetry. Three features send data off your machine, and each has a flag that turns it off:
+pitwall listens on 127.0.0.1 only, has no account, and sends no telemetry. Four features send data off your machine, and each has a flag that turns it off:
 
 - **Recaps** send excerpts of each session's transcript to Haiku through `claude -p`, at most 500 calls a day. They use your Claude login unless pitwall's environment gives `claude` other credentials. `--no-recaps` turns them off.
 - **The supervisor** sends your messages to Opus through `claude -p`, with what its read-only tools return: your sessions' list, their recaps, their latest turns, and short excerpts of what you and Claude said in them, up to 30 days back, when it searches. It starts only once you open it or message it. `--no-supervisor` turns it off.
 - **Pull requests** come from `gh api graphql` on github.com, with your GitHub login. `--no-prs` turns it off.
+- **Lead notices** type a short message into a session you marked as a lead when one of its workers starts, waits on you or finishes, through pitwall's relay, a Haiku session: so the relay's call and the lead's next turn send it to Claude. pitwall's fixed words only: a name pitwall started the worker with, its short id and link, and what it waits on, never the worker's text. `--no-lead-notices` turns them off.
 
 [What pitwall reads and sends](docs/privacy.md) lists every file and command pitwall reads, exactly what each call sends, and what pitwall does only when you click.
 

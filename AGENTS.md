@@ -108,7 +108,7 @@ plugin/                  the pitwall plugin (W176), for the sessions pitwall wat
                          plugin's hand-off nudge, plugin/hooks/handoffNudge.mjs, for every session in this repo
                          .claude/settings.local.json, untracked, is a person's own (Efficiency)
 README.md                for newcomers: what pitwall is, install and run, what you can do, a feature comparison with
-                         T3 Code, Herdr and hub, what it sends off the machine, the roadmap; short, linking to the docs
+                         T3 Code, Herdr, hub and n8n Werk, what it sends off the machine, the roadmap; short, linking to the docs
                          below. Its <a id="configuration"> anchor stays: the app links to README#configuration
 CONTRIBUTING.md          for outside contributors: issues first, setup, the rules that matter most
 SECURITY.md              how to report a vulnerability (GitHub private vulnerability reporting) and the scope

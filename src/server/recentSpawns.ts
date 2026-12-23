@@ -12,6 +12,8 @@ export const RECENT_SPAWN_MS = 30_000;
 
 export class RecentSpawns {
   private readonly started = new Map<string, number>();
+  /** The name pitwall passed with `--name`, by short id, for as long as its spawn is recorded (W267's review, L1). */
+  private readonly names = new Map<string, string>();
 
   constructor(
     private readonly now: () => number = Date.now,
@@ -30,9 +32,27 @@ export class RecentSpawns {
     return at !== undefined && this.now() - at < this.windowMs;
   }
 
+  /**
+   * Notes the name pitwall started `shortId` with (`--name`: what you typed in New session or Start a
+   * worker…, or a spawn card you approved), after add(). Lead notices quote only such a name, never
+   * Claude Code's title made from the conversation.
+   */
+  noteName(shortId: string, name: string): void {
+    if (this.started.has(shortId)) this.names.set(shortId, name);
+  }
+
+  /** The name noted for `shortId` while it counts as just spawned; else undefined. */
+  nameOf(shortId: string): string | undefined {
+    return this.has(shortId) ? this.names.get(shortId) : undefined;
+  }
+
   /** Spawns are rate-limited (actions.ts), so this stays a handful of entries. */
   private prune(): void {
     const now = this.now();
-    for (const [shortId, at] of this.started) if (now - at >= this.windowMs) this.started.delete(shortId);
+    for (const [shortId, at] of this.started) {
+      if (now - at < this.windowMs) continue;
+      this.started.delete(shortId);
+      this.names.delete(shortId);
+    }
   }
 }

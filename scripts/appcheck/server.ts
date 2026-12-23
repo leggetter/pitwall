@@ -65,6 +65,7 @@ type Protocol = typeof import('../../src/shared/protocol.js');
 type Work = typeof import('../../src/server/work.js');
 type ContextLimitsModule = typeof import('../../src/server/contextLimits.js');
 type HandoffModeModule = typeof import('../../src/server/handoffMode.js');
+type LeadNoticesModule = typeof import('../../src/server/leadNotices.js');
 type ClaudeDefaultsModule = typeof import('../../src/server/claudeDefaults.js');
 type LinkCodesModule = typeof import('../../src/server/linkCodes.js');
 type TrustModule = typeof import('../../src/server/trust.js');
@@ -81,6 +82,8 @@ export interface Built {
   contextLimits: ContextLimitsModule;
   /** The hand-off mode's store and checks (W217), so the fake server answers HANDOFF_MODE_PATH and HANDOFF_THREAD_PATH as the real one. */
   handoffMode: HandoffModeModule;
+  /** Lead notices' setting (W267), so the fake server answers LEAD_NOTICES_PATH as the real one. */
+  leadNotices: LeadNoticesModule;
   /** Claude Code's defaults (W122), worked out from made-up settings files, never this machine's. */
   claudeDefaults: ClaudeDefaultsModule;
   /** The one-time codes for a pitwall link opened in a new tab (W175), so the fake issues and redeems them as the real server does. */
@@ -94,7 +97,7 @@ export interface Built {
 /** Imports the modules the fake server uses from a server build, such as dist. */
 export async function importBuilt(dist: string): Promise<Built> {
   const load = (path: string) => import(pathToFileURL(join(dist, path)).href);
-  const [security, staticFiles, protocol, work, claudeDefaults, linkCodes, trust, contextLimits, leadBrief, handoffMode] = await Promise.all([
+  const [security, staticFiles, protocol, work, claudeDefaults, linkCodes, trust, contextLimits, leadBrief, handoffMode, leadNotices] = await Promise.all([
     load('server/security.js'),
     load('server/static.js'),
     load('shared/protocol.js'),
@@ -105,8 +108,9 @@ export async function importBuilt(dist: string): Promise<Built> {
     load('server/contextLimits.js'),
     load('server/leadBrief.js'),
     load('server/handoffMode.js'),
+    load('server/leadNotices.js'),
   ]);
-  return { security: security as Security, static: staticFiles as Static, protocol: protocol as Protocol, work: work as Work, contextLimits: contextLimits as ContextLimitsModule, handoffMode: handoffMode as HandoffModeModule, claudeDefaults: claudeDefaults as ClaudeDefaultsModule, linkCodes: linkCodes as LinkCodesModule, trust: trust as TrustModule, leadBrief: leadBrief as LeadBriefModule };
+  return { security: security as Security, static: staticFiles as Static, protocol: protocol as Protocol, work: work as Work, contextLimits: contextLimits as ContextLimitsModule, handoffMode: handoffMode as HandoffModeModule, leadNotices: leadNotices as LeadNoticesModule, claudeDefaults: claudeDefaults as ClaudeDefaultsModule, linkCodes: linkCodes as LinkCodesModule, trust: trust as TrustModule, leadBrief: leadBrief as LeadBriefModule };
 }
 
 export interface Records {
@@ -139,6 +143,8 @@ export interface Records {
   contextLimitPosts: Array<{ overrides: unknown; status: number }>;
   /** Each POST of HANDOFF_MODE_PATH or HANDOFF_THREAD_PATH (W217): the path, the body sent, and the status it got. */
   handoffModePosts: Array<{ path: string; body: unknown; status: number }>;
+  /** Each POST of LEAD_NOTICES_PATH (W267): the body sent, and the status it got. */
+  leadNoticePosts: Array<{ body: unknown; status: number }>;
   /**
    * Each upload to ATTACHMENTS_PATH (W82), in the order they were answered: its name, type and size,
    * the status it got, and its id when kept. `aborted` is one the page gave up on before its answer.
@@ -208,6 +214,7 @@ const emptyRecords = (): Records => ({
   workPosts: [],
   contextLimitPosts: [],
   handoffModePosts: [],
+  leadNoticePosts: [],
   relays: [],
   flags: [],
   prDismissals: [],
@@ -334,6 +341,8 @@ export interface FakeServer {
   reset(options?: ResetOptions): void;
   /** The records cleared, and nothing else. */
   clearRecords(): void;
+  /** As `--no-lead-notices` (W267's review, L5): lead notices off for the run, POST refused, until reset(). */
+  leadNoticesOff(): void;
   /** Closes every attach socket with 1001, as pitwall does when it restarts (W206). */
   dropAttaches(): void;
   /** Writes made-up output to every open attach, as `claude attach` would draw it (W258). */
@@ -400,6 +409,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
   let limits = madeUpLimits();
   // The hand-off mode (W217): pitwall's own, `ask`, with no config file's and no lineage: each session is its own thread.
   let handoffModes = new built.handoffMode.HandoffModeStore();
+  let leadNotices = built.leadNotices.createLeadNoticeStore();
   /** The world's snapshot with the limits and hand-off mode that apply, as the real server's decorated views give it. */
   const snapshotNow = (): IndexSnapshot => handoffModes.decorate({ ...world.snapshot(), contextLimits: limits.limits() }, undefined);
   // The uploads kept (W82), by id, and the names that have had their one failure.
@@ -514,6 +524,13 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     if (method === 'GET' && url.pathname === protocol.RUN_RATE_PATH) return json(res, 200, world.runRate());
     if (method === 'GET' && url.pathname === protocol.CONTEXT_LIMITS_PATH) return json(res, 200, limits.settings());
     if (method === 'GET' && url.pathname === protocol.HANDOFF_MODE_PATH) return json(res, 200, handoffModes.settings());
+    if (method === 'GET' && url.pathname === protocol.LEAD_NOTICES_PATH) return json(res, 200, leadNotices.settings());
+    if (method === 'POST' && url.pathname === protocol.LEAD_NOTICES_PATH) {
+      const body = await readJson(req);
+      const result = leadNotices.update(body);
+      records.leadNoticePosts.push({ body, status: result.ok ? 200 : 400 });
+      return result.ok ? json(res, 200, result.settings) : json(res, 400, { error: result.error });
+    }
     if (method === 'POST' && url.pathname === protocol.HANDOFF_MODE_PATH) {
       const body = await readJson(req);
       const result = handoffModes.update(body);
@@ -1428,6 +1445,7 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
       work = madeUpWork();
       limits = madeUpLimits();
       handoffModes = new built.handoffMode.HandoffModeStore();
+      leadNotices = built.leadNotices.createLeadNoticeStore();
       uploaded.clear();
       failedOnce.clear();
       resumeOrder.listedFirst = false;
@@ -1439,6 +1457,9 @@ export async function startFakeServer(options: FakeServerOptions): Promise<FakeS
     },
     writeAttaches(output) {
       for (const ws of attachSockets) ws.send(Buffer.from(output, 'utf8'), { binary: true });
+    },
+    leadNoticesOff() {
+      leadNotices = built.leadNotices.createLeadNoticeStore({ off: true });
     },
     clearRecords() {
       records = emptyRecords();

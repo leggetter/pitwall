@@ -45,6 +45,7 @@ import { createClaudeDefaultsReader } from './server/claudeDefaults.js';
 import { createWorkStore } from './server/work.js';
 import { createContextLimitStore } from './server/contextLimits.js';
 import { HandoffModeStore } from './server/handoffMode.js';
+import { createLeadNoticeStore } from './server/leadNotices.js';
 import { isPitwallOwn } from './server/own.js';
 import { OwnPids } from './server/trust.js';
 import { createUsageSource } from './usage/service.js';
@@ -66,7 +67,7 @@ export const INTERVAL_MAX_SECONDS = 300;
 export const TOKEN_MIN_DIFFERENT = 8;
 
 export const USAGE = `Usage: pitwall [root...] [--config <path>] [--port <n>] [--interval <seconds>] [--no-open] [--no-prs] [--no-recaps] [--no-supervisor]
-              [--no-connectors] [--no-usage]
+              [--no-connectors] [--no-usage] [--no-lead-notices]
        pitwall --connector-tools <name> [--config <path>]
        pitwall --claude-ai-connectors
 
@@ -129,6 +130,10 @@ Options:
                         most every 5 minutes, which answers with no model call,
                         for the header's run rate. The Usage view's token
                         totals from your transcripts work either way.
+  --no-lead-notices     Never type a notice into a lead's session. Without it,
+                        pitwall tells a session you marked lead, through its
+                        relay, when one of its workers starts, waits on you or
+                        finishes, in pitwall's fixed words, rate-limited.
   -h, --help            Show this help.
   -v, --version         Show the version.
 
@@ -278,6 +283,8 @@ export type CliCommand =
       connectors: boolean;
       /** False with `--no-usage`: pitwall never runs `/usage` (W159). */
       usage: boolean;
+      /** False with `--no-lead-notices` (W267's review, L5): pitwall never types a notice into a lead. */
+      leadNotices: boolean;
     };
 
 export function parseCliArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): CliCommand {
@@ -299,6 +306,7 @@ export function parseCliArgs(argv: string[], env: NodeJS.ProcessEnv = process.en
         'connector-tools': { type: 'string' },
         'claude-ai-connectors': { type: 'boolean' },
         'no-usage': { type: 'boolean' },
+        'no-lead-notices': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
       },
@@ -333,6 +341,7 @@ export function parseCliArgs(argv: string[], env: NodeJS.ProcessEnv = process.en
     supervisor: !values['no-supervisor'],
     connectors: !values['no-connectors'],
     usage: !values['no-usage'],
+    leadNotices: !values['no-lead-notices'],
   };
 }
 
@@ -763,6 +772,12 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
     ...(config.handoffMode === undefined ? {} : { config: config.handoffMode }),
     ...(config.found ? { configFile: config.file } : {}),
   });
+  // Lead notices (W267): the config file's `leadNotices`, then the app's override for this run. On by default.
+  const leadNotices = createLeadNoticeStore({
+    ...(config.leadNotices === undefined ? {} : { config: config.leadNotices }),
+    ...(config.found ? { configFile: config.file } : {}),
+    ...(command.leadNotices ? {} : { off: true }),
+  });
   const relay = createRelayManager({ work: () => work.choice('relay') });
   // Session lineage (W167): what each session continues, from the listing's changes and what a job's files say. Ids and paths only; no off switch.
   const lineage = new LineageStore({ home: pitwallHome() });
@@ -830,6 +845,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
       work,
       contextLimits,
       handoffMode,
+      leadNotices,
       ...(config.editor === undefined ? {} : { defaultEditor: config.editor }),
       onAuthenticated: () => launchFileUsed?.(),
       webRoot: resolveWebRoot(),

@@ -11,6 +11,7 @@ import type { RelayManager } from './relay.js';
 import { startServerWithInternals } from './server.js';
 import type { WorkStore } from './work.js';
 import type { ContextLimitStore } from './contextLimits.js';
+import type { LeadNoticeStore } from './leadNotices.js';
 import type { HandoffModeStore } from './handoffMode.js';
 
 export { DEFAULT_PORT, PortInUseError } from './server.js';
@@ -103,6 +104,8 @@ export interface ServerOptions {
   contextLimits?: ContextLimitStore;
   /** The hand-off mode (W217): the config file's and the app's, and each thread's. Default: a new one on pitwallHome. */
   handoffMode?: HandoffModeStore;
+  /** Lead notices (W267): the config file's `leadNotices` and the app's override. Default: on. */
+  leadNotices?: LeadNoticeStore;
   /**
    * The Usage view's source (W158): the one the CLI makes with createUsageSource(), so the indexer can
    * hide its `/usage` call. The server serves USAGE_PATH from it, End session refuses its call, and
