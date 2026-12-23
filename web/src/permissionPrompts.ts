@@ -35,8 +35,8 @@ export interface InputField {
 export const DESCRIPTION_NOTE = "the session's own words";
 export const JSON_NOTE = 'as JSON';
 
-/** A string that would read as another kind of value, or as nothing, so it's drawn in quotes: "", "true", "12". */
-const READS_AS_VALUE = /^\s*(?:true|false|null|-?\d[\d.eE+-]*)?\s*$/;
+/** A string that would read as another kind of value, or as nothing, so it's drawn as JSON: "", "true", "12", and "\"true\"", its own quotes in it. */
+const READS_AS_VALUE = /^[\s"]*(?:true|false|null|-?\d[\d.eE+-]*)?[\s"]*$/;
 
 /**
  * Every field of `input`, each once and whole, never shortened. A `description` goes last: in Claude
@@ -56,7 +56,7 @@ export function inputFields(input: Record<string, unknown>): InputField[] {
 export const PERMISSIONS_LABEL = 'Permission prompts';
 export const NO_INPUT = 'It has no input.';
 export const SUBAGENT_NOTE = 'One of its sub-agents asks.';
-export const PERMISSION_NOTE = 'Allow lets this one call run, as shown. The session shows the same prompt in its terminal: the first answer counts.';
+export const PERMISSION_NOTE = 'Allow lets this one call run, as shown. The session shows the same prompt in its terminal: the first answer counts, even while this card is still here.';
 
 /** Whether the session's transcript has the call too: often Claude Code writes it there only once it's answered (W263). */
 export const MATCHES_NOTE = "Matches the session's transcript.";

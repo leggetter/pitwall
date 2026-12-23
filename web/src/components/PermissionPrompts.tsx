@@ -54,11 +54,13 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
   const headingId = useId();
   const root = useRef<HTMLElement>(null);
   const ids = items.map((item) => item.prompt.id).join(' ');
+  // What moves the buttons: a card that comes or goes, or its transcript line changing.
+  const layout = items.map((item) => `${item.prompt.id}:${item.prompt.inTranscript}`).join(' ');
   const [armedFor, setArmedFor] = useState<string>();
   useEffect(() => {
-    const timer = setTimeout(() => setArmedFor(ids), ARM_MS);
+    const timer = setTimeout(() => setArmedFor(layout), ARM_MS);
     return () => clearTimeout(timer);
-  }, [ids]);
+  }, [layout]);
 
   // The card focus was last in, until focus goes somewhere else.
   const focused = useRef<string | undefined>(undefined);
@@ -85,7 +87,7 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
       }}
     >
       {items.map((item) => (
-        <PermissionCard key={item.prompt.id} item={item} armed={armedFor === ids} onOpen={onOpen} />
+        <PermissionCard key={item.prompt.id} item={item} armed={armedFor === layout} onOpen={onOpen} />
       ))}
     </ul>
   );

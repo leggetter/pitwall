@@ -40,21 +40,21 @@
 }
 
 .permission-prompts .approval-label bdi {
+  overflow-wrap: anywhere;
   font-family: var(--pw-font-mono);
+  white-space: pre-wrap;
 }
 
-/* In the Session view the tab under it keeps its room: at most half the window, then the cards scroll, their buttons in view. */
+/*
+ * In the Session view the tab under it keeps its room: at most half the window, then the cards scroll. Their
+ * buttons scroll with them, after the last field: in view, they let you allow a field you hadn't seen (F1).
+ */
 .permission-prompts-scroll {
   min-height: 0;
   max-height: 50vh;
   flex: none;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-
-.permission-prompts-scroll .approval-actions {
-  position: sticky;
-  bottom: 0;
 }
 
 @media (max-height: 760px) {

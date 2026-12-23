@@ -120,6 +120,16 @@ describe('the card in Needs you', () => {
     expect(isOff(button(cards()[0]!, 'Allow'))).toBe(false);
   });
 
+  it('takes no click for a moment after its transcript line changes, which moves the buttons', async () => {
+    const { posts, update } = show(asking([prompt('p1', { inTranscript: false })]));
+    await pass(ARM_MS);
+    update(asking([prompt('p1')]));
+    expect(isOff(button(cards()[0]!, 'Allow'))).toBe(true);
+    await pass(ARM_MS);
+    expect(isOff(button(cards()[0]!, 'Allow'))).toBe(false);
+    expect(posts).toEqual([]);
+  });
+
   it('says when it was no longer waiting, and when pitwall failed', async () => {
     show(asking([prompt('p1')]), 404);
     await pass(ARM_MS);
@@ -146,11 +156,12 @@ describe('the Session view', () => {
 describe('inputFields()', () => {
   it('gives every field whole, a description last, and nothing that reads as another value', () => {
     const long = `${'x'.repeat(50_000)}\nend`;
-    const input = JSON.parse(`{"description":"d","content":${JSON.stringify(long)},"on":true,"text":"true","empty":"","blank":" \\n","n":5,"none":null,"list":[1,"a\u202e"],"__proto__":{"x":1}}`) as Record<string, unknown>;
+    const input = JSON.parse(`{"description":"d","content":${JSON.stringify(long)},"on":true,"text":"true","quoted":"\\"true\\"","empty":"","blank":" \\n","n":5,"none":null,"list":[1,"a\u202e"],"__proto__":{"x":1}}`) as Record<string, unknown>;
     expect(inputFields(input).map((each) => [each.key, each.text, each.note])).toEqual([
       ['content', long, undefined],
       ['on', 'true', undefined],
       ['text', '"true"', undefined],
+      ['quoted', '"\\"true\\""', undefined],
       ['empty', '""', undefined],
       ['blank', '" \\n"', undefined],
       ['n', '5', undefined],

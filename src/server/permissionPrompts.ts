@@ -77,6 +77,9 @@ export const PERMISSION_WAIT = 'permission prompt';
 /** How long Claude Code may take to list the session as waiting, before the prompt is let go. */
 export const WAITING_GRACE_MS = 10_000;
 
+/** How long a click waits for a fresh listing, before it goes on what the last one said. */
+export const LISTING_MS = 2_000;
+
 /** How long a prompt is held in all: under the hook's own timeout, 600 s in hooks.json, so pitwall ends it first. */
 export const HOLD_MS = 580_000;
 
@@ -129,18 +132,20 @@ export function sameJson(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
 }
 
+/** Whether Claude Code lists the session as waiting on a permission prompt. */
+const isWaiting = (row: SessionSummary | undefined) => row?.status === 'waiting' && row.waitingFor === PERMISSION_WAIT;
+
 /** Whether `call` is what `ask` asks to run: that tool, with exactly that input. */
 const isCallOf = (call: RecentCall, ask: Pick<PermissionAsk, 'toolName' | 'input'>) => call.name === ask.toolName && sameJson(call.input, ask.input);
 
 /**
  * The pending call the request is for: this tool, this input, no result, not already held to another
- * prompt. Of the newest message that has one, its first: parallel calls prompt in order, and an older
- * message's call with no result was left behind by a turn that was cut off.
+ * prompt. Only of the newest message with a call, and its first: parallel calls prompt in order, and an
+ * older message's call with no result was left behind by a turn that was cut off (the security review's F3).
  */
 export function pendingCall(recent: RecentCalls, ask: Pick<PermissionAsk, 'toolName' | 'input'>, taken: ReadonlySet<string>): string | undefined {
-  const matches = recent.calls.filter((call) => !recent.answered.has(call.id) && isCallOf(call, ask));
-  const newest = matches.at(-1);
-  return matches.find((call) => call.messageId === newest?.messageId && !taken.has(call.id))?.id;
+  const newest = recent.calls.at(-1);
+  return recent.calls.find((call) => call.messageId === newest?.messageId && !recent.answered.has(call.id) && !taken.has(call.id) && isCallOf(call, ask))?.id;
 }
 
 /** Proves to the hook that this run of pitwall answered its request: only a holder of the answer key, which no request carries, can make it. */
@@ -174,6 +179,7 @@ export interface PermissionPromptsOptions {
   verifyStepMs?: number;
   graceMs?: number;
   holdMs?: number;
+  listingMs?: number;
 }
 
 export interface PermissionPrompts {
@@ -256,10 +262,23 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
     if (shown(each)) changed();
   };
 
+  /** The next listing, asked for now: undefined when none comes in time, or Claude Code's own list failed. */
+  const freshListing = (): Promise<IndexSnapshot | undefined> =>
+    new Promise((resolve) => {
+      const done = (snapshot: IndexSnapshot | undefined) => {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(snapshot?.source.ok === true ? snapshot : undefined);
+      };
+      const timer = setTimeout(() => done(undefined), options.listingMs ?? LISTING_MS);
+      const unsubscribe = indexer.subscribe(done);
+      indexer.pollSoon();
+    });
+
   /** What a listing says of it: waiting, or no longer, or not there. */
   const look = (each: Held, row: SessionSummary | undefined): void => {
     if (row === undefined || row.finished || row.ended === true) return each.settle(undefined);
-    if (row.status === 'waiting' && row.waitingFor === PERMISSION_WAIT) {
+    if (isWaiting(row)) {
       each.missed = false;
       if (!each.waited) {
         each.waited = true;
@@ -330,7 +349,12 @@ export function createPermissionPrompts(options: PermissionPromptsOptions): Perm
     async answer(sessionId, id, behavior) {
       const each = held.get(id);
       if (each === undefined || each.ask.sessionId !== sessionId || !shown(each)) return 'gone';
-      // A fresh look, so a prompt you have just answered in the terminal doesn't read as answered here.
+      // A fresh listing and a fresh read, so a prompt you have just answered in the terminal doesn't read as
+      // answered here. While another prompt keeps the session waiting, a call you allowed there is told only
+      // by its result, so the card says the first answer counts even while it's up.
+      const listing = await freshListing();
+      if (held.get(id) !== each) return 'gone';
+      if (listing !== undefined && !isWaiting(findSession(listing, sessionId))) return 'gone';
       await read(each, true);
       if (held.get(id) !== each) return 'gone';
       each.settle(behavior);

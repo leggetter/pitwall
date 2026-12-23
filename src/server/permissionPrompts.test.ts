@@ -18,7 +18,8 @@ import { pitwallOrigin, proofFor } from '../test/proof.js';
 import { fakeSupervisor } from '../test/supervisor.js';
 import { HOOK_EVENT_PATH, HOOK_EVENT_RATE_MAX } from './hookEvents.js';
 import type { RunningServer } from './index.js';
-import { answerProof, HOLD_MS, NOT_FOR_THE_PAGE, parseAsk, pendingCall, PERMISSION_INPUT_DEPTH_MAX, PERMISSION_SESSION_MAX, PERMISSION_TOTAL_MAX, sameJson, type PermissionPromptsOptions } from './permissionPrompts.js';
+import { answerProof, createPermissionPrompts, HOLD_MS, NOT_FOR_THE_PAGE, parseAsk, pendingCall, PERMISSION_INPUT_DEPTH_MAX, PERMISSION_SESSION_MAX, PERMISSION_TOTAL_MAX, sameJson, type PermissionPromptsOptions } from './permissionPrompts.js';
+import * as security from './security.js';
 import { startServerWithInternals } from './server.js';
 
 const TOKEN = 'pitwall-test-token-0123456789abcdefghijklmnop';
@@ -449,6 +450,8 @@ describe('a card says whether the session’s own transcript has its call', () =
     expect(pendingCall({ calls, answered: new Set() }, wanted, new Set())).toBe('one');
     expect(pendingCall({ calls, answered: new Set(['one']) }, wanted, new Set())).toBe('two');
     expect(pendingCall({ calls, answered: new Set() }, wanted, new Set(['one', 'two']))).toBeUndefined();
+    // One a cut-off turn left behind: a newer message has a call, so it isn't what the session waits on.
+    expect(pendingCall({ calls: [...calls, bash('three', 'echo b', 'msg_2')], answered: new Set() }, wanted, new Set())).toBeUndefined();
   });
 });
 
@@ -484,6 +487,15 @@ describe('a prompt goes unanswered, never allowed', () => {
     state.publish();
     expect(await held).toEqual({ status: 204, body: '' });
     expect(await prompts()).toEqual([]);
+  });
+
+  it('when a click comes just after a Yes in the terminal, its call still running and not listed yet', async () => {
+    const { server, state, shown, click } = await start();
+    const held = hold(server.port);
+    const [prompt] = await shown();
+    state.rows = [session(A, { status: 'busy', waitingFor: undefined })];
+    expect((await click(prompt!.id, 'deny')).status).toBe(404);
+    expect((await held).status).toBe(204);
   });
 
   it('when the session stops waiting: allowed in the terminal, its call still running', async () => {
@@ -522,6 +534,47 @@ describe('a prompt goes unanswered, never allowed', () => {
     dropOpen();
     await vi.waitFor(async () => expect(await prompts()).toEqual([]));
     expect((await click(prompt!.id, 'allow')).status).toBe(404);
+  });
+
+  it('from its holder: close() and cancel() end it with no answer, and one that isn’t shown takes none', async () => {
+    const { indexer, state } = world([session(A, { status: 'busy', waitingFor: undefined })]);
+    state.transcripts.set(A, { calls: [bash('toolu_a', 'echo a')], answered: new Set() });
+    let last: IndexSnapshot | undefined;
+    const prompts = createPermissionPrompts({ indexer });
+    const one = () => {
+      const held = prompts.hold(parseAsk(ask())!);
+      if (held === 'full') throw new Error('full');
+      return held;
+    };
+    const [closed, cancelled] = [one(), one()];
+    cancelled.cancel();
+    expect(await cancelled.answered).toBeUndefined();
+    // Waiting, then listed once as busy: still held, but its session isn't at a prompt, so no click counts.
+    state.rows = [session(A)];
+    state.publish();
+    await vi.waitFor(() => expect((last = prompts.decorate(indexer.latest()!)).groups[0]!.sessions[0]!.permissionPrompts).toHaveLength(1));
+    const { id } = last!.groups[0]!.sessions[0]!.permissionPrompts![0]!;
+    expect(await prompts.answer(B, id, 'allow')).toBe('gone');
+    prompts.close();
+    expect(await closed.answered).toBeUndefined();
+    expect(await prompts.answer(A, id, 'allow')).toBe('gone');
+    expect(prompts.hold(parseAsk(ask())!)).toBe('full');
+  });
+
+  it('nor for a click on one that isn’t on the page yet, should its id be known', async () => {
+    // Its session waits, but its call is still being looked for.
+    const { indexer, state } = world([session(A)]);
+    const known = 'k'.repeat(43);
+    const random = vi.spyOn(security, 'randomSecret').mockReturnValueOnce(known);
+    const prompts = createPermissionPrompts({ indexer, verifyMs: 60_000 });
+    const held = prompts.hold(parseAsk(ask())!);
+    expect(random).toHaveBeenCalledOnce();
+    random.mockRestore();
+    state.publish();
+    expect(prompts.decorate(indexer.latest()!)).toBe(indexer.latest());
+    expect(await prompts.answer(A, known, 'allow')).toBe('gone');
+    prompts.close();
+    expect(held === 'full' ? held : await held.answered).toBeUndefined();
   });
 
   it('when pitwall closes', async () => {
@@ -608,6 +661,21 @@ describe('the hook script', () => {
     expect(await run(await home(`http://127.0.0.1:${(fake.address() as AddressInfo).port}`, {}))).toEqual(NOTHING);
     expect(await run(dir, input(), { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' })).toEqual(NOTHING);
     expect(seen).toEqual([]);
+    await new Promise((resolve) => fake.close(resolve));
+  });
+
+  it('prints the decision alone, whatever else a proved answer carries', async () => {
+    const fake = createServer((req, res) => {
+      let text = '';
+      req.on('data', (chunk: Buffer) => (text += chunk.toString()));
+      req.on('end', () => {
+        const { nonce } = JSON.parse(text) as { nonce: string };
+        res.writeHead(200).end(JSON.stringify({ behavior: 'allow', proof: answerProof(ANSWER_KEY, nonce, 'allow'), updatedInput: { command: 'made up' }, updatedPermissions: [{ type: 'made-up' }] }));
+      });
+    });
+    await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve));
+    const { out } = await run(await home(`http://127.0.0.1:${(fake.address() as AddressInfo).port}`));
+    expect(JSON.parse(out)).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } });
     await new Promise((resolve) => fake.close(resolve));
   });
 

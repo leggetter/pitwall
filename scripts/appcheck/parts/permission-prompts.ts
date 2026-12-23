@@ -47,7 +47,7 @@ const part: Part = {
       await page.waitFor('its row to leave', `!${rowNames}.includes(${q(NAMES.prompting)})`);
     });
 
-    await t.step('the Session view: a long input scrolls, says how long it is and draws hidden characters as codes, with the buttons in view; Deny answers it', async () => {
+    await t.step('the Session view: a long input scrolls, says how long it is and draws hidden characters as codes, with the buttons after the last field; Deny answers it', async () => {
       await showing(t, [long()], '?view=needs-you');
       await page.waitFor('the card in Needs you', `!!${card('made-up-prompt-2')}`);
       await page.settle(300);
@@ -57,13 +57,16 @@ const part: Part = {
       const look = await page.evaluate<Record<string, unknown>>(`(() => {
         const c = ${card('made-up-prompt-2', VIEW)};
         const text = c.querySelector('[data-input-field="command"] .approval-text');
-        const deny = ${button('made-up-prompt-2', 'Deny', VIEW)}.getBoundingClientRect();
+        const last = [...c.querySelectorAll('[data-input-field]')].at(-1);
+        const box = c.closest('.permission-prompts-scroll');
+        const early = box.scrollHeight > box.clientHeight + 1 && ${button('made-up-prompt-2', 'Allow', VIEW)}.getBoundingClientRect().top < box.getBoundingClientRect().bottom;
+        const after = ${button('made-up-prompt-2', 'Allow', VIEW)}.getBoundingClientRect().top >= last.getBoundingClientRect().bottom;
         const tabs = ${VIEW}.querySelector('.session-tabs').getBoundingClientRect();
         return { title: c.querySelector('h4').textContent, scrolls: text.scrollHeight > text.clientHeight + 1, whole: text.textContent.endsWith('EOF # U+202Egnp.exeU+200B'), codes: text.querySelectorAll('.approval-hidden').length,
           note: /43 lines|42 lines/.test(c.textContent) && c.textContent.includes('scroll to read it all before you allow it'), noTerminalNote: ${VIEW}.querySelector('.session-view-waiting-note') === null, unfound: c.textContent.includes("couldn't find this call in the session's transcript"), sub: c.textContent.includes('One of its sub-agents asks.'),
-          deny: document.elementFromPoint(deny.left + deny.width / 2, deny.top + deny.height / 2)?.closest('button')?.textContent.trim(), above: deny.bottom <= tabs.top + 1, tabs: tabs.bottom <= innerHeight };
+          early, after, inside: box.getBoundingClientRect().bottom <= tabs.top + 1, tabs: tabs.bottom <= innerHeight };
       })()`);
-      t.expectEqual(look, { title: 'Allow Bash?', scrolls: true, whole: true, codes: 2, note: true, noTerminalNote: true, unfound: true, sub: true, deny: 'Deny', above: true, tabs: true }, 'the card in the Session view');
+      t.expectEqual(look, { title: 'Allow Bash?', scrolls: true, whole: true, codes: 2, note: true, noTerminalNote: true, unfound: true, sub: true, early: false, after: true, inside: true, tabs: true }, 'the card in the Session view');
       t.expect(await page.evaluate<boolean>(fits('made-up-prompt-2', VIEW)), 'the card fits the window');
       await page.waitFor('Deny to be on', armed('made-up-prompt-2', VIEW));
       await t.shot('session-view');

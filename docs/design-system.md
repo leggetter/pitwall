@@ -1355,7 +1355,7 @@ A session's permission prompts (W263), answered from the page: `PermissionPrompt
 - **The card:** "‹session› asks to use ‹tool›", or "Allow ‹tool›?" in the session's own view; when it asked; whether the transcript has the same call; a line when a sub-agent asks, and one when the session has several prompts; then every field of the input, and Allow, Deny and, in Needs you, Open session.
 - **The input is exact and whole:** in the code font, text only, each field at most eight lines tall (four in a window 760 px high or less) before it scrolls, and then it says how long it is. A character that wouldn't show as itself is drawn as its code, and all of it runs left to right in the order it goes. A `description` goes last, marked "the session's own words", since it can disagree with the command.
 - **Allow and Deny are off for 500 ms** each time the cards change, so a click can't land on a card that has just moved there.
-- **In the Session view** the cards take at most half the window, then scroll, with the buttons in view.
+- **In the Session view** the cards take at most half the window, then scroll. The buttons come after the last field and scroll with it, so Allow is never in view beside a field that isn't.
 - **Focus** in a card that goes moves to the next card's heading, else to the list's or the view's heading.
 
 ### Finished section
