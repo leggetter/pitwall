@@ -53,6 +53,24 @@ export function inputFields(input: Record<string, unknown>): InputField[] {
   });
 }
 
+/** Where a card is, from the top of the box it scrolls in: its heading's top and its own bottom. */
+export interface CardPlace {
+  heading: number;
+  bottom: number;
+}
+
+/**
+ * After cards went, the first of them at `gone` in the order they were in: the card to show from its heading,
+ * if any. It's the one the box's top edge cuts through, with its Allow maybe under the pointer, when it moved:
+ * one after a card that went, or any once the box is at its end, which pulled it down. A card that didn't
+ * move is left where it's being read.
+ */
+export function cardMoved(places: readonly CardPlace[], gone: number, atEnd: boolean): number | undefined {
+  if (gone < 0) return undefined;
+  const cut = places.findIndex((each) => each.heading < 0 && each.bottom > 0);
+  return cut !== -1 && (cut >= gone || atEnd) ? cut : undefined;
+}
+
 export const PERMISSIONS_LABEL = 'Permission prompts';
 export const NO_INPUT = 'It has no input.';
 export const SUBAGENT_NOTE = 'One of its sub-agents asks.';

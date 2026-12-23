@@ -17,6 +17,7 @@ import { ApiContext } from '../api.js';
 import { plainText } from '../format.js';
 import {
   answerPermission,
+  cardMoved,
   inputFields,
   inputLengthNote,
   MATCHES_NOTE,
@@ -62,14 +63,14 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
     return () => clearTimeout(timer);
   }, [layout]);
 
-  // When a card goes, the next slides up into its place, its buttons where the last one's were: bring its heading
-  // into view, so it doesn't read as the card that went (the second review's N1).
+  // When a card goes, another can move into its place, its buttons where the last one's were: bring its heading
+  // into view, so it doesn't read as the card that went (the second and third reviews).
   const order = useRef<string[]>([]);
   useLayoutEffect(() => {
     const now = ids === '' ? [] : ids.split(' ');
     const gone = order.current.findIndex((id) => !now.includes(id));
     order.current = now;
-    if (gone >= 0) root.current?.querySelectorAll('[data-permission-prompt] h4')[gone]?.scrollIntoView?.({ block: 'nearest' });
+    if (gone >= 0 && root.current) showMoved(root.current, gone);
   }, [ids]);
 
   // The card focus was last in, until focus goes somewhere else.
@@ -115,6 +116,22 @@ export function PermissionPrompts({ items, onOpen, onEmpty }: PermissionPromptsP
       )}
     </section>
   );
+}
+
+/** Scrolls to the heading of the card that moved under the box's top edge when the one at `gone` went. */
+function showMoved(section: HTMLElement, gone: number): void {
+  const cards = [...section.querySelectorAll<HTMLElement>('[data-permission-prompt]')];
+  let top = 0;
+  let atEnd = false;
+  for (let box = cards[0]?.parentElement; box; box = box.parentElement) {
+    if (getComputedStyle(box).overflowY === 'visible') continue;
+    top = Math.max(top, box.getBoundingClientRect().top);
+    if (box.scrollTop > 0 && box.scrollTop + box.clientHeight >= box.scrollHeight - 1) atEnd = true;
+  }
+  const headings = cards.map((card) => card.querySelector('h4')!);
+  const places = cards.map((card, i) => ({ heading: headings[i]!.getBoundingClientRect().top - top, bottom: card.getBoundingClientRect().bottom - top }));
+  const moved = cardMoved(places, gone, atEnd);
+  if (moved !== undefined) headings[moved]!.scrollIntoView({ block: 'nearest' });
 }
 
 function PermissionCard({ item, armed, onOpen }: { item: ListedPermissionPrompt; armed: boolean; onOpen: PermissionPromptsProps['onOpen'] }) {

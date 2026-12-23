@@ -8,7 +8,7 @@ import { ApiContext, createApiClient, type FetchLike } from '../api.js';
 import { AttachContext, type AttachEnv } from '../attach.js';
 import { memoryNavigation } from '../selection.js';
 import { fakeSockets, group, NOW, session, snapshot } from '../test/fixtures.js';
-import { inputFields, MATCHES_NOTE, NOT_FOUND_NOTE, PERMISSION_GONE, permissionPromptsOf, severalNote } from '../permissionPrompts.js';
+import { inputFields, MATCHES_NOTE, NOT_FOUND_NOTE, PERMISSION_GONE, permissionPromptsOf, severalNote, cardMoved } from '../permissionPrompts.js';
 import { AppShell } from './AppShell.js';
 import { ARM_MS } from './PermissionPrompts.js';
 import type { TerminalHandle } from './Terminal.js';
@@ -130,25 +130,6 @@ describe('the card in Needs you', () => {
     expect(posts).toEqual([]);
   });
 
-  it('brings the next card’s heading into view when one goes, and not when the first comes', () => {
-    const seen: string[] = [];
-    const scroll = vi.fn(function (this: Element) {
-      if (this.closest('[data-permission-prompt]')) seen.push(this.closest<HTMLElement>('[data-permission-prompt]')!.dataset.permissionPrompt!);
-    });
-    const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scroll });
-    try {
-      const { update } = show(asking([]));
-      update(asking([prompt('p1'), prompt('p2'), prompt('p3')]));
-      expect(seen).toEqual([]);
-      update(asking([prompt('p1'), prompt('p3')]));
-      expect(seen).toEqual(['p3']);
-    } finally {
-      if (before) Object.defineProperty(Element.prototype, 'scrollIntoView', before);
-      else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-    }
-  });
-
   it('says when it was no longer waiting, and when pitwall failed', async () => {
     show(asking([prompt('p1')]), 404);
     await pass(ARM_MS);
@@ -169,6 +150,20 @@ describe('the Session view', () => {
     fireEvent.click(button(card!, 'Deny'));
     await pass(0);
     expect(posts).toEqual([{ url: permissionAnswerPath(ID, 'p1'), body: { behavior: 'deny' } }]);
+  });
+});
+
+describe('cardMoved()', () => {
+  const [above, cut, below] = [{ heading: -400, bottom: -10 }, { heading: -300, bottom: 40 }, { heading: 60, bottom: 400 }];
+  it.each([
+    ['the next, when the one before it goes', [cut, below], 0, false, 0],
+    ['the one before, pulled down when the last goes', [above, cut], 2, true, 1],
+    ['the one before, pulled down when a short one stays after it', [cut, below], 1, true, 0],
+    ['none, when one below the card being read goes', [cut, below], 1, false, undefined],
+    ['none, when the top edge cuts no card', [above, below], 0, true, undefined],
+    ['none, when no card went', [cut, below], -1, true, undefined],
+  ] as const)('shows %s', (_name, places, gone, atEnd, shown) => {
+    expect(cardMoved(places, gone, atEnd)).toBe(shown);
   });
 });
 

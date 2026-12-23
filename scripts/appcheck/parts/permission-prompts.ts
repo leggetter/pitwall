@@ -4,7 +4,7 @@
 import type { PermissionPrompt } from '../../../src/shared/protocol.js';
 import { NAMES } from '../fixtures.js';
 import type { Case, Part } from '../runner.js';
-import { rowNames, VIEW, viewName } from './_dom.js';
+import { rowNames, VIEW, viewName, viewTab, viewTabButton } from './_dom.js';
 
 const q = JSON.stringify;
 const LONG = `cat > notes.md <<'EOF'\n${Array.from({ length: 40 }, (_, i) => `Made-up line ${i + 1} of the notes.`).join('\n')}\nEOF`;
@@ -77,25 +77,63 @@ const part: Part = {
       t.expectEqual(server.records.permissionAnswers, [{ name: NAMES.prompting, id: 'made-up-prompt-2', body: { behavior: 'deny' }, status: 200 }], 'one deny, for that prompt');
     });
 
-    await t.step('two prompts: when the first goes while you read its end, the next shows from its heading, not at its buttons', async () => {
-      const [first, second] = [edit('made-up-prompt-3', 'src/export.ts'), edit('made-up-prompt-4', 'src/retry.ts')];
-      await showing(t, [first, second], '?view=needs-you');
-      await page.waitFor('the first card in Needs you', `!!${card(first.id)}`);
+    /** Needs you or the Session view with three tall cards, `read` scrolled to its buttons or its top, then `gone` answered elsewhere: what's in the box. */
+    const afterOneGoes = async (inView: boolean, read: number, where: 'buttons' | 'top', gone: number) => {
+      const cards = [edit('made-up-prompt-3', 'src/export.ts'), edit('made-up-prompt-4', 'src/retry.ts'), edit('made-up-prompt-5', 'src/queue.ts')];
+      await showing(t, cards, '?view=needs-you');
+      await page.waitFor('the first card in Needs you', `!!${card(cards[0]!.id)}`);
       await page.settle(300);
-      await page.click('Open session', button(first.id, 'Open session'));
-      await page.waitFor('both cards in the view', `!!${card(second.id, VIEW)}`);
-      const id = await page.evaluate<string>(`new URLSearchParams(location.search).get('session')`);
-      await page.evaluate(`${button(first.id, 'Allow', VIEW)}.scrollIntoView({ block: 'end' })`);
-      server.world.permissionPrompts(id, [second]);
+      const root = inView ? VIEW : `document.querySelector('.session-list')`;
+      if (inView) {
+        await page.click('Open session', button(cards[0]!.id, 'Open session'));
+        await page.waitFor('the cards in the view', `!!${card(cards[2]!.id, VIEW)}`);
+        await page.settle(100);
+      }
+      const id = await page.evaluate<string>(`[...document.querySelectorAll('.session-list [data-open-session]')].find((el) => el.textContent.trim() === ${q(NAMES.prompting)}).dataset.openSession`);
+      await page.evaluate(where === 'buttons' ? `${button(cards[read]!.id, 'Allow', root)}.scrollIntoView({ block: 'end' })` : `${card(cards[read]!.id, root)}.querySelector('h4').scrollIntoView({ block: 'start' })`);
+      server.world.permissionPrompts(id, cards.filter((_, i) => i !== gone));
       server.broadcast();
-      await page.waitFor('the first card to go', `!${card(first.id, VIEW)}`);
-      const seen = await page.evaluate(`(() => {
-        const box = ${VIEW}.querySelector('.permission-prompts-scroll').getBoundingClientRect();
-        const within = (el) => { const r = el.getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1; };
-        const c = ${card(second.id, VIEW)};
-        return { heading: within(c.querySelector('h4')), allow: within(${button(second.id, 'Allow', VIEW)}) };
+      await page.waitFor('the card to go', `!${card(cards[gone]!.id, root)}`);
+      return page.evaluate(`(() => {
+        const left = [...${root}.querySelectorAll('[data-permission-prompt]')];
+        let [top, bottom] = [0, innerHeight];
+        for (let p = left[0].parentElement; p; p = p.parentElement) if (getComputedStyle(p).overflowY !== 'visible') { const r = p.getBoundingClientRect(); top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom); }
+        const cut = left.find((c) => c.querySelector('h4').getBoundingClientRect().top < top - 1 && c.getBoundingClientRect().bottom > top + 1);
+        const within = (el) => { const r = el.getBoundingClientRect(); return r.top >= top - 1 && r.bottom <= bottom + 1; };
+        const files = (els) => els.map((el) => el.closest('[data-permission-prompt]').querySelector('[data-input-field="file_path"] .approval-text').textContent);
+        return { first: files(left.map((c) => c.querySelector('h4')).filter(within))[0], cut: cut ? files([cut]) : [] };
       })()`);
-      t.expectEqual(seen, { heading: true, allow: false }, "the next card's heading is in view, and its Allow isn't");
+    };
+
+    await t.step('three prompts: one answered elsewhere never leaves another at its buttons, and never moves the one being read', async () => {
+      for (const inView of [false, true]) {
+        const place = inView ? 'in the Session view' : 'in Needs you';
+        t.expectEqual(await afterOneGoes(inView, 0, 'buttons', 0), { first: 'src/retry.ts', cut: [] }, `${place}, the first goes, read to its end: the next shows from its heading`);
+        t.expectEqual(await afterOneGoes(inView, 2, 'buttons', 2), { first: 'src/retry.ts', cut: [] }, `${place}, the last goes, read to its end: the one before shows from its heading`);
+        t.expectEqual(await afterOneGoes(inView, 0, 'top', 1), { first: 'src/export.ts', cut: [] }, `${place}, the second goes while you read the first from its top: it stays`);
+      }
+    });
+
+    await t.step('the Session view, on a long conversation: the cards keep their room, and Allow can be reached', async () => {
+      await showing(t, [long()], '?view=needs-you');
+      await page.waitFor('the card in Needs you', `!!${card('made-up-prompt-2')}`);
+      await page.settle(300);
+      await page.click('Open session', button('made-up-prompt-2', 'Open session'));
+      await page.waitFor('the card in the view', `!!${card('made-up-prompt-2', VIEW)}`);
+      await page.click('Conversation', viewTabButton('Conversation'));
+      await page.waitFor('the Conversation tab', `${viewTab} === 'Conversation'`);
+      const height = await page.evaluate<number>(`(() => {
+        const body = ${VIEW}.querySelector('.session-view-body[role="tabpanel"]:not([hidden])');
+        const tall = document.createElement('div');
+        tall.style.height = '30000px';
+        body.append(tall);
+        return ${VIEW}.querySelector('.permission-prompts-scroll').clientHeight;
+      })()`);
+      t.expect(height >= 90, 'the cards have at least 90 px', height);
+      await page.evaluate(`${button('made-up-prompt-2', 'Allow', VIEW)}.scrollIntoView({ block: 'nearest' })`);
+      await page.waitFor('Allow to be on', armed('made-up-prompt-2', VIEW));
+      await page.click('Allow', button('made-up-prompt-2', 'Allow', VIEW));
+      await page.waitFor('the card to go', `!${card('made-up-prompt-2')}`);
     });
   },
 };
