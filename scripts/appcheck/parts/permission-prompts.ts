@@ -130,6 +130,8 @@ const part: Part = {
       server.world.permissionPrompts(id, [second]);
       server.broadcast();
       await page.waitFor('the card to go', `!${card(first.id)}`);
+      // Its heading where the list would show it, but for the view over it.
+      await page.evaluate(`${card(second.id, list)}.querySelector('h4').scrollIntoView({ block: 'center' })`);
       await page.settle(300);
       await page.click('Back to sessions', `[...${VIEW}.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Back to sessions')`);
       await page.waitFor('the list', `!${VIEW}`);
