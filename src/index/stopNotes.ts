@@ -15,7 +15,10 @@
 // user's, not writable by group or others, at most STOP_NOTES_MAX_BYTES; each entry a session UUID and a
 // finite time, anything else skipped. Written by a new file and a rename, after reading the file again and
 // merging it, the newer time winning, so a second pitwall on the same home doesn't drop this one's notes;
-// a note this pitwall dropped isn't brought back from the file unless the file's is a later stop. Fails
+// a note this pitwall forgot (forget(), for the job's own reason: a resume, or activity after the stop) isn't
+// brought back from the file unless the file's is a later stop. A note the index pruned only because this
+// pitwall doesn't list the job, such as a pitwall with other roots, isn't forgotten, so the file keeps it
+// for the pitwall that does (W268's review). Fails
 // soft: a file that can't be read is no notes, and a failed write keeps the notes in memory for the run.
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -38,6 +41,11 @@ export interface StopNoteStore {
   load(nowMs: number): Map<string, number>;
   /** Writes `stops`, merged with the file as above; false when it couldn't be written. Never throws. */
   save(stops: ReadonlyMap<string, number>, nowMs: number): boolean;
+  /**
+   * Notes that the stop at `atMs` of `sessionId` no longer holds, for the job's own reason (a resume, or
+   * transcript activity after it), so the next save doesn't keep the file's copy of it. Never throws.
+   */
+  forget(sessionId: string, atMs: number): void;
 }
 
 /** The newest STOP_NOTES_MAX of `entries` no older than the cutoff, the later time winning for an id. */
@@ -83,17 +91,17 @@ export function readStopNotes(file: string): Array<[string, number]> {
 
 /** The store for `file`, in a folder made 0700 if it's missing. */
 export function createStopNoteStore(file: string): StopNoteStore {
-  /** The notes the index held at the last load or save, to tell which it has dropped since: never another pitwall's. */
-  let last = new Map<string, number>();
-  /** Notes the index dropped, by the time of the stop dropped: the file's note for one is kept only if it's later. */
+  /** Notes the index forgot, by the time of the stop forgotten: the file's note for one is kept only if it's later. */
   const dropped = new Map<string, number>();
   return {
     load(nowMs) {
-      last = bounded(readStopNotes(file), nowMs);
-      return new Map(last);
+      return bounded(readStopNotes(file), nowMs);
+    },
+    forget(sessionId, atMs) {
+      if (!Number.isFinite(atMs)) return;
+      dropped.set(sessionId, Math.max(atMs, dropped.get(sessionId) ?? atMs));
     },
     save(stops, nowMs) {
-      for (const [id, at] of last) if (!stops.has(id)) dropped.set(id, Math.max(at, dropped.get(id) ?? at));
       const theirs = readStopNotes(file).filter(([id, at]) => !stops.has(id) && !(at <= (dropped.get(id) ?? Number.NEGATIVE_INFINITY)));
       const merged = bounded([...stops, ...theirs], nowMs);
       for (const [id, at] of [...dropped]) if (at < nowMs - STOP_NOTE_MAX_AGE_MS || dropped.size > STOP_NOTES_MAX) dropped.delete(id);
@@ -102,7 +110,6 @@ export function createStopNoteStore(file: string): StopNoteStore {
         mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
         writeFileSync(temporary, `${JSON.stringify({ v: 1, stops: Object.fromEntries(merged) })}\n`, { mode: 0o600, flag: 'wx' });
         renameSync(temporary, file);
-        last = new Map(stops);
         return true;
       } catch {
         try {

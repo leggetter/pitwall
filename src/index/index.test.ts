@@ -2284,6 +2284,20 @@ describe('stoppedHere (W252)', () => {
     expect(stoppedHere(stops, done, id, new Date(STOP_AT + 1_000).toISOString())).toBe(done);
     expect(stops.has(id)).toBe(false);
   });
+
+  it("tells the notes file to forget a note only when it's dropped for the job's own reason (W268's review)", () => {
+    const forgotten: Array<[string, number]> = [];
+    const forget = (sessionId: string, atMs: number) => forgotten.push([sessionId, atMs]);
+    const stops = new Map([[id, STOP_AT]]);
+    stoppedHere(stops, done, id, undefined, forget);
+    stoppedHere(stops, { ...done, pid: 4000 }, id, undefined, forget);
+    expect(forgotten).toEqual([]);
+    stoppedHere(stops, { ...done, pid: 4001, startedAt: new Date(STOP_AT + 5_000).toISOString() }, id, undefined, forget);
+    expect(forgotten).toEqual([[id, STOP_AT]]);
+    stops.set(id, STOP_AT);
+    stoppedHere(stops, done, id, new Date(STOP_AT + 1_000).toISOString(), forget);
+    expect(forgotten).toEqual([[id, STOP_AT], [id, STOP_AT]]);
+  });
 });
 
 // W268: pitwall's own Stop is kept across restarts, and a stop from a terminal is read from the daemon's log.

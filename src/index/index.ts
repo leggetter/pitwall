@@ -537,6 +537,8 @@ async function poll(
   const result = await deps.agents.list();
   const nowMs = deps.now();
   const generatedAt = new Date(nowMs).toISOString();
+  /** A note stoppedHere() drops for the job's own reason, which the notes file mustn't bring back (W268). */
+  const forgetStop = (sessionId: string, atMs: number) => calls(() => deps.stopNotes?.forget(sessionId, atMs), undefined);
 
   if (!result.ok) {
     // Keep the last known sessions, flagged by the source error, rather than
@@ -580,7 +582,7 @@ async function poll(
         return { row: listedRow, transcript: await deps.transcripts.read(listedRow.sessionId, [listedRow.cwd, cwd]), state };
       })(),
     ]);
-    const row = stoppedElsewhere(stoppedHere(stops, foundRow, listedRow.sessionId, transcript.lastActivityAt), settles, transcript.lastActivityAt);
+    const row = stoppedElsewhere(stoppedHere(stops, foundRow, listedRow.sessionId, transcript.lastActivityAt, forgetStop), settles, transcript.lastActivityAt);
     const job = await readJob(deps, row, state);
     if (state?.text !== undefined) jobTexts.set(row.sessionId, state.text);
     const restartedAtMs = restarts.get(row.sessionId);
@@ -627,6 +629,8 @@ async function poll(
   // A restart is noted only for a session in the snapshot, so one no longer listed won't come back.
   const keptIds = new Set(kept.map((p) => p.summary.sessionId));
   for (const id of restarts.keys()) if (!keptIds.has(id)) restarts.delete(id);
+  // Not forgotten in the notes file: a pitwall with other roots doesn't list the job, so the one that does
+  // keeps its note (W268's review).
   for (const id of stops.keys()) if (!keptIds.has(id)) stops.delete(id);
 
   for (const id of facts.keys()) if (!keptIds.has(id)) facts.delete(id);
@@ -767,20 +771,25 @@ function addSubagentsRunning(kept: PlacedSession[], deps: IndexerDeps): void {
  * while its process stays gone it's `stopped`. A process started after the stop (a resume; the listing's
  * `startedAt` is its start) drops the note; one listed with an older start is the stopped one still exiting.
  * So does transcript activity after the stop (`lastActivityAt`, W252's review): the job took a turn since,
- * so the stop no longer says what it left for you.
+ * so the stop no longer says what it left for you. Each note dropped for one of these reasons goes to
+ * `forget`, so the notes file doesn't bring it back (W268); a note pruned because the job isn't listed doesn't.
  */
-export function stoppedHere(stops: Map<string, number>, row: AgentRow, listedId: string, lastActivityAt?: string): AgentRow {
+export function stoppedHere(stops: Map<string, number>, row: AgentRow, listedId: string, lastActivityAt?: string, forget?: (sessionId: string, atMs: number) => void): AgentRow {
   const id = stops.has(row.sessionId) ? row.sessionId : stops.has(listedId) ? listedId : undefined;
   if (id === undefined) return row;
   const stoppedAt = stops.get(id) ?? 0;
   const activity = lastActivityAt === undefined ? Number.NaN : Date.parse(lastActivityAt);
-  if (Number.isFinite(activity) && activity > stoppedAt) {
+  const drop = () => {
     stops.delete(id);
+    forget?.(id, stoppedAt);
+  };
+  if (Number.isFinite(activity) && activity > stoppedAt) {
+    drop();
     return row;
   }
   if (row.pid !== undefined) {
     const started = Date.parse(row.startedAt);
-    if (!Number.isFinite(started) || started > stoppedAt) stops.delete(id);
+    if (!Number.isFinite(started) || started > stoppedAt) drop();
     return row;
   }
   return row.state === 'done' ? { ...row, state: 'stopped' } : row;

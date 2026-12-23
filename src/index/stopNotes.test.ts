@@ -52,12 +52,26 @@ describe('stop notes (W268)', () => {
     theirs.load(NOW);
     theirs.save(new Map([[id(1), NOW - 5_000], [id(2), NOW - 4_000]]), NOW);
     // This one drops id(1), after the job ran again: the file's copy of the same stop doesn't bring it back.
+    mine.forget(id(1), NOW - 5_000);
     expect(mine.save(new Map(), NOW)).toBe(true);
     expect(JSON.parse(await readFile(file, 'utf8')).stops).toEqual({ [id(2)]: NOW - 4_000 });
     // A later stop of id(1), written by the other pitwall, is kept.
     theirs.save(new Map([[id(1), NOW - 1_000], [id(2), NOW - 4_000]]), NOW);
     mine.save(new Map(), NOW);
     expect(JSON.parse(await readFile(file, 'utf8')).stops).toEqual({ [id(1)]: NOW - 1_000, [id(2)]: NOW - 4_000 });
+  });
+
+  it("keeps a note another pitwall pruned only because it doesn't list the job (W268's review)", () => {
+    // 4518 saves note X.
+    const first = createStopNoteStore(file);
+    first.load(NOW);
+    expect(first.save(new Map([[id(1), NOW - 5_000]]), NOW)).toBe(true);
+    // A second pitwall with other roots loads X, prunes it (the job isn't under its roots) and saves.
+    const other = createStopNoteStore(file);
+    expect(other.load(NOW)).toEqual(new Map([[id(1), NOW - 5_000]]));
+    expect(other.save(new Map(), NOW)).toBe(true);
+    // 4518 restarts and still has X.
+    expect(createStopNoteStore(file).load(NOW)).toEqual(new Map([[id(1), NOW - 5_000]]));
   });
 
   it('reads a bad, oversized, unsafe or linked file as no notes', async () => {
