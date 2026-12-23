@@ -238,8 +238,9 @@ export function noticeLine(worker: NoticeWorker, notice: Notice, port: number): 
       return `${who} is waiting on your user for ${notice.waiting}.`;
     case 'finished': {
       const at = notice.reportedAt === undefined ? undefined : clockTime(notice.reportedAt);
-      const report = at === undefined ? 'without a report to you' : `; its newest report to you was at ${at}`;
-      return `${who} ${notice.ended} ${report}${notice.waiting === undefined ? '.' : `, and is waiting on your user for ${notice.waiting}.`}`;
+      // No space before the semicolon (the lead's first real notice, 2026-12-23: "finished ; its newest report").
+      const report = at === undefined ? ' without a report to you' : `; its newest report to you was at ${at}`;
+      return `${who} ${notice.ended}${report}${notice.waiting === undefined ? '.' : `, and is waiting on your user for ${notice.waiting}.`}`;
     }
   }
 }
@@ -256,6 +257,13 @@ export function promptNoticeText(lines: readonly string[]): string {
 
 /** The longest text the prompt hook takes (the plugin's leadNotices.mjs checks it again). */
 export const PROMPT_NOTICE_MAX_CHARS = 8000;
+/**
+ * The most sentences one prompt takes; the rest wait for the prompt after. The plugin's leadNotices.mjs takes
+ * no answer with more (its LINES_MAX, kept the same by a test), so a listener that isn't pitwall can't put
+ * more than this many worker names in front of a lead (W269's re-review, L2). Twenty workers changing between
+ * two of a lead's prompts is more than real use has seen.
+ */
+export const PROMPT_NOTICE_LINES_MAX = 20;
 
 /**
  * Whether the lead shows a prompt or a dialog that typed text could answer (W269), so a notice waits: Claude
@@ -420,13 +428,13 @@ export class LeadNotices {
       const queue = this.#queues.get(sessionId);
       const port = this.#options.port();
       if (queue === undefined || queue.notices.size === 0 || port === undefined) return undefined;
-      // As many as fit in PROMPT_NOTICE_MAX_CHARS, oldest first, which the hook takes whole or not at all; the
-      // rest wait for the prompt after.
+      // As many as fit in PROMPT_NOTICE_MAX_CHARS and PROMPT_NOTICE_LINES_MAX, oldest first, which the hook
+      // takes whole or not at all; the rest wait for the prompt after.
       const lines: string[] = [];
       const items: QueuedNotice[] = [];
       for (const item of queue.notices.values()) {
         const line = noticeLine(item.worker, item.notice, port);
-        if (promptNoticeText([...lines, line]).length > PROMPT_NOTICE_MAX_CHARS) break;
+        if (lines.length >= PROMPT_NOTICE_LINES_MAX || promptNoticeText([...lines, line]).length > PROMPT_NOTICE_MAX_CHARS) break;
         lines.push(line);
         items.push(item);
       }
@@ -612,8 +620,14 @@ export class LeadNotices {
 
   /**
    * Resumes a lead whose process has ended with the notice as its next prompt (W269), through pitwall's resume
-   * path and its checks. Once: a resume that may have run (a timeout) isn't tried again; one refused with
-   * nothing run keeps the notices for the lead's next prompt, and "too busy" puts them back for later.
+   * path and its checks. Once: a resume that may have run (a timeout, no id) isn't tried again, and neither is
+   * that lead for the rest of the run; one refused with nothing run keeps the notices for the lead's next
+   * prompt, and "too busy" puts them back for later.
+   *
+   * A copy is a resume answered with Claude Code's copy note, or answered ok with a short id that isn't the
+   * lead's own (W269's re-review: if Claude Code rewords its copy note, parseCopyNote() misses it and
+   * parseBackgrounded() reads the copy's id as a success). Either way, and on any uncertain outcome, the lead
+   * goes into #noResume, so a copy that takes the notice and ends can't make pitwall start another, and another.
    */
   #resume(leadId: string, lead: SessionSummary, items: QueuedNotice[], port: number, at: number): void {
     this.#sending = true;
@@ -625,19 +639,27 @@ export class LeadNotices {
         this.#options.resumes?.record(lead.sessionId, text, this.#now());
         const outcome = await this.#options.resume!.resume(lead, text, undefined, { automatic: true });
         const result = outcome.result;
-        const copy = !result.ok && (result.copyRemoved === true || result.copyShortId !== undefined || outcome.uncertain === 'copy');
-        if (result.ok) status = 'resumed';
+        const own = new Set([lead.shortId, lead.sessionId.slice(0, 8)]);
+        const copy = result.ok
+          ? !own.has(result.shortId)
+          : result.copyRemoved === true || result.copyShortId !== undefined || outcome.uncertain === 'copy';
+        if (result.ok && !copy) status = 'resumed';
         else if (copy) {
           // Claude Code started a copy (the review's M1): never resume this lead again in this run. A copy
           // pitwall removed ran nothing, so its notices wait for the next prompt; one left may have taken them.
           status = 'resume-copy';
           this.#noResume.add(leadId);
           this.#noResume.add(lead.sessionId);
-          if (result.copyRemoved === true) this.#keepForPrompt(leadId, items, at);
+          if (!result.ok && result.copyRemoved === true) this.#keepForPrompt(leadId, items, at);
         } else if (outcome.retryAfterSeconds !== undefined) {
           status = 'busy';
           this.#putBack(leadId, items, at, outcome.retryAfterSeconds);
         } else if (outcome.uncertain === undefined) this.#keepForPrompt(leadId, items, at);
+        else {
+          // It may have run, as a resume or a copy pitwall can't see: not this lead again in this run.
+          this.#noResume.add(leadId);
+          this.#noResume.add(lead.sessionId);
+        }
       } catch {
         // The runner never rejects; if it did, nothing is known to have run.
         this.#keepForPrompt(leadId, items, at);

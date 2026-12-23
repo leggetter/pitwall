@@ -8,7 +8,7 @@ import { CONTEXT_LEAD_IN as PLUGIN_CONTEXT_LEAD_IN } from '../../plugin/hooks/le
 import type { ResumeOutcome } from './actions.js';
 import type { RelaySendOptions, RelayTarget } from './relay.js';
 import { LeadStore, type LeadStoreOptions } from './leads.js';
-import { atPromptOrDialog, clockTime, createLeadNoticeStore, PROMPT_NOTICE_MAX_CHARS, LEAD_HOUR_MAX, LeadNotices, NOTICE_GAP_MS, noticeLine, quotableName, registerLeadNotices, WAIT_REPEAT_MS, waitingWords, type LeadNoticeOutcome } from './leadNotices.js';
+import { atPromptOrDialog, clockTime, createLeadNoticeStore, PROMPT_NOTICE_LINES_MAX, PROMPT_NOTICE_MAX_CHARS, LEAD_HOUR_MAX, LeadNotices, NOTICE_GAP_MS, noticeLine, quotableName, registerLeadNotices, WAIT_REPEAT_MS, waitingWords, type LeadNoticeOutcome } from './leadNotices.js';
 
 const uuid = (d: string) => `${d.repeat(8)}-${d.repeat(4)}-4${d.repeat(3)}-8${d.repeat(3)}-${d.repeat(12)}`;
 const LEAD = uuid('a');
@@ -173,7 +173,7 @@ describe('LeadNotices', () => {
     );
     expect(sent).toHaveLength(1);
     const text = sent[0]!.text;
-    expect(text).toContain(`(cccccccc, http://127.0.0.1:${PORT}/?session=${W1}) finished ; its newest report to you was at ${clockTime(reportedAt)}.`);
+    expect(text).toContain(`(cccccccc, http://127.0.0.1:${PORT}/?session=${W1}) finished; its newest report to you was at ${clockTime(reportedAt)}.`);
     expect(text).toContain(`?session=${W2}) failed without a report to you.`);
     expect(text).toContain(`?session=${W3}) ended without a report to you.`);
     tick(NOTICE_GAP_MS);
@@ -196,6 +196,20 @@ describe('LeadNotices', () => {
     expect(sent[0]!.text).not.toContain('permission prompt');
     expect(sent[0]!.text).toContain(`?session=${W1}) finished without a report to you.`);
     expect(sent[0]!.text).toContain(`?session=${W2}) started.`);
+  });
+
+  it("collapses a worker's queued start and finish into one sentence that says it finished (the lead's first real notice, 2026-12-23)", async () => {
+    const { store, sent, look } = setup();
+    store.mark(LEAD, true);
+    await look(session(LEAD, { status: 'busy' }));
+    // Started already waiting on you, then finished, both while the lead was busy.
+    store.link(W1, LEAD, 'started');
+    await look(session(LEAD, { status: 'busy' }), session(W1, waitingOn('permission prompt')));
+    await look(session(LEAD, { status: 'busy' }), session(W1, { alive: false, pid: undefined, finished: true, state: 'done' }));
+    await look(session(LEAD, { status: 'idle', turnEnded: true }), session(W1, { alive: false, pid: undefined, finished: true, state: 'done' }));
+    expect(sent).toHaveLength(1);
+    const sentences = sent[0]!.text.slice(LEAD_NOTICE_LEAD_IN.length + 1);
+    expect(sentences).toBe(`Worker "pitwall-test-cccc" (cccccccc, http://127.0.0.1:${PORT}/?session=${W1}) finished without a report to you.`);
   });
 
   it('holds them while the lead waits on you, and drops a wait that ended before it was told', async () => {
@@ -585,20 +599,21 @@ describe('LeadNotices: in time to act (W269)', () => {
     expect(notices.takeForPrompt(LEAD)).toBeUndefined();
   });
 
-  it('hands the next prompt only as many as fit the hook, and keeps the rest for the prompt after', async () => {
+  it('hands the next prompt only as many as fit the hook, at most PROMPT_NOTICE_LINES_MAX, and keeps the rest for the prompts after', async () => {
     const { store, notices, look } = setup();
     store.mark(LEAD, true);
     await look(session(LEAD));
     const workers = Array.from({ length: 100 }, (_, i) => `f${i.toString(16).padStart(7, '0')}-0000-4000-8000-000000000000`);
     for (const worker of workers) store.link(worker, LEAD, 'started');
     await look(session(LEAD), ...workers.map((worker) => session(worker, { status: 'busy' })));
-    const first = notices.takeForPrompt(LEAD)!;
-    expect(first.length).toBeLessThanOrEqual(PROMPT_NOTICE_MAX_CHARS);
-    const second = notices.takeForPrompt(LEAD)!;
     const count = (text: string) => text.match(/ started\./g)?.length ?? 0;
-    expect(count(first)).toBeGreaterThan(0);
-    expect(count(first) + count(second)).toBe(100);
-    expect(notices.takeForPrompt(LEAD)).toBeUndefined();
+    const taken: string[] = [];
+    for (let text = notices.takeForPrompt(LEAD); text !== undefined; text = notices.takeForPrompt(LEAD)) taken.push(text);
+    expect(taken).toHaveLength(100 / PROMPT_NOTICE_LINES_MAX);
+    for (const text of taken) {
+      expect(text.length).toBeLessThanOrEqual(PROMPT_NOTICE_MAX_CHARS);
+      expect(count(text)).toBe(PROMPT_NOTICE_LINES_MAX);
+    }
   });
 
   it('keeps a notice the relay failed to deliver for the next prompt, and never types it again', async () => {
@@ -729,6 +744,50 @@ describe('LeadNotices: in time to act (W269)', () => {
     }
   });
 
+  it("reads a resume answered ok with a short id that isn't the lead's as a copy, and stops resuming that lead (W269's re-review)", async () => {
+    const calls: unknown[] = [];
+    const { store, notices, outcomes, look, tick } = setup({ resume: () => (calls.push(1), Promise.resolve({ status: 200, result: { ok: true as const, shortId: 'ee8a7a26' } })) });
+    store.mark(LEAD, true);
+    store.link(W1, LEAD, 'started');
+    store.link(W2, LEAD, 'started');
+    await look(retired(), session(W1, { status: 'busy' }), session(W2, { status: 'busy' }));
+    await look(retired(), finishedWorker(W1), session(W2, { status: 'busy' }));
+    expect(calls).toHaveLength(1);
+    expect(outcomes.at(-1)?.status).toBe('resume-copy');
+    tick(NOTICE_GAP_MS);
+    await look(retired(), finishedWorker(W1), finishedWorker(W2));
+    tick(NOTICE_GAP_MS);
+    await look(retired(), finishedWorker(W1), finishedWorker(W2));
+    expect(calls).toHaveLength(1);
+    // The copy may have taken the first notice; the second waits for the lead's next prompt.
+    const text = notices.takeForPrompt(LEAD);
+    expect(text).toContain('(dddddddd, ');
+    expect(text).not.toContain('(cccccccc, ');
+  });
+
+  it('stops resuming a lead after a resume that may have run (a timeout, or no id), for the rest of the run (W269\'s re-review)', async () => {
+    for (const answer of [
+      { status: 504 as const, result: { ok: false as const, error: 'claude --resume timed out.' }, uncertain: 'unknown' as const },
+      { status: 502 as const, result: { ok: false as const, error: "Claude Code didn't report the resumed session's id." }, uncertain: 'unknown' as const },
+    ]) {
+      const calls: unknown[] = [];
+      const { store, notices, outcomes, look, tick } = setup({ resume: () => (calls.push(1), Promise.resolve(answer)) });
+      store.mark(LEAD, true);
+      store.link(W1, LEAD, 'started');
+      store.link(W2, LEAD, 'started');
+      await look(retired(), session(W1, { status: 'busy' }), session(W2, { status: 'busy' }));
+      await look(retired(), finishedWorker(W1), session(W2, { status: 'busy' }));
+      expect(calls).toHaveLength(1);
+      expect(outcomes.at(-1)?.status).toBe('resume-failed');
+      tick(NOTICE_GAP_MS);
+      await look(retired(), finishedWorker(W1), finishedWorker(W2));
+      tick(NOTICE_GAP_MS);
+      await look(retired(), finishedWorker(W1), finishedWorker(W2));
+      expect(calls).toHaveLength(1);
+      expect(notices.takeForPrompt(LEAD)).toContain('(dddddddd, ');
+    }
+  });
+
   it('records each resume in pitwall\'s own record before it runs, for the index and the recap (the review\'s L1)', async () => {
     const recorded: { id: string; text: string }[] = [];
     let seenAtResume = 0;
@@ -801,6 +860,10 @@ describe('the words', () => {
     expect(quotableName('a\u200bb')).toBeUndefined();
     expect(noticeLine({ sessionId: W1 }, { kind: 'started', how: 'started', waiting: 'a dialog' }, PORT)).toBe(
       `A worker (cccccccc, http://127.0.0.1:${PORT}/?session=${W1}) started, and is waiting on your user for a dialog.`,
+    );
+    // No space before the semicolon (the lead's first real notice, 2026-12-23).
+    expect(noticeLine({ sessionId: W1 }, { kind: 'finished', ended: 'finished', reportedAt: '2026-12-23T09:37:00.000Z' }, PORT)).toBe(
+      `A worker (cccccccc, http://127.0.0.1:${PORT}/?session=${W1}) finished; its newest report to you was at ${clockTime('2026-12-23T09:37:00.000Z')}.`,
     );
   });
 

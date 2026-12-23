@@ -21,12 +21,27 @@ interface Resume {
 export class LeadResumes {
   readonly #byLead = new Map<string, Resume[]>();
 
-  /** Records that pitwall is resuming `sessionId` with `text` as its prompt, at `atMs`. */
+  /**
+   * Records that pitwall is resuming `sessionId` with `text` as its prompt, at `atMs`, trimmed as matches()
+   * trims the prompt. Drops every resume already past its window, and a lead left with none.
+   */
   record(sessionId: string, text: string, atMs: number): void {
-    const list = [...(this.#byLead.get(sessionId) ?? []), { atMs, text }].slice(-PER_LEAD_MAX);
+    for (const [lead, resumes] of this.#byLead) {
+      const live = resumes.filter((resume) => atMs - resume.atMs <= LEAD_RESUME_WINDOW_MS);
+      if (live.length === 0) this.#byLead.delete(lead);
+      else if (live.length !== resumes.length) this.#byLead.set(lead, live);
+    }
+    const list = [...(this.#byLead.get(sessionId) ?? []), { atMs, text: text.trim() }].slice(-PER_LEAD_MAX);
     this.#byLead.delete(sessionId);
     this.#byLead.set(sessionId, list);
     while (this.#byLead.size > LEADS_MAX) this.#byLead.delete(this.#byLead.keys().next().value!);
+  }
+
+  /** How many resumes are kept, for tests. */
+  get size(): number {
+    let count = 0;
+    for (const resumes of this.#byLead.values()) count += resumes.length;
+    return count;
   }
 
   /** Whether a prompt at `atMs` in the lead's transcript falls in a resume's window, so it may be pitwall's. */

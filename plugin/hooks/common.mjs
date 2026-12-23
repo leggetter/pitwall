@@ -433,12 +433,13 @@ export const NOTICES_MAX_BYTES = 16 * 1024;
 
 /**
  * Asks the running pitwall for the lead notices waiting for this session's next prompt (W269), with the hook
- * token, sent only to the URL hook-token.json names. Resolves to the text, or undefined: no pitwall, no
- * token, a non-200 answer, a body over NOTICES_MAX_BYTES or not `{ text: string }`, or the abort. Never rejects.
+ * token, sent only to the URL hook-token.json names. Resolves to the text with that URL's port, which the hook
+ * pins the notices' links to, or undefined: no pitwall, no token, a non-200 answer, a body over
+ * NOTICES_MAX_BYTES or not `{ text: string }`, or the abort. Never rejects.
  * @param {string} sessionId
  * @param {NodeJS.ProcessEnv} env
  * @param {{ home?: string, alive?: (pid: number) => boolean, fetch?: typeof fetch, timeoutMs?: number }} [deps]
- * @returns {Promise<string | undefined>}
+ * @returns {Promise<{ text: string, port: number } | undefined>}
  */
 export async function fetchLeadNotices(sessionId, env, deps = {}) {
   try {
@@ -464,7 +465,7 @@ export async function fetchLeadNotices(sessionId, env, deps = {}) {
       return undefined;
     }
     const body = JSON.parse(await response.text());
-    return isRecord(body) && typeof body.text === 'string' ? body.text : undefined;
+    return isRecord(body) && typeof body.text === 'string' ? { text: body.text, port: server.port } : undefined;
   } catch {
     return undefined;
   }
